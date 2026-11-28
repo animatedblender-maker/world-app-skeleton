@@ -42,16 +42,38 @@ enum SupabaseStorageAccess {
 }
 
 enum MediaURLResolver {
+    /// Cloudflare Stream HLS / host — always prefer over cold R2 MP4.
+    static func isCloudflareStreamURL(_ url: URL) -> Bool {
+        let lower = url.absoluteString.lowercased()
+        return lower.contains("cloudflarestream.com") || lower.contains(".m3u8")
+    }
+
     static func videoURL(for post: CountryPost) -> URL? {
         let mt = (post.mediaType ?? "").lowercased()
         // Explicit image/text posts are never Sparks/AV — even when the R2 key ends in video.mp4.
         if mt == "image" || mt == "photo" || mt == "gif" || mt == "none" || mt == "text" {
             return nil
         }
+        // Thin feed rewrites mediaURL to Stream HLS — take that before any R2 JSON payload.
+        if let raw = post.mediaURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty,
+           !raw.hasPrefix("{"),
+           !raw.hasPrefix("["),
+           let stream = resolve(raw),
+           isCloudflareStreamURL(stream),
+           !isImageURL(stream) {
+            return stream
+        }
         if let payload = post.mediaPayload {
             let types = payload.types.map { $0.lowercased() }
             if types.contains("image") && !types.contains("video") {
                 return nil
+            }
+            // Prefer any Stream/HLS row inside a JSON pack (rare) before R2 mp4.
+            for url in payload.urls {
+                if let resolved = resolve(url), isCloudflareStreamURL(resolved), !isImageURL(resolved) {
+                    return resolved
+                }
             }
             let pairs = zip(payload.urls, payload.types)
             for (url, type) in pairs where type.lowercased() == "video" {
@@ -347,6 +369,10 @@ enum MediaURLResolver {
     static func playbackConfiguration(for url: URL, postID: String? = nil) async -> MediaPlaybackConfiguration {
         // Never run video CDN resolution on image posters (thumbs / services/img).
         if isImageURL(url) {
+            return MediaPlaybackConfiguration(url: url, headers: nil)
+        }
+        // Stream HLS — play direct. Never route through R2 live-resolve / proxy.
+        if isCloudflareStreamURL(url) {
             return MediaPlaybackConfiguration(url: url, headers: nil)
         }
 

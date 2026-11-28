@@ -29,7 +29,8 @@ final class SparkWarmPool {
         static var playerAhead: Int { playerAheadSparks }
         /// Brief AV-only settle after splash — posts/thumbs must stay hot (see HomeFeedStore).
         private static var coldOpen: Bool { ColdOpenGate.isActive }
-        /// Focus + next so enter-frame is ready. Cold open stays focus+1 (one HLS at a time).
+        /// Focus + next Stream HLS already decoding — that is the point of Cloudflare Stream.
+        /// Cold open: still focus+1 so launch stays light; after settle: ahead 2.
         static var playerAheadFeed: Int {
             if coldOpen || isConstrained { return 1 }
             return 2
@@ -58,7 +59,7 @@ final class SparkWarmPool {
             return 3
         }
         static var playerBehind: Int { 0 }
-        /// Cold open: 1 concurrent AV warm. After settle: 2 (not 3 — Stream HLS is heavier than MP4).
+        /// Cold open: 1. After settle: 2 Stream warms in parallel (light vs full R2 files).
         static var maxConcurrentWarms: Int {
             if coldOpen || isConstrained { return 1 }
             return 2
@@ -767,11 +768,24 @@ final class SparkWarmPool {
 
         // AVPlayerItem loads playable/duration itself — avoid deprecated loadValuesAsynchronously.
         // GET-only R2 presigns need the matterya-r2:// proxy (HEAD is 403).
+        // Stream HLS: plain HTTPS asset — never the R2 resource-loader proxy.
+        let isStream = MediaURLResolver.isCloudflareStreamURL(playURL)
         let item: AVPlayerItem
         let retainedLoader: R2PresignedResourceLoader?
-        if let headers = configuration.headers, !headers.isEmpty,
-           !ArchiveVideoPlayback.isArchiveURL(playURL),
-           !R2PresignedPlayback.needsProxy(playURL) {
+        if isStream {
+            let asset = AVURLAsset(
+                url: playURL,
+                options: [
+                    AVURLAssetAllowsCellularAccessKey: true,
+                    AVURLAssetAllowsExpensiveNetworkAccessKey: true,
+                    AVURLAssetAllowsConstrainedNetworkAccessKey: true,
+                ]
+            )
+            item = AVPlayerItem(asset: asset)
+            retainedLoader = nil
+        } else if let headers = configuration.headers, !headers.isEmpty,
+                  !ArchiveVideoPlayback.isArchiveURL(playURL),
+                  !R2PresignedPlayback.needsProxy(playURL) {
             let asset = AVURLAsset(
                 url: playURL,
                 options: ["AVURLAssetHTTPHeaderFieldsKey": headers]
@@ -787,16 +801,21 @@ final class SparkWarmPool {
         if slots[postID] != nil || inUse.contains(postID) {
             return
         }
-        // Deep buffer so first frame + audio are ready before the user lands on the card.
-        // Outer bulk ring uses a slightly smaller forward buffer to save memory/bandwidth.
-        item.preferredForwardBufferDuration = deepPreroll
-            ? MediaBudget.forwardBufferDeep
-            : MediaBudget.forwardBufferLight
+        // Stream: short forward buffer — CDN adaptive ladder starts in ~1 segment.
+        // R2 MP4: deeper buffer so first frame + audio are ready before enter-frame.
+        if isStream {
+            item.preferredForwardBufferDuration = deepPreroll ? 2.0 : 1.25
+            // Start on a low rung so first paint is immediate; AVPlayer upshifts.
+            item.preferredPeakBitRate = deepPreroll ? 2_000_000 : 1_200_000
+        } else {
+            item.preferredForwardBufferDuration = deepPreroll
+                ? MediaBudget.forwardBufferDeep
+                : MediaBudget.forwardBufferLight
+            item.preferredPeakBitRate = deepPreroll
+                ? MediaBudget.peakBitRateDeep
+                : MediaBudget.peakBitRateLight
+        }
         item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
-        // Soft peak — short vertical clips start faster on cellular without quality thrash.
-        item.preferredPeakBitRate = deepPreroll
-            ? MediaBudget.peakBitRateDeep
-            : MediaBudget.peakBitRateLight
 
         let player = AVPlayer(playerItem: item)
         player.isMuted = true

@@ -2921,8 +2921,22 @@ struct InFrameVideoPlayer: View {
             return
         }
         guard playGate else { return }
+        // Cloudflare Stream HLS: lift immediately — holding 90–110ms made Feed feel laggy
+        // and flashed the paper floor when the poster hadn't decoded yet.
+        let streamInstant = MediaURLResolver.isCloudflareStreamURL(url)
+        if streamInstant {
+            framesReady = true
+            if sharesFeedMute {
+                let wantMute = appState.feedVideosMuted
+                isMuted = wantMute
+                if !wantMute {
+                    activatePlaybackAudioIfNeeded(unmuted: true)
+                }
+            }
+            return
+        }
         Task { @MainActor in
-            // Hold first-frame poster until the decoder is past the black keyframe band.
+            // R2/Archive: brief hold past the black keyframe band.
             try? await Task.sleep(nanoseconds: fillsFrame ? 90_000_000 : 110_000_000)
             guard playGate, !framesReady else { return }
             framesReady = true
@@ -2947,6 +2961,12 @@ struct InFrameVideoPlayer: View {
             // Enter-frame: kick warm + audio the same tick we become winner (don't wait onChange).
             if wasOff, FeedVideoFocus.shared.allowsFeedAVWarm {
                 if let postID {
+                    // Already warm at t≈0 → reveal immediately (Stream's whole job).
+                    if showsPosterUnderlay,
+                       MediaURLResolver.isCloudflareStreamURL(url),
+                       SparkWarmPool.shared.isReadyAtStart(postID: postID) {
+                        framesReady = true
+                    }
                     SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
                 }
                 if !isMuted {
