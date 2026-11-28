@@ -945,13 +945,12 @@ struct FacebookPostCard: View {
         let isHubFilm = PlayPlatformBridge.isHubFeedCardVideo(post)
             || PlayPlatformBridge.isHubCatalogContent(post)
             || isHubOriginShareCard
-        // Instagram-level Feed: Frame0/thumb until AV paints first frame — never black/matte miss.
-        let feedPoster = MediaURLResolver.posterURL(for: post)
+        // Feed: video only — no Frame0/thumb poster. Stream warm must paint AV immediately.
         ZStack {
             Theme.matteDeep
             InFrameVideoPlayer(
                 url: url,
-                posterURL: feedPoster,
+                posterURL: nil,
                 placement: nil,
                 countryCode: post.countryCode,
                 contentCountryCode: post.countryCode,
@@ -969,7 +968,7 @@ struct FacebookPostCard: View {
                 allowsFullscreen: isHubFilm,
                 // CC on Home-feed Hubs (light R2 path + archive path). Never Sparks.
                 allowsCaptions: isHubFilm,
-                showsPosterUnderlay: true,
+                showsPosterUnderlay: false,
                 onFullscreenRequest: isHubFilm ? {
                     appState.startHubPlayback(post, expanded: true)
                     appState.requestHubFullscreen()
