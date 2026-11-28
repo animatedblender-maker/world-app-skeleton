@@ -1181,20 +1181,22 @@ final class HomeFeedStore {
         let nearTail = remainingInPool <= nearTailRemaining
         let aheadThin = remainingInPool < minAheadOfFinger
 
-        // Thumbs + Frame0; AV warm on video queue so autoplay is instant.
-        let thumbAhead = fling ? 3 : 6
-        let end = min(displayedPosts.count, index + thumbAhead)
-        if index < end {
-            let window = Array(displayedPosts[index..<end])
-            ImageCache.shared.prefetchFeedMedia(window, maxPixelSize: fling ? 360 : 540)
-            Task(priority: .utility) {
-                await Frame0PosterResolver.shared.prefetch(
-                    postIDs: Array(window.prefix(fling ? 3 : 6).map(\.id))
-                )
+        // Feed is video-first (no poster underlay). Do NOT Frame0-prefetch on every
+        // row appear — that was hitching scroll for milliseconds between moves.
+        // Images still get a light thumb band; videos rely on SparkWarmPool AV only.
+        if !fling {
+            let thumbAhead = 4
+            let end = min(displayedPosts.count, index + thumbAhead)
+            if index < end {
+                let window = Array(displayedPosts[index..<end]).filter { !$0.hasVideo }
+                if !window.isEmpty {
+                    ImageCache.shared.prefetchFeedMedia(window, maxPixelSize: 420)
+                }
             }
         }
 
-        // Warm focused video + ahead (video queue only). Mid-fling still warms next.
+        // Warm focused video + ahead. Mid-fling: protect only (prepareFeedWindow
+        // already no-ops new creates while flinging).
         let videos = Self.feedWarmVideoQueue(from: displayedPosts)
         if let warmIdx = Self.feedWarmIndex(
             for: post,
@@ -1206,6 +1208,7 @@ final class HomeFeedStore {
         }
 
         // Never wait for settle — top up as soon as ahead-of-finger is thin.
+        // Mid-fling: queue only (no force network) so scroll does not hitch on JSON.
         let ratioThreshold = max(0, Int(Double(max(posts.count, 1)) * prefetchRatio) - 1)
         let needsTopUp =
             nearTail
@@ -1214,8 +1217,13 @@ final class HomeFeedStore {
             || posts.count < minBufferedPool
         guard needsTopUp else { return }
 
+        if fling {
+            loadMoreQueuedNearTail = true
+            scheduleDrainQueuedLoadMore(afterMs: 180, forceNearTailRetry: true)
+            return
+        }
         requestLoadMore(forceNetwork: true)
-        if fling || loadMoreInFlight {
+        if loadMoreInFlight {
             loadMoreQueuedNearTail = true
             scheduleDrainQueuedLoadMore(afterMs: 120, forceNearTailRetry: true)
         }

@@ -499,10 +499,12 @@ struct FacebookPostCard: View {
             // Seed from model (incl. origin count on shares) so the link never vanishes after tab hops.
             loadedCommentCount = max(loadedCommentCount, post.displayCommentCount)
             let threadID = commentsThreadID
-            // Viewport prefetch — first page ready before Chat / expand tap.
-            CommentsWarmCache.shared.warm(threadID)
-            if threadID != post.id {
-                CommentsWarmCache.shared.warm(post.id)
+            // Mid-fling: skip comments warm/hydrate — was hitching Home Feed between scrolls.
+            if !ScrollBudget.isFlinging {
+                CommentsWarmCache.shared.warm(threadID)
+                if threadID != post.id {
+                    CommentsWarmCache.shared.warm(post.id)
+                }
             }
             if inlineComments.isEmpty,
                let warm = CommentsWarmCache.shared.cached(threadID)
@@ -514,7 +516,8 @@ struct FacebookPostCard: View {
                 commentsExpanded = true
             }
             // Soft-hydrate count for shares / hubs that still report 0 (origin holds the thread).
-            if post.displayCommentCount == 0,
+            if !ScrollBudget.isFlinging,
+               post.displayCommentCount == 0,
                post.isSparkFeedShare
                 || post.sharedPostID != nil
                 || PlayPlatformBridge.isHubOriginShare(post)

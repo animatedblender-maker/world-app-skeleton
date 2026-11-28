@@ -3039,9 +3039,11 @@ struct InFrameVideoPlayer: View {
         }
 
         let ratio = FeedVideoFocus.visibleRatio(for: frame)
+        let flinging = ScrollBudget.isFlinging
         // Instagram: deep-warm as soon as the card peeks in; silent-claim before election.
         // Skip until cold-open unlock — otherwise AV storms under splash freeze the UI.
-        if ratio >= 0.02, FeedVideoFocus.shared.autoplayUnlocked {
+        // Mid-fling: do not start new AV warms (main-thread hitch between scroll moves).
+        if ratio >= 0.02, FeedVideoFocus.shared.autoplayUnlocked, !flinging {
             if let postID, !SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
                 SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
             }
@@ -3061,8 +3063,10 @@ struct InFrameVideoPlayer: View {
         let crossedPlay =
             (lastReportedRatio < playT && ratio >= playT)
             || (lastReportedRatio >= playT && ratio < keepT)
-        if !crossedPlay, abs(ratio - lastReportedRatio) < 0.02, lastReportedRatio >= 0 {
-            refreshFocusWinner()
+        // Wider deadband while flinging — GeometryReader midY/minY spam was hitching scroll.
+        let deadband: CGFloat = flinging ? 0.06 : 0.02
+        if !crossedPlay, abs(ratio - lastReportedRatio) < deadband, lastReportedRatio >= 0 {
+            if !flinging { refreshFocusWinner() }
             return
         }
         lastReportedRatio = ratio
