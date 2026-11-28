@@ -29,8 +29,8 @@ final class SparkWarmPool {
         static var playerAhead: Int { playerAheadSparks }
         /// Brief AV-only settle after splash — posts/thumbs must stay hot (see HomeFeedStore).
         private static var coldOpen: Bool { ColdOpenGate.isActive }
-        /// Focus + next Stream HLS already decoding — that is the point of Cloudflare Stream.
-        /// Cold open: still focus+1 so launch stays light; after settle: ahead 2.
+        /// Focus + next already decoding — enter-frame must be video (no paper flash).
+        /// Cold open: focus+1; after settle: ahead 2 deep so scroll lands on ready AV.
         static var playerAheadFeed: Int {
             if coldOpen || isConstrained { return 1 }
             return 2
@@ -317,7 +317,7 @@ final class SparkWarmPool {
             evict(id)
         }
 
-        // Mid-fling: protect/evict only — creating AVPlayers here storms PlayerRemoteXPC.
+        // Mid-fling Sparks may pass allowNewWarms=false (protect only). Feed always warms next.
         guard allowNewWarms else { return }
 
         // Warm next first (highest swipe priority), then previous.

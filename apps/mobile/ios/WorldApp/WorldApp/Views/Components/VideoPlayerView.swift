@@ -2644,8 +2644,12 @@ struct InFrameVideoPlayer: View {
 
     var body: some View {
         ZStack {
-            // Poster path: Frame0 underlay. Instant-film Feed: matte only until AV paints.
-            posterFloor
+            // Poster path: Frame0/thumb underlay.
+            // Instant-film Feed (no poster): never draw paper/black under AV — only mount
+            // video. Warm pool must already hold a decoded frame before enter-frame.
+            if showsPosterUnderlay {
+                posterFloor
+            }
 
             // Approach → silent preload; focus win → active play (claims warm pool).
             if shouldMountPlayer {
@@ -2734,18 +2738,16 @@ struct InFrameVideoPlayer: View {
                         )
                     }
                 }
-                // Hide black AV until first decoded frame — poster/matte stays opaque until then.
-                .opacity(framesReady ? 1 : 0)
+                // Instant film: show AV as soon as framesReady (warm claim). Poster path: hide black AV.
+                .opacity(showsPosterUnderlay ? (framesReady ? 1 : 0) : 1)
                 .animation(nil, value: framesReady)
 
-                // Cover until paint proof — solid matte + thumb, never clear-over-black.
-                if showsPosterUnderlay || !framesReady {
+                // Poster cover only when underlay mode — never paper flash on Feed instant film.
+                if showsPosterUnderlay, !framesReady {
                     posterFloor
-                        .opacity(framesReady ? 0 : 1)
                         .allowsHitTesting(false)
-                        .animation(nil, value: framesReady)
                 }
-            } else {
+            } else if showsPosterUnderlay {
                 posterFloor
             }
 
@@ -2791,11 +2793,25 @@ struct InFrameVideoPlayer: View {
             } else {
                 isMuted = muted
             }
+            // Instant-film Feed: if warm pool already decoded frame 0, show AV this tick —
+            // never flash paper/black. Poster path still waits for paint proof.
+            var instantReady = false
+            if !showsPosterUnderlay,
+               let postID,
+               SparkWarmPool.shared.isReadyAtStart(postID: postID) {
+                preloadGate = true
+                framesReady = true
+                instantReady = true
+            } else {
+                framesReady = false
+            }
             // Deep AV after autoplay unlock — every-cell prefetch on cold open froze UI.
             // Instant-film Feed skips Frame0 mint (no poster underlay).
             if FeedVideoFocus.shared.autoplayUnlocked {
                 if let postID {
-                    SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                    if !instantReady {
+                        SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                    }
                     if showsPosterUnderlay {
                         let needsPoster = posterURL.map { !MediaURLResolver.isUsablePosterURL($0) } ?? true
                         if needsPoster {
@@ -2809,9 +2825,26 @@ struct InFrameVideoPlayer: View {
                     ArchiveVideoPlayback.warmResolve(url)
                 }
             }
-            framesReady = false
             refreshFocusWinner()
             syncPlayGate(immediate: true)
+        }
+        .task(id: "\(postID ?? url.absoluteString)-instant") {
+            // Poll warm readiness so enter-frame is video, not empty ZStack.
+            guard !showsPosterUnderlay else { return }
+            for _ in 0..<50 {
+                if framesReady { return }
+                if let postID, SparkWarmPool.shared.isReadyAtStart(postID: postID) {
+                    preloadGate = true
+                    framesReady = true
+                    return
+                }
+                if FeedVideoFocus.shared.autoplayUnlocked,
+                   let postID,
+                   !SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
+                    SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                }
+                try? await Task.sleep(nanoseconds: 40_000_000)
+            }
         }
         .onChange(of: appState.feedVideosMuted) { _, globalMuted in
             guard sharesFeedMute else { return }
