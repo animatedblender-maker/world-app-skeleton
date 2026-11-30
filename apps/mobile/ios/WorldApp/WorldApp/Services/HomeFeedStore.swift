@@ -1780,9 +1780,9 @@ final class HomeFeedStore {
     /// Feed Spark/video claims a ready buffer instead of cold-starting after splash.
     func warmVideosAfterAutoplayUnlock() {
         guard FeedVideoFocus.shared.allowsFeedAVWarm else { return }
-        // Warm the on-screen video band — posters/images are separate (ImageCache).
-        // Cap the AV prepare list so windowLimit==posts.count cannot open dozens of pipes.
-        let band = ColdOpenGate.isActive ? 8 : min(max(windowLimit, firstWindow), 16)
+        // Launch-safe: only the first video row. windowLimit==posts.count must not
+        // open a warm storm under splash dismiss (658 launch crash).
+        let band = 4
         let videos = Self.feedWarmVideoQueue(
             from: Array(displayedPosts.prefix(min(band, displayedPosts.count)))
         )

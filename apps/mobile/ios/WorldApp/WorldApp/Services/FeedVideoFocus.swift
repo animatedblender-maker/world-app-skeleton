@@ -95,8 +95,8 @@ final class FeedVideoFocus {
 
     /// After splash dismissed + Feed painted: allow election after a short layout settle.
     /// Prefer this over a fixed timer from splash start — unlock must not race a frozen MainActor.
-    /// Default settle is slightly longer than 100ms — TF 652 launched AV+HLS+top-up too hard.
-    func unlockAutoplayAfterFirstPaint(delayMs: UInt64 = 280) {
+    /// Longer settle after splash — 658 mounted AV too early and crashed at launch.
+    func unlockAutoplayAfterFirstPaint(delayMs: UInt64 = 450) {
         unlockTask?.cancel()
         unlockTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: delayMs * 1_000_000)
@@ -106,7 +106,9 @@ final class FeedVideoFocus {
             ColdOpenGate.begin(seconds: 5)
             PerformanceTelemetry.milestoneFromLaunch("feed_autoplay_unlock", surface: "app")
             scheduleRecompute()
-            // Kick Feed AV warm immediately — rows that appeared under splash skipped prepare.
+            // One more yield so splash teardown finishes before first Stream warm.
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled else { return }
             HomeFeedStore.shared.warmVideosAfterAutoplayUnlock()
         }
     }

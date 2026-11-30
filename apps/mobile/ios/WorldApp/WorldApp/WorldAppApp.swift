@@ -128,8 +128,8 @@ struct WorldAppApp: App {
             ]
         )
 
-        // Unlock after a short layout settle — mute-until-frames keeps first audible frame clean.
-        FeedVideoFocus.shared.unlockAutoplayAfterFirstPaint(delayMs: 280)
+        // Unlock after splash teardown — never warm Stream under the dismiss animation.
+        FeedVideoFocus.shared.unlockAutoplayAfterFirstPaint(delayMs: 450)
         _ = boot
     }
 

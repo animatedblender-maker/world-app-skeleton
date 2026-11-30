@@ -948,38 +948,36 @@ struct FacebookPostCard: View {
         let isHubFilm = PlayPlatformBridge.isHubFeedCardVideo(post)
             || PlayPlatformBridge.isHubCatalogContent(post)
             || isHubOriginShareCard
-        // Feed: video only — no Frame0/thumb poster. Stream warm must paint AV immediately.
-        ZStack {
-            Theme.matteDeep
-            InFrameVideoPlayer(
-                url: url,
-                posterURL: nil,
-                placement: nil,
-                countryCode: post.countryCode,
-                contentCountryCode: post.countryCode,
-                postID: post.id,
-                muted: false,
-                loops: true,
-                preferArchivePlayer: useArchivePath,
-                showsControls: true,
-                // Hubs shares: fit (no zoom-crop). Sparks: fill the card.
-                fillsFrame: !isHubFilm,
-                bottomChromeReserve: 0,
-                autoplaySurface: autoplaySurface,
-                tapToRevealControls: isHubFilm,
-                // Hubs on feed: FS → continuous landscape player (same buffer, no remount lag).
-                allowsFullscreen: isHubFilm,
-                // CC on Home-feed Hubs (light R2 path + archive path). Never Sparks.
-                allowsCaptions: isHubFilm,
-                showsPosterUnderlay: false,
-                onFullscreenRequest: isHubFilm ? {
-                    appState.startHubPlayback(post, expanded: true)
-                    appState.requestHubFullscreen()
-                } : nil,
-                onViewed: { Task { await PostsService.shared.recordView(post) } }
-            )
-        }
-        .background(Theme.matteDeep)
+        // Feed: video only — no poster, no paper fill (clear until AV paints).
+        // Do not put Theme.matteDeep under the player — that + early AV mount crashed launch.
+        InFrameVideoPlayer(
+            url: url,
+            posterURL: nil,
+            placement: nil,
+            countryCode: post.countryCode,
+            contentCountryCode: post.countryCode,
+            postID: post.id,
+            muted: false,
+            loops: true,
+            preferArchivePlayer: useArchivePath,
+            showsControls: true,
+            // Hubs shares: fit (no zoom-crop). Sparks: fill the card.
+            fillsFrame: !isHubFilm,
+            bottomChromeReserve: 0,
+            autoplaySurface: autoplaySurface,
+            tapToRevealControls: isHubFilm,
+            // Hubs on feed: FS → continuous landscape player (same buffer, no remount lag).
+            allowsFullscreen: isHubFilm,
+            // CC on Home-feed Hubs (light R2 path + archive path). Never Sparks.
+            allowsCaptions: isHubFilm,
+            showsPosterUnderlay: false,
+            onFullscreenRequest: isHubFilm ? {
+                appState.startHubPlayback(post, expanded: true)
+                appState.requestHubFullscreen()
+            } : nil,
+            onViewed: { Task { await PostsService.shared.recordView(post) } }
+        )
+        .background(Color.clear)
         // Single 18+ mark — top-left of the film, moderator `is_adult` only.
         .overlay(alignment: .topLeading) {
             if post.isModeratorAdultMarked {

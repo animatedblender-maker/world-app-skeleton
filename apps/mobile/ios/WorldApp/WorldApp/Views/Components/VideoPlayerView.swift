@@ -2585,15 +2585,21 @@ struct InFrameVideoPlayer: View {
     }
 
     /// Mount AV for silent preload or active play.
+    /// Never under splash — mounting Stream/R2 AV while locked jetsam'd / crashed launch (658).
     private var shouldMountPlayer: Bool {
-        playGate || preloadGate
+        guard surfaceLive else { return false }
+        if autoplaySurface == .home {
+            guard FeedVideoFocus.shared.allowsFeedAVWarm else { return false }
+        }
+        return playGate || preloadGate
     }
 
-    /// First-frame stand-in under AV. Always matte — never Color.clear over a black AV layer.
+    /// First-frame stand-in under AV.
+    /// Instant-film Feed: clear (no paper flash). Poster path: matte + thumb.
     @ViewBuilder
     private var posterFloor: some View {
         if !showsPosterUnderlay {
-            Theme.matteDeep
+            Color.clear
         } else {
             let cachedFrame0 = postID.flatMap { Frame0PosterCache.url(for: $0) }
             let usablePoster: URL? = {
@@ -2738,11 +2744,11 @@ struct InFrameVideoPlayer: View {
                         )
                     }
                 }
-                // Instant film: show AV as soon as framesReady (warm claim). Poster path: hide black AV.
-                .opacity(showsPosterUnderlay ? (framesReady ? 1 : 0) : 1)
+                // Never show an unready AVPlayerLayer (launch crash / black flash).
+                // Instant film and poster path both wait for framesReady.
+                .opacity(framesReady ? 1 : 0)
                 .animation(nil, value: framesReady)
 
-                // Poster cover only when underlay mode — never paper flash on Feed instant film.
                 if showsPosterUnderlay, !framesReady {
                     posterFloor
                         .allowsHitTesting(false)
