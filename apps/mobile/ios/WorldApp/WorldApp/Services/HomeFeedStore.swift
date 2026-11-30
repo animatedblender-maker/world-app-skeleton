@@ -1157,14 +1157,6 @@ final class HomeFeedStore {
             markOfficialWelcomeSeenIfNeeded(visiblePostID: post.id)
         }
 
-        // True exposure (viewport) — stronger label than "returned by ranking".
-        // Dwell/skip still come from FeedView appear/disappear.
-        RecommendationDecisionLog.shared.logViewportVisible(
-            post: post,
-            surface: .homeForYou,
-            position: index
-        )
-
         let fling = ScrollBudget.isFlinging
         // Unlock the entire in-memory pool immediately — artificial windowing caused
         // "stop after a few scrolls" while network was still sitting unused in `posts`.
@@ -1181,22 +1173,31 @@ final class HomeFeedStore {
         let nearTail = remainingInPool <= nearTailRemaining
         let aheadThin = remainingInPool < minAheadOfFinger
 
-        // Feed is video-first (no poster underlay). Do NOT Frame0-prefetch on every
-        // row appear — that was hitching scroll for milliseconds between moves.
-        // Images still get a light thumb band; videos rely on SparkWarmPool AV only.
-        if !fling {
-            let thumbAhead = 4
-            let end = min(displayedPosts.count, index + thumbAhead)
-            if index < end {
-                let window = Array(displayedPosts[index..<end]).filter { !$0.hasVideo }
-                if !window.isEmpty {
-                    ImageCache.shared.prefetchFeedMedia(window, maxPixelSize: 420)
-                }
+        // Mid-fling = slug-shelf light: identity + queue load-more only. No ranking
+        // logs, no image prefetch, no AV prepare storm on every cell appear.
+        if fling {
+            if nearTail || aheadThin {
+                loadMoreQueuedNearTail = true
+                scheduleDrainQueuedLoadMore(afterMs: 220, forceNearTailRetry: true)
+            }
+            return
+        }
+
+        // Settled: light ranking log + tiny image band + focus+1 AV (MediaBudget).
+        RecommendationDecisionLog.shared.logViewportVisible(
+            post: post,
+            surface: .homeForYou,
+            position: index
+        )
+        let thumbAhead = SparkWarmPool.MediaBudget.thumbAhead
+        let end = min(displayedPosts.count, index + thumbAhead)
+        if index < end {
+            let window = Array(displayedPosts[index..<end]).filter { !$0.hasVideo }
+            if !window.isEmpty {
+                ImageCache.shared.prefetchFeedMedia(window, maxPixelSize: 360)
             }
         }
 
-        // Warm focused video + ahead. Mid-fling: protect only (prepareFeedWindow
-        // already no-ops new creates while flinging).
         let videos = Self.feedWarmVideoQueue(from: displayedPosts)
         if let warmIdx = Self.feedWarmIndex(
             for: post,
@@ -1207,8 +1208,6 @@ final class HomeFeedStore {
             SparkWarmPool.shared.prepareFeedWindow(posts: videos, around: warmIdx)
         }
 
-        // Never wait for settle — top up as soon as ahead-of-finger is thin.
-        // Mid-fling: queue only (no force network) so scroll does not hitch on JSON.
         let ratioThreshold = max(0, Int(Double(max(posts.count, 1)) * prefetchRatio) - 1)
         let needsTopUp =
             nearTail
@@ -1217,11 +1216,6 @@ final class HomeFeedStore {
             || posts.count < minBufferedPool
         guard needsTopUp else { return }
 
-        if fling {
-            loadMoreQueuedNearTail = true
-            scheduleDrainQueuedLoadMore(afterMs: 180, forceNearTailRetry: true)
-            return
-        }
         requestLoadMore(forceNetwork: true)
         if loadMoreInFlight {
             loadMoreQueuedNearTail = true

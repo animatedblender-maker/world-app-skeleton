@@ -24,51 +24,36 @@ final class SparkWarmPool {
         static var isConstrained: Bool { physicalGB < 3.6 }
         static var isMid: Bool { physicalGB < 5.6 }
 
-        /// Feed/Hubs stay focus+1. Sparks is path-local and hotter than butter:
-        /// capable phones keep focus+3 decoding so whip flings never land cold.
+        /// Locked **lighter-than-light** for Feed + Hubs (same feel as slug shelves).
+        /// Sparks stays path-local hotter. Do not raise Feed/Hubs ahead day-to-day —
+        /// that is what made Home scroll hitch.
         static var playerAhead: Int { playerAheadSparks }
-        /// Brief AV-only settle after splash — posts/thumbs must stay hot (see HomeFeedStore).
         private static var coldOpen: Bool { ColdOpenGate.isActive }
-        /// Focus + next already decoding — enter-frame must be video (no paper flash).
-        /// Cold open: focus+1; after settle: ahead 2 deep so scroll lands on ready AV.
-        static var playerAheadFeed: Int {
-            if coldOpen || isConstrained { return 1 }
-            return 2
-        }
+        /// Feed = focus + 1 only (slug-shelf style).
+        static var playerAheadFeed: Int { 1 }
         static var playerAheadSparks: Int {
             if isConstrained { return 1 }
             if isMid { return 2 }
-            return 3
+            return 2
         }
         static var playerAheadHubs: Int { 1 }
-        static var thumbAhead: Int { isConstrained ? 2 : 3 }
-        static var deepPrerollFeed: Int {
-            if coldOpen || isConstrained { return 1 }
-            return 2
-        }
+        static var thumbAhead: Int { 2 }
+        static var deepPrerollFeed: Int { 1 }
         static var deepPrerollSparks: Int {
             if isConstrained { return 1 }
-            if isMid { return 2 }
-            return 3
-        }
-        static var deepPrerollHubs: Int { 1 }
-        static var maxSlots: Int {
-            if coldOpen { return 2 }
-            if isConstrained { return 2 }
-            if isMid { return 3 }
-            return 3
-        }
-        static var playerBehind: Int { 0 }
-        /// Cold open: 1. After settle: 2 Stream warms in parallel (light vs full R2 files).
-        static var maxConcurrentWarms: Int {
-            if coldOpen || isConstrained { return 1 }
             return 2
         }
-        static var forwardBufferDeep: Double { isConstrained ? 2 : 3.5 }
-        static var forwardBufferLight: Double { isConstrained ? 1 : 1.75 }
-        static var peakBitRateDeep: Double { isConstrained ? 2_500_000 : 4_000_000 }
-        static var peakBitRateLight: Double { isConstrained ? 1_500_000 : 2_800_000 }
-        static var flingAhead: Int { isConstrained || coldOpen ? 1 : 2 }
+        static var deepPrerollHubs: Int { 1 }
+        /// Two parked players max on Feed/Hubs path (focus + next).
+        static var maxSlots: Int { isConstrained || coldOpen ? 2 : 2 }
+        static var playerBehind: Int { 0 }
+        /// One warm at a time — parallel Stream/R2 warms hitch LazyVStack scroll.
+        static var maxConcurrentWarms: Int { 1 }
+        static var forwardBufferDeep: Double { isConstrained ? 1.25 : 2.0 }
+        static var forwardBufferLight: Double { isConstrained ? 0.75 : 1.0 }
+        static var peakBitRateDeep: Double { isConstrained ? 1_800_000 : 2_800_000 }
+        static var peakBitRateLight: Double { isConstrained ? 1_200_000 : 1_800_000 }
+        static var flingAhead: Int { 1 }
     }
 
     /// How aggressively to warm the Sparks sliding window.
@@ -247,7 +232,8 @@ final class SparkWarmPool {
         // willEndDragging landing, leaving page+2 cold on the next swipe.
         let now = Date()
         if !force {
-            let coalesceWindow: TimeInterval = ScrollBudget.isFlinging ? 0.28 : 0.14
+            // Feed/Hubs lighter-than-light: coalesce harder mid-fling (slug-shelf style).
+            let coalesceWindow: TimeInterval = ScrollBudget.isFlinging ? 0.40 : 0.18
             if index == lastPrepareIndex,
                posts.count == lastPreparePostCount,
                now.timeIntervalSince(lastPrepareAt) < coalesceWindow {

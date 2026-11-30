@@ -2828,24 +2828,8 @@ struct InFrameVideoPlayer: View {
             refreshFocusWinner()
             syncPlayGate(immediate: true)
         }
-        .task(id: "\(postID ?? url.absoluteString)-instant") {
-            // Poll warm readiness so enter-frame is video, not empty ZStack.
-            guard !showsPosterUnderlay else { return }
-            for _ in 0..<50 {
-                if framesReady { return }
-                if let postID, SparkWarmPool.shared.isReadyAtStart(postID: postID) {
-                    preloadGate = true
-                    framesReady = true
-                    return
-                }
-                if FeedVideoFocus.shared.autoplayUnlocked,
-                   let postID,
-                   !SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
-                    SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
-                }
-                try? await Task.sleep(nanoseconds: 40_000_000)
-            }
-        }
+        // No readiness poll loop — that fought LazyVStack scroll. Warm claim on appear
+        // + onFramesReady is enough for lighter-than-light Feed.
         .onChange(of: appState.feedVideosMuted) { _, globalMuted in
             guard sharesFeedMute else { return }
             isMuted = globalMuted
@@ -3073,33 +3057,41 @@ struct InFrameVideoPlayer: View {
 
         let ratio = FeedVideoFocus.visibleRatio(for: frame)
         let flinging = ScrollBudget.isFlinging
-        // Instagram: deep-warm as soon as the card peeks in; silent-claim before election.
-        // Skip until cold-open unlock — otherwise AV storms under splash freeze the UI.
-        // Mid-fling: do not start new AV warms (main-thread hitch between scroll moves).
-        if ratio >= 0.02, FeedVideoFocus.shared.autoplayUnlocked, !flinging {
+        // Mid-fling: GeometryReader only updates election at play-threshold crossings.
+        // No warmSingle / preloadGate / Archive resolve — that is the scroll hitch.
+        let playT = FeedVideoFocus.playThreshold
+        let keepT = FeedVideoFocus.keepThreshold
+        let crossedPlay =
+            (lastReportedRatio < playT && ratio >= playT)
+            || (lastReportedRatio >= playT && ratio < keepT)
+        if flinging {
+            let deadband: CGFloat = 0.10
+            if !crossedPlay, abs(ratio - lastReportedRatio) < deadband, lastReportedRatio >= 0 {
+                return
+            }
+            lastReportedRatio = ratio
+            if crossedPlay {
+                FeedVideoFocus.shared.report(id: focusID, visibleRatio: ratio)
+                refreshFocusWinner()
+            }
+            return
+        }
+        // Settled: deep-warm on peek; silent mount before election (focus+1 budget).
+        if ratio >= 0.02, FeedVideoFocus.shared.autoplayUnlocked {
             if let postID, !SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
                 SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
             }
             if usesArchivePath {
                 ArchiveVideoPlayback.warmResolve(url)
             }
-            // Mount silent player early so claim finishes before ≥play threshold.
             if ratio >= 0.04, !preloadGate {
                 preloadGate = true
             }
         } else if ratio < 0.02, preloadGate, !playGate {
             preloadGate = false
         }
-        // Keep in sync with FeedVideoFocus minVisibleToPlay / minVisibleToKeep.
-        let playT = FeedVideoFocus.playThreshold
-        let keepT = FeedVideoFocus.keepThreshold
-        let crossedPlay =
-            (lastReportedRatio < playT && ratio >= playT)
-            || (lastReportedRatio >= playT && ratio < keepT)
-        // Wider deadband while flinging — GeometryReader midY/minY spam was hitching scroll.
-        let deadband: CGFloat = flinging ? 0.06 : 0.02
-        if !crossedPlay, abs(ratio - lastReportedRatio) < deadband, lastReportedRatio >= 0 {
-            if !flinging { refreshFocusWinner() }
+        if !crossedPlay, abs(ratio - lastReportedRatio) < 0.03, lastReportedRatio >= 0 {
+            refreshFocusWinner()
             return
         }
         lastReportedRatio = ratio
