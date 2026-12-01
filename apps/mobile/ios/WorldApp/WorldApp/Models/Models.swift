@@ -44,11 +44,48 @@ struct PostMediaPayload: Sendable {
     /// Optional media duration in seconds (stamped at publish for channel short→Spark).
     let durationSeconds: Double?
 
+    /// Launch watchdog (0x8BADF00D): ranking called parse on every getter and each
+    /// parse spun a new ISO8601DateFormatter/ICU on the main thread. Cache + reuse.
+    private static let parseLock = NSLock()
+    private static var payloadCache: [String: PostMediaPayload] = [:]
+    private static let payloadCacheLimit = 512
+    private static let isoFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private static let isoBasic: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
     static func parse(from mediaURL: String?) -> PostMediaPayload? {
         guard let raw = mediaURL?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return nil
         }
 
+        parseLock.lock()
+        if let hit = payloadCache[raw] {
+            parseLock.unlock()
+            return hit
+        }
+        parseLock.unlock()
+
+        let parsed = parseUncached(raw)
+
+        parseLock.lock()
+        if payloadCache.count >= payloadCacheLimit {
+            payloadCache.removeAll(keepingCapacity: true)
+        }
+        if let parsed {
+            payloadCache[raw] = parsed
+        }
+        parseLock.unlock()
+        return parsed
+    }
+
+    private static func parseUncached(_ raw: String) -> PostMediaPayload? {
         if raw.hasPrefix("{") || raw.hasPrefix("[") {
             guard let data = raw.data(using: .utf8),
                   let json = try? JSONSerialization.jsonObject(with: data)
@@ -190,11 +227,12 @@ struct PostMediaPayload: Sendable {
 
     private static func parseDate(_ value: String?) -> Date? {
         guard let value, !value.isEmpty else { return nil }
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = formatter.date(from: value) { return date }
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: value)
+        // Reuse static formatters under lock — creating one per call ICU-thrashed launch
+        // ranking and FRONTBOARD-killed the app (0x8BADF00D).
+        parseLock.lock()
+        defer { parseLock.unlock() }
+        if let date = isoFractional.date(from: value) { return date }
+        return isoBasic.date(from: value)
     }
 
     private static func inferMediaType(from url: String) -> String {

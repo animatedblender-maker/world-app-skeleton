@@ -500,18 +500,18 @@ final class HomeFeedStore {
 
         // 1) Instant disk paint — never wait on GraphQL / Frame0 / strip discover.
         // Skip when a prior Review thin lock is still set (avoids flash-then-wipe).
+        // CRITICAL: do NOT run greedyRerank/rankForSessionSync on this tick — that
+        // ICU-parsed every media JSON on main and FRONTBOARD-killed launch (0x8BADF00D).
         if !catalogForcedEmpty, posts.isEmpty || forceReplace {
             if let cached = ContentCache.shared.posts(for: .homeFeed) {
                 let pool = Self.liveOnlyPosts(
                     BlockService.shared.filterPosts(cached.excludingMoments().forHomeFeed())
                 )
                 if !pool.isEmpty {
-                    // Demote last open's head so cache paint isn't a carbon copy every launch.
-                    let ranked = Self.weaveWrittenAmongMedia(
-                        demoteRecentHead(rankForSessionSync(pool))
-                    )
+                    // Cheap demote only — full compose ranks after first paint.
+                    let fast = Self.weaveWrittenAmongMedia(demoteRecentHead(pool))
                     applyPosts(
-                        Array(ranked.prefix(24)),
+                        Array(fast.prefix(24)),
                         replace: true,
                         sessionId: feedSessionId,
                         alreadyRanked: true
@@ -520,6 +520,24 @@ final class HomeFeedStore {
                     didPaint = true
                     isRefreshing = false
                     Task { await warmHead(lite: true) }
+                    // Soft rank after paint if the user has not scrolled yet.
+                    let genCapture = gen
+                    let seedPool = pool
+                    Task(priority: .utility) { [weak self] in
+                        guard let self else { return }
+                        try? await Task.sleep(nanoseconds: 200_000_000)
+                        guard genCapture == self.generation, !self.userEngagedThisSession else { return }
+                        let ranked = Self.weaveWrittenAmongMedia(
+                            self.demoteRecentHead(self.rankForSessionSync(seedPool))
+                        )
+                        guard genCapture == self.generation, !self.userEngagedThisSession else { return }
+                        self.applyPosts(
+                            Array(ranked.prefix(max(24, self.posts.count))),
+                            replace: true,
+                            sessionId: self.feedSessionId,
+                            alreadyRanked: true
+                        )
+                    }
                 } else if posts.isEmpty {
                     isBootstrapping = true
                 }
