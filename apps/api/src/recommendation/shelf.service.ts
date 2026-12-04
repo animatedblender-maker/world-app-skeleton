@@ -517,8 +517,10 @@ function rowToCard(row: RawPostRow, slug: HubParentSlug): ThinShelfCard {
     row.stream_uid && String(row.stream_uid).trim()
       ? String(row.stream_uid).trim()
       : null;
+  // Cloudflare Stream HLS off by default (quota full). Opt-in STREAM_PLAYBACK=1 only.
   let playback: ThinShelfCard['playback'] = null;
-  if (streamUid) {
+  const streamPlaybackOn = process.env.STREAM_PLAYBACK?.trim() === '1';
+  if (streamPlaybackOn && streamUid) {
     const fields = playbackFieldsForStreamUid(streamUid);
     if (fields.hls) {
       playback = { hls: fields.hls, poster: fields.poster };

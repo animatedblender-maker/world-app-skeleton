@@ -27,7 +27,10 @@
     "media:stream-ingest": "tsx src/media/stream-ingest.ts",
     "media:stream-ingest:dry": "tsx src/media/stream-ingest.ts --dry-run",
     "media:stream-dedupe": "tsx src/media/stream-dedupe-cleanup.ts",
-    "media:stream-ingest-feed-head": "tsx src/media/stream-ingest.ts --feed-head"
+    "media:stream-ingest-feed-head": "tsx src/media/stream-ingest.ts --feed-head",
+    "media:bunny-sync": "tsx src/media/bunny-sync.ts",
+    "media:bunny-sync:dry": "tsx src/media/bunny-sync.ts --dry-run",
+    "media:bunny-sync-feed-head": "tsx src/media/bunny-sync.ts --feed-head"
   },
   "engines": {
     "node": "22.x"

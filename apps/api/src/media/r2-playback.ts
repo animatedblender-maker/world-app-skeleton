@@ -20,6 +20,7 @@ import {
   r2Configured,
 } from '../content-pipeline/r2.js';
 import type { S3Client } from '@aws-sdk/client-s3';
+import { resolveBunnyPlayUrlForKey } from './bunny.js';
 
 /** Re-mint when less than this many seconds remain on a cached presign. */
 const RESIGN_SLACK_SECONDS = 12 * 3600; // 12h before expiry
@@ -62,12 +63,25 @@ export function publicObjectUrl(key: string): string | null {
 /**
  * Resolve a durable play URL for an R2 object key.
  *
- * Always mint a **signed GET** when credentials exist. `pub-*.r2.dev` is currently
+ * Prefer Bunny CDN when the object was synced (stable path, edge cache).
+ * Else mint a **signed R2 GET** when credentials exist. `pub-*.r2.dev` is currently
  * CF 1010 / 403 for this bucket — never prefer it unless R2_FORCE_PUBLIC=1.
  */
 export async function resolvePlayUrlForKey(key: string): Promise<string | null> {
   const clean = key.replace(/^\/+/, '').trim();
   if (!clean) return null;
+
+  // Hot delivery: Bunny Storage + CDN (same key as R2) when present.
+  try {
+    const bunnyUrl = await resolveBunnyPlayUrlForKey(clean);
+    if (bunnyUrl) {
+      const now = Date.now();
+      urlCache.set(clean, { url: bunnyUrl, staleAt: now + 30 * 60 * 1000 });
+      return bunnyUrl;
+    }
+  } catch (err) {
+    console.warn('[r2-playback] bunny resolve failed', clean.slice(0, 80), err);
+  }
 
   const forcePublic = process.env.R2_FORCE_PUBLIC === '1' || process.env.R2_FORCE_PUBLIC === 'true';
   if (forcePublic) {
@@ -172,8 +186,14 @@ function existingPlayUrlStillFresh(mediaUrl: string | null | undefined): string 
       if (u.hostname.includes('r2.cloudflarestorage.com')) {
         return null;
       }
-      // Non-R2 public (supabase / custom CDN) — keep.
-      if (u.hostname.includes('supabase') || u.hostname.includes('matterya.com')) {
+      // Bunny CDN / media.matterya.com / supabase — stable public, keep.
+      const host = u.hostname.toLowerCase();
+      if (
+        host.includes('b-cdn.net') ||
+        host === 'media.matterya.com' ||
+        host.includes('supabase') ||
+        host.includes('matterya.com')
+      ) {
         return candidate;
       }
     }

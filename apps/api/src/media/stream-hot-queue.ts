@@ -23,13 +23,11 @@ type HotJob = {
 };
 
 /**
- * Hot ingest on by default (race-locked by R2 key). Set STREAM_HOT_INGEST=0 to pause.
- * Was opt-in after the twin-copy scare; that left Feed on slow R2 while coverage stalled.
+ * Cloudflare Stream abandoned (quota full at ~300 videos). Hot ingest stays OFF
+ * unless STREAM_HOT_INGEST=1. Playback moved to R2 / Bunny progressive MP4.
  */
 function hotIngestEnabled(): boolean {
-  const raw = process.env.STREAM_HOT_INGEST?.trim().toLowerCase();
-  if (raw === '0' || raw === 'false' || raw === 'off') return false;
-  return true;
+  return process.env.STREAM_HOT_INGEST?.trim() === '1';
 }
 
 const MAX_CONCURRENT = 1;

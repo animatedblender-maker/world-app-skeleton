@@ -2,8 +2,8 @@ import Foundation
 
 enum ContentCacheKey: String, CaseIterable {
     /// Bump suffix whenever feed identity changes (kills stale Reddit / expired-thumb disk cache).
-    /// v8: force re-decode so thin-feed Stream HLS mediaURLs replace cached R2 JSON blobs.
-    case homeFeed = "homeFeed.v8_stream_hls"
+    /// v9: drop Stream HLS-stamped cache; prefer Bunny/R2 progressive MP4.
+    case homeFeed = "homeFeed.v9_bunny_mp4"
     /// Bump when hubs catalog thumbs must re-fetch (expired embeds / sparse disk paint).
     case livingVideos = "livingVideos.v3_hubs_dense_thumbs"
     case savedPosts

@@ -42,7 +42,7 @@ enum SupabaseStorageAccess {
 }
 
 enum MediaURLResolver {
-    /// Cloudflare Stream HLS / host — always prefer over cold R2 MP4.
+    /// Cloudflare Stream HLS / .m3u8 — abandoned (quota full). Never play these.
     static func isCloudflareStreamURL(_ url: URL) -> Bool {
         let lower = url.absoluteString.lowercased()
         return lower.contains("cloudflarestream.com") || lower.contains(".m3u8")
@@ -54,53 +54,55 @@ enum MediaURLResolver {
         if mt == "image" || mt == "photo" || mt == "gif" || mt == "none" || mt == "text" {
             return nil
         }
-        // Thin feed rewrites mediaURL to Stream HLS — take that before any R2 JSON payload.
-        if let raw = post.mediaURL?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !raw.isEmpty,
-           !raw.hasPrefix("{"),
-           !raw.hasPrefix("["),
-           let stream = resolve(raw),
-           isCloudflareStreamURL(stream),
-           !isImageURL(stream) {
-            return stream
-        }
+        // Progressive MP4 only (Bunny CDN / R2). Skip Stream HLS.
         if let payload = post.mediaPayload {
             let types = payload.types.map { $0.lowercased() }
             if types.contains("image") && !types.contains("video") {
                 return nil
             }
-            // Prefer any Stream/HLS row inside a JSON pack (rare) before R2 mp4.
-            for url in payload.urls {
-                if let resolved = resolve(url), isCloudflareStreamURL(resolved), !isImageURL(resolved) {
+            let pairs = zip(payload.urls, payload.types)
+            for (url, type) in pairs where type.lowercased() == "video" {
+                if let resolved = resolve(url),
+                   !isImageURL(resolved),
+                   !isCloudflareStreamURL(resolved) {
                     return resolved
                 }
             }
-            let pairs = zip(payload.urls, payload.types)
-            for (url, type) in pairs where type.lowercased() == "video" {
-                // Prefer typed video rows — don't over-filter with isVideoURL (signed R2 paths vary).
-                if let resolved = resolve(url), !isImageURL(resolved) { return resolved }
-            }
-            // Payload without type tags but clearly a spark/reel/video post.
             if post.hasVideo || post.isReel || post.isSpark {
                 for url in payload.urls {
-                    if let resolved = resolve(url), !isImageURL(resolved) { return resolved }
+                    if let resolved = resolve(url),
+                       !isImageURL(resolved),
+                       !isCloudflareStreamURL(resolved) {
+                        return resolved
+                    }
                 }
             }
         }
 
-        // Plain mediaURL (most R2 / Supabase sparks land here).
+        // Plain mediaURL (Bunny / R2 / Supabase sparks land here).
         if post.hasVideo || post.isReel || post.isSpark {
-            if let media = resolve(post.mediaURL), !isImageURL(media) { return media }
-            // Some rows only stamp the playable file on primaryMediaURL / thumb.
-            if let primary = resolve(post.primaryMediaURL), !isImageURL(primary) {
+            if let media = resolve(post.mediaURL),
+               !isImageURL(media),
+               !isCloudflareStreamURL(media) {
+                return media
+            }
+            if let primary = resolve(post.primaryMediaURL),
+               !isImageURL(primary),
+               !isCloudflareStreamURL(primary) {
                 if isVideoURL(primary) || post.hasVideo || post.isReel { return primary }
             }
-            if let thumb = resolve(post.thumbURL), isVideoURL(thumb) { return thumb }
+            if let thumb = resolve(post.thumbURL),
+               isVideoURL(thumb),
+               !isCloudflareStreamURL(thumb) {
+                return thumb
+            }
         }
 
-        // Last resort: any mediaURL that looks like video even if media_type was wrong.
-        // Skip when payload already declared image-only.
-        if let media = resolve(post.mediaURL), isVideoURL(media) { return media }
+        if let media = resolve(post.mediaURL),
+           isVideoURL(media),
+           !isCloudflareStreamURL(media) {
+            return media
+        }
         return nil
     }
 
