@@ -568,14 +568,14 @@ final class HomeFeedStore {
             if thin.reviewThin, ReviewThinCatalog.isReviewAccount {
                 lockCatalogForcedEmpty()
             } else if livePool.isEmpty, thin.nextCursor != nil {
+                // Empty ledger window — must walk before we can paint anything.
                 let expanded = await expandFreshHead(initial: [], startingCursor: thin.nextCursor)
                 livePool = expanded.items
                 if let cur = expanded.cursor { nextCursor = cur }
-            } else if forceReplace, !livePool.isEmpty {
-                let expanded = await expandFreshHead(initial: livePool, startingCursor: thin.nextCursor)
-                livePool = expanded.items
-                if let cur = expanded.cursor { nextCursor = cur }
             }
+            // Paint the first thin page immediately. Do NOT await expandFreshHead while
+            // the skeleton is up — that walked up to 8×~/v1/feed (~20–50s) on cold open
+            // after a ContentCache bump (v9) and looked like a forever "Loading feed…".
             if catalogForcedEmpty {
                 // already locked empty above
             } else if !livePool.isEmpty {
@@ -605,6 +605,37 @@ final class HomeFeedStore {
                     didPaint = true
                     hasMore = thin.nextCursor != nil || head.count >= 8
                     Task { await warmHead(lite: true) }
+
+                    // Background top-up for reshape freshness (after skeleton is gone).
+                    if forceReplace, let cur = thin.nextCursor, !cur.isEmpty {
+                        let genCapture = gen
+                        let seed = head
+                        let sessionCapture = feedSessionId
+                        Task(priority: .utility) { [weak self] in
+                            guard let self else { return }
+                            let expanded = await self.expandFreshHead(
+                                initial: seed,
+                                startingCursor: cur
+                            )
+                            guard genCapture == self.generation else { return }
+                            if let c = expanded.cursor { self.nextCursor = c }
+                            let more = Self.liveOnlyPosts(expanded.items)
+                            guard more.count > seed.count else { return }
+                            let ranked = self.demoteRecentHead(self.rankForSessionSync(more))
+                            guard genCapture == self.generation else { return }
+                            if self.userEngagedThisSession || ScrollBudget.isFlinging {
+                                await self.softMergePreservingHead(ranked)
+                            } else {
+                                self.applyPosts(
+                                    Array(ranked.prefix(max(36, self.posts.count))),
+                                    replace: true,
+                                    sessionId: sessionCapture,
+                                    alreadyRanked: true
+                                )
+                                ContentCache.shared.setPosts(self.posts, for: .homeFeed)
+                            }
+                        }
+                    }
                 }
             }
             // Normal accounts: empty thin head falls through to Sparks / GraphQL top-ups below.

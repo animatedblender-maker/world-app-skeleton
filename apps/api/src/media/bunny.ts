@@ -152,12 +152,18 @@ export async function bunnyObjectExists(key: string): Promise<boolean> {
   const client = getBunny();
   if (!client) return false;
   try {
-    await client.send(
-      new HeadObjectCommand({
-        Bucket: bunnyStorageZone(),
-        Key: clean,
-      })
-    );
+    // Cap HEAD so feed freshen never stalls on a slow Bunny S3 round-trip.
+    await Promise.race([
+      client.send(
+        new HeadObjectCommand({
+          Bucket: bunnyStorageZone(),
+          Key: clean,
+        })
+      ),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('bunny head timeout')), 1_500)
+      ),
+    ]);
     cacheSet(clean, true);
     return true;
   } catch {

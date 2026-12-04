@@ -20,7 +20,11 @@ import {
   r2Configured,
 } from '../content-pipeline/r2.js';
 import type { S3Client } from '@aws-sdk/client-s3';
-import { resolveBunnyPlayUrlForKey } from './bunny.js';
+import {
+  bunnyMediaBase,
+  bunnyPublicUrl,
+  resolveBunnyPlayUrlForKey,
+} from './bunny.js';
 
 /** Re-mint when less than this many seconds remain on a cached presign. */
 const RESIGN_SLACK_SECONDS = 12 * 3600; // 12h before expiry
@@ -71,13 +75,24 @@ export async function resolvePlayUrlForKey(key: string): Promise<string | null> 
   const clean = key.replace(/^\/+/, '').trim();
   if (!clean) return null;
 
-  // Hot delivery: Bunny Storage + CDN (same key as R2) when present.
+  // Hot delivery: Bunny CDN. ShortForm uses optimistic public URLs (no S3 HEAD) so
+  // /v1/feed never stalls when Bunny HeadObject hangs from Render. LongForm still
+  // probes existence (smaller volume) then falls back to signed R2.
   try {
-    const bunnyUrl = await resolveBunnyPlayUrlForKey(clean);
-    if (bunnyUrl) {
-      const now = Date.now();
-      urlCache.set(clean, { url: bunnyUrl, staleAt: now + 30 * 60 * 1000 });
-      return bunnyUrl;
+    if (bunnyMediaBase() && /^ShortForm\//i.test(clean)) {
+      const bunnyUrl = bunnyPublicUrl(clean);
+      if (bunnyUrl) {
+        const now = Date.now();
+        urlCache.set(clean, { url: bunnyUrl, staleAt: now + 30 * 60 * 1000 });
+        return bunnyUrl;
+      }
+    } else {
+      const bunnyUrl = await resolveBunnyPlayUrlForKey(clean);
+      if (bunnyUrl) {
+        const now = Date.now();
+        urlCache.set(clean, { url: bunnyUrl, staleAt: now + 30 * 60 * 1000 });
+        return bunnyUrl;
+      }
     }
   } catch (err) {
     console.warn('[r2-playback] bunny resolve failed', clean.slice(0, 80), err);
