@@ -30,7 +30,9 @@
     "media:stream-ingest-feed-head": "tsx src/media/stream-ingest.ts --feed-head",
     "media:bunny-sync": "tsx src/media/bunny-sync.ts",
     "media:bunny-sync:dry": "tsx src/media/bunny-sync.ts --dry-run",
-    "media:bunny-sync-feed-head": "tsx src/media/bunny-sync.ts --feed-head"
+    "media:bunny-sync-feed-head": "tsx src/media/bunny-sync.ts --feed-head",
+    "media:bunny-sync-r2": "tsx src/media/bunny-sync-r2.ts",
+    "media:bunny-sync-shortform": "tsx src/media/bunny-sync-r2.ts --prefix=ShortForm/"
   },
   "engines": {
     "node": "22.x"
