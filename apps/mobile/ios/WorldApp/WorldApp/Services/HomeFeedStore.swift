@@ -100,19 +100,22 @@ final class HomeFeedStore {
     private static let officialWelcomeSeenKey = "matterya.home.officialWelcomeSeen.v1"
     private var cachedOfficialWelcome: CountryPost?
 
-    /// Network page size — fat pages so one round-trip covers many scrolls.
-    private let pageSize = 24
-    private let windowPageSize = 24
+    /// Network page size — max the client allows (`SurfacePageClient` clamps at 64).
+    private let pageSize = 64
+    private let windowPageSize = 64
     /// First paint window — then unlock full pool (LazyVStack virtualizes).
-    private let firstWindow = 12
-    /// Prefetch as soon as the finger is past the first ~25% of the pool.
-    private let prefetchRatio = 0.25
-    /// Request next batch when ~16 cards remain (never wait at the absolute end).
-    private let nearTailRemaining = 16
-    /// Keep this many posts buffered ahead of the finger — Instagram-class.
-    private let minBufferedPool = 64
+    private let firstWindow = 24
+    /// Prefetch once the finger is past ~20% of the pool (never wait near the end).
+    private let prefetchRatio = 0.20
+    /// Request next batch when ~60 cards remain (never wait at the absolute end).
+    private let nearTailRemaining = 60
+    /// Keep a deep pool so scroll rarely hits network — fill further in background.
+    private let minBufferedPool = 200
     /// Minimum unconsumed pool rows ahead of `lastVisibleIndex` before we stop topping up.
-    private let minAheadOfFinger = 32
+    private let minAheadOfFinger = 80
+    /// Background fill target after first paint (walk cursor as far as inventory allows).
+    private let backgroundFillTarget = 2_000
+    private let backgroundFillMaxPasses = 40
 
     private init() {
         scrollSettleObserver = NotificationCenter.default.addObserver(
@@ -376,14 +379,14 @@ final class HomeFeedStore {
         var cursor = startingCursor
         let recent = Set(persistedLastHeadIDs())
         let freshCount = pooled.filter { !recent.contains($0.id) }.count
-        // Already enough new material — skip extra round-trips.
-        if freshCount >= 20 || cursor == nil { return (pooled, cursor) }
+        // Already a deep fresh head — skip extra round-trips on the critical path.
+        if freshCount >= 64 || cursor == nil { return (pooled, cursor) }
 
         var seen = Set(pooled.map(\.id))
-        for _ in 0..<8 {
+        for _ in 0..<16 {
             guard let cur = cursor, !cur.isEmpty else { break }
             guard let page = await SurfacePageClient.fetchHomeFeed(
-                limit: 48,
+                limit: pageSize,
                 cursor: cur,
                 session: feedSessionId
             ) else { break }
@@ -397,10 +400,25 @@ final class HomeFeedStore {
                 pooled.append(post)
             }
             let fresh = pooled.filter { !recent.contains($0.id) }.count
-            if fresh >= 20 { break }
+            if fresh >= 64 { break }
             if page.nextCursor == nil { break }
         }
         return (pooled, cursor)
+    }
+
+    /// After first paint: keep pulling `/v1/feed` in the background until the pool is deep
+    /// or the cursor ends — user should not wait at the bottom for the next 50+.
+    private func scheduleBackgroundInventoryFill(generation gen: Int) {
+        Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            // Let first paint + lite warm settle before the network storm.
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard gen == self.generation, !self.catalogForcedEmpty else { return }
+            await self.ensureBufferedPool(
+                targetOverride: self.backgroundFillTarget,
+                maxPasses: self.backgroundFillMaxPasses
+            )
+        }
     }
 
     var displayedPosts: [CountryPost] {
@@ -586,7 +604,8 @@ final class HomeFeedStore {
                 if forceReplace || !paintedBefore {
                     rankedFast = demoteRecentHead(rankForSessionSync(rankedFast))
                 }
-                let head = Array(rankedFast.prefix(forceReplace ? 36 : 24))
+                // Paint a thin head fast; background fill walks the cursor deep (≥50+).
+                let head = Array(rankedFast.prefix(forceReplace ? 48 : 32))
                 if !head.isEmpty {
                     // Never yank the list under a mid-scroll finger — cache may have
                     // painted, user scrolled, then thin network returned with forceReplace.
@@ -606,7 +625,10 @@ final class HomeFeedStore {
                     hasMore = thin.nextCursor != nil || head.count >= 8
                     Task { await warmHead(lite: true) }
 
-                    // Background top-up for reshape freshness (after skeleton is gone).
+                    // Always fill inventory in the background after paint (not only pull-to-refresh).
+                    scheduleBackgroundInventoryFill(generation: gen)
+
+                    // Extra reshape walk when forcing a fresh head.
                     if forceReplace, let cur = thin.nextCursor, !cur.isEmpty {
                         let genCapture = gen
                         let seed = head
@@ -627,13 +649,17 @@ final class HomeFeedStore {
                                 await self.softMergePreservingHead(ranked)
                             } else {
                                 self.applyPosts(
-                                    Array(ranked.prefix(max(36, self.posts.count))),
+                                    Array(ranked.prefix(max(64, self.posts.count))),
                                     replace: true,
                                     sessionId: sessionCapture,
                                     alreadyRanked: true
                                 )
                                 ContentCache.shared.setPosts(self.posts, for: .homeFeed)
                             }
+                            await self.ensureBufferedPool(
+                                targetOverride: self.backgroundFillTarget,
+                                maxPasses: self.backgroundFillMaxPasses
+                            )
                         }
                     }
                 }
@@ -737,7 +763,7 @@ final class HomeFeedStore {
     /// - Parameters:
     ///   - targetOverride: softer launch target (default `minBufferedPool`).
     ///   - maxPasses: cap network storms (default 12).
-    func ensureBufferedPool(targetOverride: Int? = nil, maxPasses: Int = 12) async {
+    func ensureBufferedPool(targetOverride: Int? = nil, maxPasses: Int = 16) async {
         if catalogForcedEmpty {
             hasMore = false
             return
@@ -1232,7 +1258,7 @@ final class HomeFeedStore {
             return
         }
 
-        // Settled: light ranking log + tiny image band + focus+1 AV (MediaBudget).
+        // Settled: image thumbs for photo cards + Instagram-class AV ahead window.
         RecommendationDecisionLog.shared.logViewportVisible(
             post: post,
             surface: .homeForYou,
@@ -1247,6 +1273,7 @@ final class HomeFeedStore {
             }
         }
 
+        // Warm a sliding video window ahead of the finger (not the entire pool).
         let videos = Self.feedWarmVideoQueue(from: displayedPosts)
         if let warmIdx = Self.feedWarmIndex(
             for: post,
@@ -1829,9 +1856,8 @@ final class HomeFeedStore {
     /// Feed Spark/video claims a ready buffer instead of cold-starting after splash.
     func warmVideosAfterAutoplayUnlock() {
         guard FeedVideoFocus.shared.allowsFeedAVWarm else { return }
-        // Launch-safe: only the first video row. windowLimit==posts.count must not
-        // open a warm storm under splash dismiss (658 launch crash).
-        let band = 4
+        // Match Sparks open band — focus + ahead deep-preroll so first cards claim ready film.
+        let band = max(8, SparkWarmPool.MediaBudget.playerAheadFeed + SparkWarmPool.MediaBudget.deepPrerollFeed + 3)
         let videos = Self.feedWarmVideoQueue(
             from: Array(displayedPosts.prefix(min(band, displayedPosts.count)))
         )

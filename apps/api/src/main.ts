@@ -1665,7 +1665,8 @@ app.get('/v1/config', async (req: Request, res: Response) => {
 app.get('/v1/feed', async (req: Request, res: Response) => {
   try {
     const user = await getUserFromRequest(req).catch(() => null);
-    const limit = Math.min(Math.max(Number(req.query.limit) || 24, 1), 48);
+    // Fat pages so iOS can background-fill 50–100+ posts without many RTTs.
+    const limit = Math.min(Math.max(Number(req.query.limit) || 24, 1), 64);
     const cursor = req.query.cursor ? String(req.query.cursor) : null;
     const idempotencyKey = req.query.idempotencyKey
       ? String(req.query.idempotencyKey)
@@ -1710,7 +1711,8 @@ app.get('/v1/feed', async (req: Request, res: Response) => {
 app.get('/v1/sparks', async (req: Request, res: Response) => {
   try {
     const user = await getUserFromRequest(req).catch(() => null);
-    const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 40);
+    // Fat pages so iOS background fill can buffer 50–100+ posts without many RTTs.
+    const limit = Math.min(Math.max(Number(req.query.limit) || 24, 1), 64);
     const cursor = req.query.cursor ? String(req.query.cursor) : null;
     const slug = req.query.slug ? String(req.query.slug) : null;
     // Client can pass exclude=id,id,… (watched / already in pager) for endless unwatched.

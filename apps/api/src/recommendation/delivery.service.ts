@@ -315,7 +315,8 @@ export async function reserveDeliveryBatch(input: {
   const userId = String(input.userId).trim();
   const surface = input.surface;
   const key = String(input.idempotencyKey ?? '').trim().slice(0, 128) || randomUUID();
-  const want = Math.min(Math.max(Number(input.limit) || 12, 1), 40);
+  // Match /v1/feed max page size so ledger batches can fill fat client pages.
+  const want = Math.min(Math.max(Number(input.limit) || 12, 1), 64);
 
   const prior = await loadCommittedBatch(userId, surface, key);
   if (prior) return prior;
