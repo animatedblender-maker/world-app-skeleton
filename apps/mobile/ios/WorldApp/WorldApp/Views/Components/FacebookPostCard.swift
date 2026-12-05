@@ -876,15 +876,17 @@ struct FacebookPostCard: View {
         if let aspect = FacebookMediaLayout.aspectRatio(for: post, context: mediaContext) {
             let isFeedAutoplayVideo = post.hasVideo
                 && mediaContext == .feed
-                && !opensAsSpark
                 && post.playableVideoURL != nil
 
             Group {
                 if post.hasVideo {
-                    // Feed/profile: one autoplay winner with in-frame scrub/pause (no post navigation).
-                    if isFeedAutoplayVideo, let url = post.playableVideoURL {
+                    // Feed: real film only — Instagram readiness = AV buffered ahead, not Frame0.
+                    // Sparks on Feed autoplay like everything else (tap still opens Sparks).
+                    if mediaContext == .feed, let url = post.playableVideoURL {
                         feedAutoplayVideo(url: url)
-                    } else {
+                    } else if isFeedAutoplayVideo, let url = post.playableVideoURL {
+                        feedAutoplayVideo(url: url)
+                    } else if mediaContext != .feed {
                         feedVideoPoster
                     }
                 } else if !post.feedImageURLs.isEmpty {
@@ -906,6 +908,8 @@ struct FacebookPostCard: View {
                             maxPixelSize: 540,
                             contentMode: .fit,
                             placeholder: AnyView(mediaPlaceholder),
+                            // Feed Media Plane v2: never fling-skip paint.
+                            urgent: true,
                             onZoomingChanged: { zooming in
                                 isPhotoPinching = zooming
                             },
@@ -948,8 +952,7 @@ struct FacebookPostCard: View {
         let isHubFilm = PlayPlatformBridge.isHubFeedCardVideo(post)
             || PlayPlatformBridge.isHubCatalogContent(post)
             || isHubOriginShareCard
-        // Feed: video only — no poster, no paper fill (clear until AV paints).
-        // Do not put Theme.matteDeep under the player — that + early AV mount crashed launch.
+        // Real film — readiness comes from AV warm ahead of the cell (not Frame0 stills).
         InFrameVideoPlayer(
             url: url,
             posterURL: nil,
@@ -977,7 +980,7 @@ struct FacebookPostCard: View {
             } : nil,
             onViewed: { Task { await PostsService.shared.recordView(post) } }
         )
-        .background(Color.clear)
+        .background(Theme.videoVoid)
         // Single 18+ mark — top-left of the film, moderator `is_adult` only.
         .overlay(alignment: .topLeading) {
             if post.isModeratorAdultMarked {
@@ -1094,12 +1097,19 @@ struct FacebookPostCard: View {
     }
 
     private var mediaPlaceholder: some View {
-        // Videos: black like Sparks (never cream/paper flash). Photos keep muted canvas.
+        // Intentional hold — ProgressView so late bytes look designed, not broken.
         Rectangle()
             .fill(post.hasVideo ? Color.black : Theme.canvasMuted)
             .overlay {
+                ProgressView()
+                    .tint(post.hasVideo ? Color.white.opacity(0.55) : Theme.inkMuted)
+                    .scaleEffect(0.9)
+            }
+            .overlay(alignment: .bottom) {
                 Image(systemName: post.hasVideo ? "video" : "photo")
-                    .foregroundStyle(post.hasVideo ? Color.white.opacity(0.35) : Theme.inkMuted)
+                    .font(.system(size: 16, weight: .light))
+                    .foregroundStyle(post.hasVideo ? Color.white.opacity(0.28) : Theme.inkMuted.opacity(0.4))
+                    .padding(.bottom, 14)
             }
     }
 

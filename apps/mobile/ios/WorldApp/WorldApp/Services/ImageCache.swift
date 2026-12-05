@@ -13,8 +13,8 @@ final class ImageCache: @unchecked Sendable {
 
     private let memoryCache = NSCache<NSString, UIImage>()
     private let inflight = InflightTable()
-    /// Cap concurrent image loads — high enough for Masquerade space pages, low enough to spare scroll.
-    private let downloadGate = DownloadGate(maxConcurrent: 6)
+    /// Cap concurrent image loads — raised for Feed Media Plane gallery decode-ahead.
+    private let downloadGate = DownloadGate(maxConcurrent: 10)
     private let session: URLSession
     private let diskDirectory: URL
     private let ioQueue = DispatchQueue(label: "com.matterya.imagecache.io", qos: .utility)
@@ -22,18 +22,21 @@ final class ImageCache: @unchecked Sendable {
     private static let sizeBuckets: [CGFloat] = [240, 280, 320, 360, 420, 480, 720, 1080, 1440]
 
     private init() {
-        memoryCache.countLimit = 120
-        memoryCache.totalCostLimit = 32 * 1024 * 1024
+        // Feed Media Plane v2: hold a full near-viewport band of 540px photos + avatars.
+        // 120/32MB was thrashing → blank cells after a few gallery swipes.
+        memoryCache.countLimit = 280
+        memoryCache.totalCostLimit = 96 * 1024 * 1024
 
         let configuration = URLSessionConfiguration.default
         // Short timeouts — fail fast and fall back to services/img rather than hang on .thumbs.
-        configuration.timeoutIntervalForRequest = 6
-        configuration.timeoutIntervalForResource = 10
-        configuration.httpMaximumConnectionsPerHost = 3
+        configuration.timeoutIntervalForRequest = 8
+        configuration.timeoutIntervalForResource = 14
+        // Feed galleries need parallel page fetches (was 3 → serial feel on multi-image).
+        configuration.httpMaximumConnectionsPerHost = 8
         configuration.waitsForConnectivity = false
         configuration.urlCache = URLCache(
-            memoryCapacity: 24 * 1024 * 1024,
-            diskCapacity: 160 * 1024 * 1024
+            memoryCapacity: 48 * 1024 * 1024,
+            diskCapacity: 256 * 1024 * 1024
         )
         configuration.requestCachePolicy = .returnCacheDataElseLoad
         session = URLSession(configuration: configuration)
@@ -45,8 +48,8 @@ final class ImageCache: @unchecked Sendable {
 
     static func configureSharedCache() {
         URLCache.shared = URLCache(
-            memoryCapacity: 24 * 1024 * 1024,
-            diskCapacity: 160 * 1024 * 1024
+            memoryCapacity: 48 * 1024 * 1024,
+            diskCapacity: 256 * 1024 * 1024
         )
     }
 
@@ -70,19 +73,43 @@ final class ImageCache: @unchecked Sendable {
     func prefetch(_ urls: [URL], maxPixelSize: CGFloat = 420, aggressive: Bool = false) {
         let fling = ScrollBudget.isFlinging
         // Fast fling: starve the network so decode/download don't hitch the main thread.
-        // Settled: ultra-light ahead — whole-app tab/mini weight first.
+        // Settled: light ahead — Feed Media Plane uses `prefetchFeedURLs` for real bands.
         let cap: Int
         if fling {
             cap = 1
         } else {
-            cap = aggressive ? 3 : 2
+            cap = aggressive ? 6 : 4
         }
         let unique = Array(Set(urls.map(\.absoluteString))).prefix(cap).compactMap(URL.init(string:))
-        let priority: TaskPriority = fling
-            ? .background
-            : (aggressive ? .utility : .utility)
+        let priority: TaskPriority = fling ? .background : .utility
         for url in unique {
             if imageIfCached(for: url, maxPixelSize: maxPixelSize) != nil { continue }
+            Task.detached(priority: priority) {
+                _ = await ImageCache.shared.image(for: url, maxPixelSize: maxPixelSize)
+            }
+        }
+    }
+
+    /// Feed Media Plane decode-ahead — **no tiny 2-URL cap**.
+    /// Dedupes, skips memory hits, fires up to `maxCount` downloads at `priority`.
+    func prefetchFeedURLs(
+        _ urls: [URL],
+        maxPixelSize: CGFloat,
+        maxCount: Int = 32,
+        priority: TaskPriority = .utility
+    ) {
+        guard !urls.isEmpty, maxCount > 0 else { return }
+        var seen = Set<String>()
+        var batch: [URL] = []
+        batch.reserveCapacity(min(urls.count, maxCount))
+        for url in urls {
+            let id = Self.stableCacheIdentity(for: url)
+            guard seen.insert(id).inserted else { continue }
+            if imageIfCached(for: url, maxPixelSize: maxPixelSize) != nil { continue }
+            batch.append(url)
+            if batch.count >= maxCount { break }
+        }
+        for url in batch {
             Task.detached(priority: priority) {
                 _ = await ImageCache.shared.image(for: url, maxPixelSize: maxPixelSize)
             }
@@ -187,10 +214,14 @@ final class ImageCache: @unchecked Sendable {
         prefetchPostThumbnails(Array(matched.prefix(limit)), maxPixelSize: maxPixelSize, aggressive: true)
     }
 
-    /// Feed cold-start warm: avatars + media so first scroll hits memory.
-    /// Photos warm at ≥540 (matches FeedPinchZoomPhoto) so image cards hit memory.
-    /// Video posters stay at `maxPixelSize` (Frame0 / thumbs).
-    func prefetchFeedMedia(_ posts: [CountryPost], maxPixelSize: CGFloat = 360) {
+    /// Feed cold-start warm: avatars + **real** media URLs so first scroll hits memory.
+    /// Photos warm at ≥540 (matches FeedPinchZoomPhoto). No Frame0 mint — Instagram
+    /// readiness is the actual image/video bytes, not extracted stills.
+    func prefetchFeedMedia(
+        _ posts: [CountryPost],
+        maxPixelSize: CGFloat = 360,
+        mintFrame0IfMissing: Bool = false
+    ) {
         // Avatars first — every feed card has one; media is secondary for text-heavy demos.
         // Must match AvatarView feed maxPixelSize (size 36 → max(72, 72) = 72) or cache misses.
         let avatarMax: CGFloat = 72
@@ -200,22 +231,21 @@ final class ImageCache: @unchecked Sendable {
         var photoURLs: [URL] = []
         var posterURLs: [URL] = []
         for post in posts {
-            let isPhoto = PlayPlatformBridge.isWrittenHomePost(post)
-                && !post.hasVideo
-                && post.feedImageURL != nil
+            let isPhoto = !post.hasVideo && post.feedImageURL != nil
             if isPhoto {
                 let gallery = post.feedImageURLs.filter { MediaURLResolver.isUsablePosterURL($0) }
                 if !gallery.isEmpty {
-                    // Prefetch first gallery page + one neighbor — swipe still feels instant.
-                    photoURLs.append(contentsOf: gallery.prefix(2))
+                    // Full gallery for the requested band — Plane owns window size.
+                    photoURLs.append(contentsOf: gallery)
                     continue
                 }
             }
+            // Only API/CDN-provided stills (thumb_url / embedded posters) — never invent Frame0.
             let candidates = [
-                MediaURLResolver.hubsListPosterURL(for: post),
-                post.posterImageURL,
                 post.feedImageURL,
                 post.thumbURL.flatMap(URL.init(string:)),
+                post.posterImageURL,
+                MediaURLResolver.hubsListPosterURL(for: post),
             ]
             var hit = false
             for candidate in candidates {
@@ -224,7 +254,7 @@ final class ImageCache: @unchecked Sendable {
                 hit = true
                 break
             }
-            if !hit {
+            if !hit, mintFrame0IfMissing, post.hasVideo {
                 missingFrame0IDs.append(post.id)
             }
         }
@@ -235,10 +265,10 @@ final class ImageCache: @unchecked Sendable {
             }
             return URL(string: raw)
         }
-        prefetch(avatarURLs, maxPixelSize: avatarMax)
-        prefetch(photoURLs, maxPixelSize: photoMax)
-        prefetch(posterURLs, maxPixelSize: maxPixelSize)
-        if !missingFrame0IDs.isEmpty {
+        prefetchFeedURLs(avatarURLs, maxPixelSize: avatarMax, maxCount: 32, priority: .utility)
+        prefetchFeedURLs(photoURLs, maxPixelSize: photoMax, maxCount: 48, priority: .userInitiated)
+        prefetchFeedURLs(posterURLs, maxPixelSize: max(maxPixelSize, 420), maxCount: 24, priority: .utility)
+        if mintFrame0IfMissing, !missingFrame0IDs.isEmpty {
             Task {
                 await Frame0PosterResolver.shared.prefetch(postIDs: missingFrame0IDs)
             }
@@ -615,22 +645,11 @@ struct CachedAsyncImage: View {
                 return
             }
             if !urgent {
-                // Fast fling: wait longer — if the cell is recycled, .task cancels and we never download.
-                // Feed photos (≥480) wait out the fling so decoding does not hitch scroll
-                // (Sparks/Hubs cards skip this path and stay butter-smooth).
-                let photoHeavy = maxPixelSize >= 480
-                let delayNs: UInt64 = ScrollBudget.isFlinging
-                    ? (photoHeavy ? 180_000_000 : 110_000_000)
-                    : 24_000_000
+                // Non-feed (Hubs strips etc.): brief settle so fling doesn't start downloads.
+                // Feed Media Plane always passes urgent=true — paint as soon as bytes exist.
+                let delayNs: UInt64 = ScrollBudget.isFlinging ? 80_000_000 : 16_000_000
                 try? await Task.sleep(nanoseconds: delayNs)
                 guard !Task.isCancelled else { return }
-                if photoHeavy {
-                    // Still flinging after wait — skip apply; next settle .task will paint.
-                    while ScrollBudget.isFlinging {
-                        try? await Task.sleep(nanoseconds: 50_000_000)
-                        guard !Task.isCancelled else { return }
-                    }
-                }
             }
             if let cached = ImageCache.shared.imageIfCached(for: url, maxPixelSize: maxPixelSize) {
                 image = cached
@@ -640,11 +659,17 @@ struct CachedAsyncImage: View {
             }
             let loaded = await ImageCache.shared.image(for: url, maxPixelSize: maxPixelSize)
             guard !Task.isCancelled else { return }
-            // Avoid assigning a large bitmap mid-fling (main-thread hitch on meme cards).
-            if !urgent, maxPixelSize >= 480, ScrollBudget.isFlinging { return }
             if let loaded {
-                image = loaded
-                loadedURL = url.absoluteString
+                // Soft reveal — looks intentional vs hard pop on empty void.
+                if image == nil {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        image = loaded
+                        loadedURL = url.absoluteString
+                    }
+                } else {
+                    image = loaded
+                    loadedURL = url.absoluteString
+                }
                 reportSizeIfNeeded(loaded)
             } else {
                 onLoadFailed?(url)

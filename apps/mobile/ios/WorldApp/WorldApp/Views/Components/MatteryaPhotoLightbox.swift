@@ -30,6 +30,28 @@ struct MatteryaPhotoLightbox: View {
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: urls.count > 1 ? .automatic : .never))
+            .onAppear {
+                ImageCache.shared.prefetchFeedURLs(
+                    urls,
+                    maxPixelSize: 1600,
+                    maxCount: min(urls.count, 12),
+                    priority: .userInitiated
+                )
+            }
+            .onChange(of: page) { _, newPage in
+                var batch: [URL] = []
+                for o in [-1, 0, 1] {
+                    let i = newPage + o
+                    guard urls.indices.contains(i) else { continue }
+                    batch.append(urls[i])
+                }
+                ImageCache.shared.prefetchFeedURLs(
+                    batch,
+                    maxPixelSize: 1600,
+                    maxCount: 3,
+                    priority: .userInitiated
+                )
+            }
             .offset(y: dragOffset)
             .gesture(
                 DragGesture(minimumDistance: 24)
@@ -128,8 +150,16 @@ final class MatteryaZoomScrollView: UIScrollView, UIScrollViewDelegate {
         guard loadedURL != url else { return }
         loadedURL = url
         loadTask?.cancel()
-        imageView.image = nil
         zoomScale = 1
+        // Memory hit first — never flash empty black while disk/network catches up.
+        if let cached = ImageCache.shared.imageIfCached(for: url, maxPixelSize: 1600)
+            ?? ImageCache.shared.imageIfCached(for: url, maxPixelSize: 540)
+        {
+            imageView.image = cached
+            setNeedsLayout()
+        } else {
+            imageView.image = nil
+        }
         loadTask = Task { [weak self] in
             let image = await ImageCache.shared.image(for: url, maxPixelSize: 1600)
             guard !Task.isCancelled, let self, self.loadedURL == url else { return }

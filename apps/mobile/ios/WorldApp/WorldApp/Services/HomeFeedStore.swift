@@ -1248,21 +1248,15 @@ final class HomeFeedStore {
         let nearTail = remainingInPool <= nearTailRemaining
         let aheadThin = remainingInPool < minAheadOfFinger
 
-        // Mid-fling: still warm next video(s) like Sparks flingProtect — skipping AV
-        // entirely caused black/void on land. No thumbs / rank logs (those hitch scroll).
+        // Feed Media Plane v2 — decode-ahead photos + AV sliding window.
+        FeedMediaPlane.shared.noteVisible(
+            post: post,
+            index: index,
+            feed: displayedPosts,
+            fling: fling
+        )
+
         if fling {
-            if FeedVideoFocus.shared.allowsFeedAVWarm {
-                let videos = Self.feedWarmVideoQueue(from: displayedPosts)
-                if let warmIdx = Self.feedWarmIndex(
-                    for: post,
-                    in: videos,
-                    feedIndex: index,
-                    feed: displayedPosts
-                ) {
-                    // prepareFeedWindow uses MediaBudget.flingAhead while ScrollBudget.isFlinging.
-                    SparkWarmPool.shared.prepareFeedWindow(posts: videos, around: warmIdx)
-                }
-            }
             if nearTail || aheadThin {
                 loadMoreQueuedNearTail = true
                 scheduleDrainQueuedLoadMore(afterMs: 220, forceNearTailRetry: true)
@@ -1270,31 +1264,11 @@ final class HomeFeedStore {
             return
         }
 
-        // Settled: image thumbs for photo cards + Instagram-class AV ahead window.
         RecommendationDecisionLog.shared.logViewportVisible(
             post: post,
             surface: .homeForYou,
             position: index
         )
-        let thumbAhead = SparkWarmPool.MediaBudget.thumbAhead
-        let end = min(displayedPosts.count, index + thumbAhead)
-        if index < end {
-            let window = Array(displayedPosts[index..<end]).filter { !$0.hasVideo }
-            if !window.isEmpty {
-                ImageCache.shared.prefetchFeedMedia(window, maxPixelSize: 360)
-            }
-        }
-
-        // Warm a sliding video window ahead of the finger (not the entire pool).
-        let videos = Self.feedWarmVideoQueue(from: displayedPosts)
-        if let warmIdx = Self.feedWarmIndex(
-            for: post,
-            in: videos,
-            feedIndex: index,
-            feed: displayedPosts
-        ) {
-            SparkWarmPool.shared.prepareFeedWindow(posts: videos, around: warmIdx)
-        }
 
         let ratioThreshold = max(0, Int(Double(max(posts.count, 1)) * prefetchRatio) - 1)
         let needsTopUp =
@@ -1864,51 +1838,21 @@ final class HomeFeedStore {
         }
     }
 
-    /// Called the instant autoplay unlocks — warm the on-screen video queue so the first
-    /// Feed Spark/video claims a ready buffer instead of cold-starting after splash.
+    /// Called the instant autoplay unlocks — seed sliding preload window at head.
     func warmVideosAfterAutoplayUnlock() {
         guard FeedVideoFocus.shared.allowsFeedAVWarm else { return }
-        // Match Sparks open band — focus + ahead deep-preroll so first cards claim ready film.
-        let band = max(8, SparkWarmPool.MediaBudget.playerAheadFeed + SparkWarmPool.MediaBudget.deepPrerollFeed + 3)
-        let videos = Self.feedWarmVideoQueue(
-            from: Array(displayedPosts.prefix(min(band, displayedPosts.count)))
-        )
-        guard !videos.isEmpty else { return }
-        let around: Int
-        if let id = lastVisiblePostID,
-           let idx = Self.feedWarmIndex(
-            for: displayedPosts.first(where: { $0.id == id }) ?? videos[0],
-            in: videos,
-            feedIndex: lastVisibleIndex,
-            feed: displayedPosts
-           ) {
-            around = idx
-        } else {
-            around = 0
-        }
-        SparkWarmPool.shared.prepareFeedWindow(posts: videos, around: around)
+        FeedMediaPlane.shared.seedHead(feed: displayedPosts)
     }
 
-    /// Open / after-paint: thumbs (+ Frame0 after settle). Lite skips Frame0 + AV entirely.
-    /// Cold open Frame0×N + AV under splash froze the main thread while audio kept playing.
+    /// Open / after-paint: Feed Media Plane decode-ahead (full galleries near head) + AV.
     private func warmHead(lite: Bool = false) async {
-        let thumbN = lite ? 2 : min(max(windowLimit, firstWindow), 4)
-        let thumbBand = Array(posts.prefix(thumbN))
-        ImageCache.shared.prefetchFeedMedia(thumbBand, maxPixelSize: lite ? 280 : 360)
-        ImageCache.shared.prefetchPostThumbnails(thumbBand, maxPixelSize: lite ? 240 : 320, aggressive: false)
-        // Open path: tiny thumbs only. Frame0 + AV only after autoplay unlock.
-        guard !lite else { return }
-        guard FeedVideoFocus.shared.allowsFeedAVWarm else { return }
-        Task(priority: .utility) {
-            // Cap Frame0 stampede on open — 1 poster max (ultra-light).
-            await Frame0PosterResolver.shared.prefetch(postIDs: Array(thumbBand.prefix(1).map(\.id)))
-        }
-        let videos = Self.feedWarmVideoQueue(
-            from: Array(displayedPosts.prefix(max(windowLimit, firstWindow)))
+        let n = lite ? min(8, posts.count) : min(posts.count, 16)
+        FeedMediaPlane.shared.inventoryDidUpdate(
+            feed: displayedPosts,
+            paintedCount: max(n, 1)
         )
-        if !videos.isEmpty {
-            SparkWarmPool.shared.prepareFeedWindow(posts: videos, around: 0)
-        }
+        guard !lite else { return }
+        FeedMediaPlane.shared.seedHead(feed: displayedPosts)
     }
 
     /// Shared Sparks / Hubs (and any playable video) cards — feed warm queue skips text/image rows.

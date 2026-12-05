@@ -27,12 +27,8 @@ final class SparkWarmPool {
         /// Instagram-class balanced — ready film ahead of the finger without Max-5 storms.
         static var playerAhead: Int { playerAheadSparks }
         private static var coldOpen: Bool { ColdOpenGate.isActive }
-        /// Feed: focus + 2–3 decoded ahead (Bunny progressive MP4).
-        static var playerAheadFeed: Int {
-            if coldOpen { return 1 }
-            if isConstrained { return 2 }
-            return 3
-        }
+        /// Feed matches Sparks ahead window — same instant-land feel on scroll.
+        static var playerAheadFeed: Int { playerAheadSparks }
         static var playerAheadSparks: Int {
             if isConstrained { return 2 }
             if isMid { return 3 }
@@ -43,14 +39,15 @@ final class SparkWarmPool {
             if isConstrained { return 2 }
             return 3
         }
-        static var thumbAhead: Int { isConstrained ? 3 : 5 }
-        static var deepPrerollFeed: Int {
-            if coldOpen || isConstrained { return 1 }
-            return 2
-        }
+        static var thumbAhead: Int { isConstrained ? 6 : 12 }
+        /// Feed Instagram stills: decode thumbs/Frame0 this far ahead of the finger.
+        static var thumbAheadFeed: Int { isConstrained ? 8 : 16 }
+        /// Feed deep preroll matches Sparks (decoded frame 0 before focus).
+        static var deepPrerollFeed: Int { deepPrerollSparks }
         static var deepPrerollSparks: Int {
             if isConstrained { return 1 }
-            return 2
+            if isMid { return 2 }
+            return 3
         }
         static var deepPrerollHubs: Int {
             if coldOpen || isConstrained { return 1 }
@@ -63,15 +60,17 @@ final class SparkWarmPool {
             return 4
         }
         static var playerBehind: Int { 0 }
-        /// Two parallel warms fill the ahead window without N-way thrash.
+        /// Three parallel warms fill Feed/Sparks ahead without waiting on a single slot.
         static var maxConcurrentWarms: Int {
-            if coldOpen || isConstrained { return 1 }
-            return 2
+            if coldOpen { return 1 }
+            if isConstrained { return 2 }
+            return 3
         }
-        static var forwardBufferDeep: Double { isConstrained ? 1.5 : 2.5 }
-        static var forwardBufferLight: Double { isConstrained ? 0.9 : 1.25 }
-        static var peakBitRateDeep: Double { isConstrained ? 1_800_000 : 2_800_000 }
-        static var peakBitRateLight: Double { isConstrained ? 1_200_000 : 1_800_000 }
+        // 657 buffers — deeper forward buffer so enter-frame is already decoded.
+        static var forwardBufferDeep: Double { isConstrained ? 2 : 3.5 }
+        static var forwardBufferLight: Double { isConstrained ? 1 : 1.75 }
+        static var peakBitRateDeep: Double { isConstrained ? 2_500_000 : 4_000_000 }
+        static var peakBitRateLight: Double { isConstrained ? 1_500_000 : 2_800_000 }
         static var flingAhead: Int { isConstrained ? 1 : 2 }
     }
 
@@ -175,30 +174,27 @@ final class SparkWarmPool {
         }
     }
 
-    /// Home feed: warm focus + ahead on the video queue so autoplay / tap-open claim a ready buffer.
-    func prepareFeedWindow(posts: [CountryPost], around index: Int) {
+    /// Home feed sliding AV window (Meta Newsfeed pattern): current + small ahead/behind.
+    /// Default ahead=2, behind=2 — not the whole pool. Evict outside keep-set.
+    func prepareFeedWindow(
+        posts: [CountryPost],
+        around index: Int,
+        ahead: Int? = nil,
+        behind: Int? = nil
+    ) {
         guard !posts.isEmpty else { return }
         // Cold open / splash: never spin AV under a frozen MainActor (ghost audio).
         guard FeedVideoFocus.shared.allowsFeedAVWarm else { return }
-        // Mid-fling: still warm next (flingAhead) so landing is never a cold black frame.
-        if ScrollBudget.isFlinging {
-            prepare(
-                posts: posts,
-                around: index,
-                ahead: MediaBudget.flingAhead,
-                behind: 0,
-                deepPrerollLimit: MediaBudget.flingAhead,
-                skipThumbWarm: true,
-                allowNewWarms: true
-            )
-            return
-        }
+        let aheadN = ahead ?? (ScrollBudget.isFlinging ? max(1, MediaBudget.flingAhead) : 2)
+        let behindN = behind ?? 2
+        let deep = min(aheadN, max(1, aheadN))
         prepare(
             posts: posts,
             around: index,
-            ahead: MediaBudget.playerAheadFeed,
-            behind: 0,
-            deepPrerollLimit: MediaBudget.deepPrerollFeed,
+            ahead: aheadN,
+            behind: behindN,
+            deepPrerollLimit: deep,
+            // Photos handled by FeedMediaPreloadManager — AV path stays video-only.
             skipThumbWarm: true,
             allowNewWarms: true
         )
@@ -276,19 +272,12 @@ final class SparkWarmPool {
                     }
                 }
             }
-            // Thumbs + Frame 0: wide session band (cheap). AV buffers stay tight below.
+            // Real photo URLs only — never Frame0 mint on the Feed warm path.
             let thumbLo = max(0, index - behind)
-            let thumbHi = min(posts.count, index + MediaBudget.thumbAhead + 1)
+            let thumbHi = min(posts.count, index + MediaBudget.thumbAheadFeed + 1)
             if thumbLo < thumbHi {
                 let band = Array(posts[thumbLo..<thumbHi])
-                ImageCache.shared.prefetchPostThumbnails(
-                    band,
-                    maxPixelSize: 360,
-                    aggressive: false
-                )
-                Task {
-                    await Frame0PosterResolver.shared.prefetch(postIDs: band.map(\.id))
-                }
+                ImageCache.shared.prefetchFeedMedia(band, maxPixelSize: 540)
             }
         }
 

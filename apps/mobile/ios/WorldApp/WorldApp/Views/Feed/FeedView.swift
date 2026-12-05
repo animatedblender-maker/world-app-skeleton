@@ -16,9 +16,8 @@ struct FeedView: View {
     /// Detect real feed-fresh bumps (open / 5m away / pull) vs share-only gen bumps.
     @State private var lastHandledFreshToken = -1
 
-    private var hasAnyStrip: Bool {
-        !feedReels.isEmpty || !continueWatching.isEmpty || !newOnPlay.isEmpty
-    }
+    /// Poster rails are disabled on Feed — skeleton only waits on posts.
+    private var hasAnyStrip: Bool { false }
 
     var body: some View {
         ZStack {
@@ -117,6 +116,11 @@ struct FeedView: View {
             // Soft return / remount: clear sticky fling gate and drain queued tail load-more.
             ScrollBudget.noteSettled()
             store.drainQueuedLoadMoreIfNeeded()
+            // Feed Media Plane v2 — decode-ahead as soon as the list is on screen.
+            FeedMediaPlane.shared.inventoryDidUpdate(
+                feed: store.displayedPosts,
+                paintedCount: min(16, store.displayedPosts.count)
+            )
         }
         .onReceive(NotificationCenter.default.publisher(for: .scrollBudgetDidSettle)) { _ in
             store.drainQueuedLoadMoreIfNeeded()
@@ -149,19 +153,10 @@ struct FeedView: View {
                 LazyVStack(spacing: 0) {
                     Color.clear.frame(height: 1).id("feed-top")
 
-                    // Sparks → Continue watching (Hubs) → New on Hubs — always above posts.
+                    // No poster rails on Feed (Sparks / Continue / New) — vertical film only.
                     // Single unified feed (Phase-0 recsys mixes following + discovery).
-                    if !feedReels.isEmpty {
-                        feedReelsStrip
-                    }
-                    if !continueWatching.isEmpty {
-                        continueWatchingStrip
-                    }
-                    if !newOnPlay.isEmpty {
-                        newOnPlayStrip
-                    }
 
-                    // Uploading video sits under the rails as the first feed card (not above Sparks).
+                    // Uploading video sits as the first feed card.
                     ForEach(store.pendingUploads) { draft in
                         FeedUploadingShadowCard(draft: draft)
                             .id("upload-\(draft.id)")
@@ -294,6 +289,7 @@ struct FeedView: View {
     private var feedReelsStrip: some View {
         SparksHorizontalStrip(
             posts: feedReels,
+            showsPosters: false,
             onOpen: { post in
                 // Pass strip rail as seeds so open skips cold catalog / GraphQL.
                 appState.openGlobalSparksViewer(startingPost: post, seedPosts: feedReels)
