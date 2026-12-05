@@ -198,21 +198,26 @@ function originSidFromBody(body: string | null | undefined): string | null {
 let hubSlugColumnReady: boolean | null = null;
 
 async function hasHubSlugColumn(): Promise<boolean> {
+  // Fast path: never block /v1/feed on information_schema (was ~1.6s cold).
+  // Default false → `null::text as hub_slug` (safe). Background-verify once per process.
   if (hubSlugColumnReady != null) return hubSlugColumnReady;
-  try {
-    const { rows } = await pool.query<{ exists: boolean }>(
+  hubSlugColumnReady = false;
+  void pool
+    .query<{ exists: boolean }>(
       `select exists (
          select 1 from information_schema.columns
          where table_schema = 'public'
            and table_name = 'posts'
            and column_name = 'hub_slug'
        ) as exists`
-    );
-    hubSlugColumnReady = Boolean(rows[0]?.exists);
-  } catch {
-    hubSlugColumnReady = false;
-  }
-  return hubSlugColumnReady;
+    )
+    .then((res) => {
+      hubSlugColumnReady = Boolean(res.rows[0]?.exists);
+    })
+    .catch(() => {
+      hubSlugColumnReady = false;
+    });
+  return false;
 }
 
 export function normalizeParentSlug(raw: string | null | undefined): HubParentSlug {
@@ -384,11 +389,21 @@ function requireHomeFeedPosters(items: ThinShelfCard[]): ThinShelfCard[] {
     });
 }
 
-/** Re-presign media_url + Frame 0 thumb_url (+ nested posters) so clients never open dead/403 R2 links. */
-async function freshenCardMedia(items: ThinShelfCard[]): Promise<ThinShelfCard[]> {
+type FreshenCardMode = 'full' | 'home';
+
+/**
+ * Re-presign media so clients never open dead/403 R2 links.
+ * - `full` (Hubs/shelves): media + Frame0 thumb + embedded posters.
+ * - `home`: play URL only — iOS Feed uses no posters (`showsPosterUnderlay: false`);
+ *   skipping thumb/poster resign cut multi-second freshen + empty-page rescues.
+ */
+async function freshenCardMedia(
+  items: ThinShelfCard[],
+  mode: FreshenCardMode = 'full'
+): Promise<ThinShelfCard[]> {
   if (!items.length) return items;
   // Higher concurrency — feed pages were spending multi-seconds on serial-ish R2 re-sign.
-  const concurrency = 12;
+  const concurrency = mode === 'home' ? 16 : 12;
   const out: ThinShelfCard[] = new Array(items.length);
   let idx = 0;
   async function worker() {
@@ -399,6 +414,13 @@ async function freshenCardMedia(items: ThinShelfCard[]): Promise<ThinShelfCard[]
       const fresh = await freshenMediaUrlString(card.media_url);
       if (fresh) {
         next = { ...next, media_url: fresh };
+      }
+      if (mode === 'home') {
+        // Cheap YouTube hqdefault for LongForm cards only (no R2 round-trip).
+        const ytThumb = synthesizeThumbFromMedia(next.media_url ?? card.media_url);
+        if (ytThumb) next = { ...next, thumb_url: ytThumb };
+        out[i] = next;
+        continue;
       }
       // LongForm list photos: YouTube hqdefault (frame0_*.webp is often missing in R2 →
       // re-signed ghost URLs 404 and Hubs tiles stay black). Non-LongForm keeps live thumb.
@@ -1571,7 +1593,7 @@ export async function fetchHomeFeedPage(input: {
       );
       let liveItems: ThinShelfCard[];
       try {
-        liveItems = await freshenCardMedia(items);
+        liveItems = await freshenCardMedia(items, 'home');
       } catch {
         liveItems = items;
       }
@@ -1787,22 +1809,15 @@ export async function fetchHomeFeedPage(input: {
   let liveItems: ThinShelfCard[];
   const __tf = Date.now();
   try {
-    liveItems = await freshenCardMedia(items);
+    // Home: play-URL freshen only — no poster resign / requireHomeFeedPosters.
+    // iOS Feed paints void under film (no posters); filtering videos without stills
+    // emptied pages and triggered expensive rescue freshen.
+    liveItems = await freshenCardMedia(items, 'home');
   } catch (err: any) {
     console.error('[feed] freshenCardMedia failed', err?.message ?? err);
     liveItems = items;
   }
   if (process.env.FEED_PROFILE === '1') console.log('[feed-prof] freshen', Date.now()-__tf, 'n='+items.length);
-  // Instagram-class: never return a video without a still (black enter-frame).
-  liveItems = requireHomeFeedPosters(liveItems);
-  // If poster filter wiped the page, refill from image lane + any poster-ready weave.
-  if (!liveItems.length && wovenUnwatched.length) {
-    const rescue = await freshenCardMedia(
-      diversifyHomeRows(wovenUnwatched, want * 2)
-        .map((row) => rowToCard(row, classifyRow(row)))
-    ).catch(() => [] as ThinShelfCard[]);
-    liveItems = requireHomeFeedPosters(rescue).slice(0, want);
-  }
 
   const sparkLane = lanes.find((l) => l.kind === 'spark')!;
   const hubLane = lanes.find((l) => l.kind === 'hub')!;

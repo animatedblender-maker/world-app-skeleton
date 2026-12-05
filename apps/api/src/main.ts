@@ -1690,13 +1690,15 @@ app.get('/v1/feed', async (req: Request, res: Response) => {
       session,
       excludeIds,
     });
-    // Hot Stream: background-copy videos on this page that still lack stream_uid.
-    // Never await — R2 stays archive; Stream grows with real Feed traffic only.
-    try {
-      const { enqueueHotStreamFromCards } = await import('./media/stream-hot-queue.js');
-      enqueueHotStreamFromCards(page.items || []);
-    } catch (err: any) {
-      console.warn('[feed] stream-hot enqueue', err?.message ?? err);
+    // Stream hot-ingest abandoned (quota). Skip dynamic import on every /v1/feed —
+    // cold Render starts were paying module load for a no-op unless STREAM_HOT_INGEST=1.
+    if (process.env.STREAM_HOT_INGEST?.trim() === '1') {
+      try {
+        const { enqueueHotStreamFromCards } = await import('./media/stream-hot-queue.js');
+        enqueueHotStreamFromCards(page.items || []);
+      } catch (err: any) {
+        console.warn('[feed] stream-hot enqueue', err?.message ?? err);
+      }
     }
     return res.json({ ok: true, ...page });
   } catch (err: any) {

@@ -1248,9 +1248,21 @@ final class HomeFeedStore {
         let nearTail = remainingInPool <= nearTailRemaining
         let aheadThin = remainingInPool < minAheadOfFinger
 
-        // Mid-fling = slug-shelf light: identity + queue load-more only. No ranking
-        // logs, no image prefetch, no AV prepare storm on every cell appear.
+        // Mid-fling: still warm next video(s) like Sparks flingProtect — skipping AV
+        // entirely caused black/void on land. No thumbs / rank logs (those hitch scroll).
         if fling {
+            if FeedVideoFocus.shared.allowsFeedAVWarm {
+                let videos = Self.feedWarmVideoQueue(from: displayedPosts)
+                if let warmIdx = Self.feedWarmIndex(
+                    for: post,
+                    in: videos,
+                    feedIndex: index,
+                    feed: displayedPosts
+                ) {
+                    // prepareFeedWindow uses MediaBudget.flingAhead while ScrollBudget.isFlinging.
+                    SparkWarmPool.shared.prepareFeedWindow(posts: videos, around: warmIdx)
+                }
+            }
             if nearTail || aheadThin {
                 loadMoreQueuedNearTail = true
                 scheduleDrainQueuedLoadMore(afterMs: 220, forceNearTailRetry: true)
