@@ -85,10 +85,24 @@ const NON_COUNTRY_ROOT_TOPS = new Set([
 ]);
 
 /**
+ * A/B kill switch for Bunny hot delivery.
+ * Default **off** (signed R2 only) so we can compare R2 vs Bunny with no other changes.
+ * Set `BUNNY_HOT_PATH=1` on Render to re-enable Bunny CDN for ShortForm / country-root.
+ */
+export function bunnyHotPathEnabled(): boolean {
+  const v = (process.env.BUNNY_HOT_PATH ?? '').trim().toLowerCase();
+  if (v === '1' || v === 'true' || v === 'on' || v === 'yes') return true;
+  if (v === '0' || v === 'false' || v === 'off' || v === 'no') return false;
+  // Default OFF — R2 A/B (2026-12). Flip default back to true after the test.
+  return false;
+}
+
+/**
  * Hot Bunny paths: ShortForm/* and country-root TikTok `<Country>/<id>/video.mp4`.
  * LongForm + Posts stay on signed R2 until their waves finish / API opts in.
  */
 export function prefersBunnyHotPath(key: string): boolean {
+  if (!bunnyHotPathEnabled()) return false;
   const clean = key.replace(/^\/+/, '').trim();
   if (!clean) return false;
   if (/^ShortForm\//i.test(clean)) return true;
@@ -244,11 +258,16 @@ function existingPlayUrlStillFresh(mediaUrl: string | null | undefined): string 
       if (u.hostname.includes('r2.cloudflarestorage.com')) {
         return null;
       }
-      // Bunny CDN / media.matterya.com / supabase — stable public, keep.
+      // Bunny CDN / media.matterya.com / supabase — stable public, keep
+      // (only while Bunny hot path is enabled; otherwise re-presign R2 for A/B).
       const host = u.hostname.toLowerCase();
+      const isBunny =
+        host.includes('b-cdn.net') || host === 'media.matterya.com';
+      if (isBunny && !bunnyHotPathEnabled()) {
+        return null;
+      }
       if (
-        host.includes('b-cdn.net') ||
-        host === 'media.matterya.com' ||
+        isBunny ||
         host.includes('supabase') ||
         host.includes('matterya.com')
       ) {
