@@ -230,22 +230,8 @@ export function extractR2Key(
   return null;
 }
 
-/** True if media_url already has a usable signed/public link with enough lifetime left. */
-function existingPlayUrlStillFresh(mediaUrl: string | null | undefined): string | null {
-  if (!mediaUrl) return null;
-  const raw = String(mediaUrl).trim();
-  let candidate: string | null = null;
-  if (raw.startsWith('http')) candidate = raw;
-  else if (raw.startsWith('{')) {
-    try {
-      const obj = JSON.parse(raw) as { urls?: string[] };
-      const u = obj.urls?.[0];
-      if (u && String(u).startsWith('http')) candidate = String(u);
-    } catch {
-      return null;
-    }
-  }
-  if (!candidate) return null;
+/** True if a single http(s) play/image URL still has enough lifetime left. */
+function singleHttpUrlStillFresh(candidate: string): string | null {
   try {
     const u = new URL(candidate);
     // pub-*.r2.dev is CF 1010/403 for this bucket — never treat as fresh; re-presign.
@@ -292,10 +278,39 @@ function existingPlayUrlStillFresh(mediaUrl: string | null | undefined): string 
 }
 
 /**
- * Rewrite posts.media_url so `urls[0]` is a currently playable link.
- * Preserves r2_key / reel / kind metadata.
- * Fast path: skip re-presign when the existing signed URL still has hours left
- * (was re-signing every post on every feed request → multi-second lag).
+ * True if media_url already has usable signed/public link(s) with enough lifetime left.
+ * Multi-image galleries must have **every** `urls[i]` fresh — only checking urls[0]
+ * left pages 2+ on expired 403 signatures.
+ */
+function existingPlayUrlStillFresh(mediaUrl: string | null | undefined): string | null {
+  if (!mediaUrl) return null;
+  const raw = String(mediaUrl).trim();
+  if (raw.startsWith('http')) {
+    return singleHttpUrlStillFresh(raw);
+  }
+  if (raw.startsWith('{')) {
+    try {
+      const obj = JSON.parse(raw) as { urls?: string[] };
+      const urls = Array.isArray(obj.urls) ? obj.urls : [];
+      if (!urls.length) return null;
+      for (const entry of urls) {
+        const u = String(entry ?? '').trim();
+        if (!u.startsWith('http') || !singleHttpUrlStillFresh(u)) return null;
+      }
+      // All pages fresh — return first (callers use truthiness; original JSON kept by freshen).
+      return String(urls[0]);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Rewrite posts.media_url so every `urls[i]` is a currently playable link.
+ * Multi-image galleries re-presign each page (not only urls[0]).
+ * Preserves r2_key / reel / kind / types metadata.
+ * Fast path: skip re-presign when every existing signed URL still has hours left.
  */
 export async function freshenMediaUrlString(
   mediaUrl: string | null | undefined,
@@ -303,9 +318,44 @@ export async function freshenMediaUrlString(
 ): Promise<string | null> {
   if (!mediaUrl && !mediaPath) return mediaUrl ?? null;
 
-  // Hot path: existing link still good → return as-is (no R2/S3 call).
+  // Hot path: every link still good → return as-is (no R2/S3 call).
   if (existingPlayUrlStillFresh(mediaUrl) && mediaUrl) {
     return mediaUrl;
+  }
+
+  const raw = (mediaUrl ?? '').trim();
+  if (raw.startsWith('{')) {
+    try {
+      const obj = JSON.parse(raw) as Record<string, unknown>;
+      const urls = Array.isArray(obj.urls) ? [...(obj.urls as string[])] : [];
+      if (urls.length > 1) {
+        // Gallery: resign each page from its own object key (01.png, 02.jpg, …).
+        const next: string[] = [];
+        for (const entry of urls) {
+          const u = String(entry ?? '').trim();
+          if (u.startsWith('http') && singleHttpUrlStillFresh(u)) {
+            next.push(u);
+            continue;
+          }
+          const pageKey = extractR2Key(u, null);
+          if (!pageKey) {
+            if (u) next.push(u);
+            continue;
+          }
+          const live = await resolvePlayUrlForKey(pageKey);
+          next.push(live || u);
+        }
+        obj.urls = next;
+        if (!obj.types) obj.types = next.map(() => 'image');
+        const packKey = extractR2Key(mediaUrl, mediaPath);
+        if (packKey) obj.r2_key = packKey;
+        obj.signed_at = new Date().toISOString();
+        if (r2PublicBaseUrl()) obj.public = true;
+        return JSON.stringify(obj);
+      }
+    } catch {
+      /* fall through to single-key path */
+    }
   }
 
   const key = extractR2Key(mediaUrl, mediaPath);
@@ -314,7 +364,6 @@ export async function freshenMediaUrlString(
   const playUrl = await resolvePlayUrlForKey(key);
   if (!playUrl) return mediaUrl ?? null;
 
-  const raw = (mediaUrl ?? '').trim();
   if (raw.startsWith('{')) {
     try {
       const obj = JSON.parse(raw) as Record<string, unknown>;

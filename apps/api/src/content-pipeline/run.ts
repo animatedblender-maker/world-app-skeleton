@@ -1604,6 +1604,8 @@ async function resignExpiring(
         try {
           const obj = JSON.parse(raw) as Record<string, unknown>;
           const urls = Array.isArray(obj.urls) ? [...obj.urls] : [];
+          // Pipeline single-key resign keeps urls[0]; multi-image galleries are
+          // freshened per-page in r2-playback.freshenMediaUrlString on feed serve.
           if (urls.length) urls[0] = playUrl;
           else urls.push(playUrl);
           obj.urls = urls;
