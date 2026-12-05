@@ -1248,13 +1248,19 @@ final class HomeFeedStore {
         let nearTail = remainingInPool <= nearTailRemaining
         let aheadThin = remainingInPool < minAheadOfFinger
 
-        // Feed Media Plane v2 — decode-ahead photos + AV sliding window.
+        // Feed Media Plane — decode-ahead photos + AV sliding window.
         FeedMediaPlane.shared.noteVisible(
             post: post,
             index: index,
             feed: displayedPosts,
             fling: fling
         )
+
+        // Near tail: warm media for the next page *before* loadMore returns.
+        if nearTail || aheadThin {
+            let tip = min(posts.count - 1, index + 1)
+            FeedMediaPlane.shared.prepareNearTail(feed: displayedPosts, fromIndex: tip)
+        }
 
         if fling {
             if nearTail || aheadThin {

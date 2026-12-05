@@ -32,7 +32,7 @@ final class SparkWarmPool {
         static var playerAheadSparks: Int {
             if isConstrained { return 2 }
             if isMid { return 3 }
-            return 3
+            return 4
         }
         static var playerAheadHubs: Int {
             if coldOpen { return 1 }
@@ -57,7 +57,8 @@ final class SparkWarmPool {
         static var maxSlots: Int {
             if coldOpen { return 2 }
             if isConstrained { return 3 }
-            return 4
+            if isMid { return 4 }
+            return 5
         }
         static var playerBehind: Int { 0 }
         /// Three parallel warms fill Feed/Sparks ahead without waiting on a single slot.

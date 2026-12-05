@@ -2,38 +2,19 @@ import Foundation
 import Network
 import UIKit
 
-/// # Feed Media Plane v2
+/// # Feed Media Plane — deep pass
 ///
-/// Replaces the fragmented “prefetch a few URLs + hope the cell loads”
-/// loop with a single contract:
+/// Owns Home Feed readiness. Decisions:
+/// - **what** to warm (sliding window around the finger)
+/// - **priority** (visible / next / ahead / far) via `FeedImageScheduler`
+/// - **AV** window via `SparkWarmPool.prepareFeedWindow`
 ///
-/// ```
-/// Finger / inventory
-///        ↓
-/// FeedMediaPlane  · sliding keep-set · priority queues · cancel outside
-///        ↓
-/// Images: ImageCache.decodeAhead (ALL gallery pages near finger)
-/// Video:  SparkWarmPool.prepareFeedWindow (deep preroll ahead)
-///        ↓
-/// Cell: memory hit → instant paint (urgent). Else intentional skeleton.
-/// ```
-///
-/// ## Why the old path looked broken
-/// - Prefetch capped at 2–3 URLs total → gallery pages 2+ never warmed
-/// - CachedAsyncImage waited out fling then *skipped* ≥480px paints
-/// - Tiny memory cache + low download concurrency → late decode
-/// - Opacity / ready gates fought AV warm (fixed separately in 657 path)
-///
-/// ## Rules
-/// 1. Near-viewport photo posts: every gallery URL decoded into memory before expected appear.
-/// 2. Feed photo views always load `urgent` (no fling skip).
-/// 3. Mid-fling: AV only (light). Settled: photos + AV.
-/// 4. Never mint Frame0 for Feed instant-film.
+/// Cells must paint from memory when possible; scheduler posts
+/// `.feedImageDidDecode` the instant a bitmap lands.
 @MainActor
 final class FeedMediaPlane {
     static let shared = FeedMediaPlane()
 
-    /// Feed photo decode size — must match FeedPinchZoomPhoto / gallery.
     static let photoPixels: CGFloat = 540
     static let avatarPixels: CGFloat = 72
 
@@ -45,7 +26,6 @@ final class FeedMediaPlane {
     private var lastIndex = 0
     private var lastDirection: Direction = .forward
     private var lastFeedIDs: [String] = []
-    /// Generation bumps cancel stale decode waves when inventory reshuffles.
     private var generation: UInt64 = 0
 
     enum Direction {
@@ -63,19 +43,16 @@ final class FeedMediaPlane {
         monitor.start(queue: monitorQueue)
     }
 
-    // MARK: - Public API
-
-    /// First paint / autoplay unlock — deep seed at list head.
     func seedHead(feed: [CountryPost]) {
         guard !feed.isEmpty else { return }
         lastFeedIDs = feed.map(\.id)
         generation &+= 1
         lastIndex = 0
         lastDirection = .forward
-        runWindow(around: 0, feed: feed, fling: false, gen: generation)
+        Task { await FeedImageScheduler.shared.bumpGeneration() }
+        runWindow(around: 0, feed: feed, fling: false)
     }
 
-    /// Called from `HomeFeedStore.onRowAppear` (and any focus tip).
     func noteVisible(
         post: CountryPost,
         index: Int,
@@ -87,90 +64,135 @@ final class FeedMediaPlane {
         if ids != lastFeedIDs {
             lastFeedIDs = ids
             generation &+= 1
+            Task { await FeedImageScheduler.shared.bumpGeneration() }
         }
         if index != lastIndex {
             if index > lastIndex { lastDirection = .forward }
             else if index < lastIndex { lastDirection = .backward }
             lastIndex = index
         }
-        runWindow(around: index, feed: feed, fling: fling, gen: generation)
+        runWindow(around: index, feed: feed, fling: fling)
     }
 
-    /// Inventory just painted / soft-merged — warm the painted prefix hard.
     func inventoryDidUpdate(feed: [CountryPost], paintedCount: Int) {
         guard !feed.isEmpty else { return }
         lastFeedIDs = feed.map(\.id)
         generation &+= 1
-        let n = min(max(paintedCount, 8), feed.count, constrained ? 10 : 16)
-        runWindow(around: 0, feed: Array(feed.prefix(n)), fling: false, gen: generation)
-        // Also schedule the real window at lastIndex so scroll resume stays hot.
+        Task { await FeedImageScheduler.shared.bumpGeneration() }
+        let n = min(max(paintedCount, 12), feed.count, constrained ? 12 : 24)
+        // Hard-priority decode of the painted head before the user scrolls.
+        runWindow(around: 0, feed: Array(feed.prefix(n)), fling: false)
         if lastIndex > 0, lastIndex < feed.count {
-            runWindow(around: lastIndex, feed: feed, fling: false, gen: generation)
+            runWindow(around: lastIndex, feed: feed, fling: false)
         }
     }
 
-    // MARK: - Window
+    /// Near-tail: decode photos + warm AV for the next page **before** loadMore returns.
+    func prepareNearTail(feed: [CountryPost], fromIndex: Int) {
+        guard !feed.isEmpty else { return }
+        let lo = max(0, fromIndex)
+        let hi = min(feed.count, fromIndex + (constrained ? 6 : 10))
+        guard lo < hi else { return }
+        runWindow(around: lo, feed: Array(feed[lo..<hi]), fling: false)
+    }
 
-    private func runWindow(around index: Int, feed: [CountryPost], fling: Bool, gen: UInt64) {
-        guard !feed.isEmpty, feed.indices.contains(index) || index == 0 else { return }
+    private func runWindow(around index: Int, feed: [CountryPost], fling: Bool) {
+        guard !feed.isEmpty else { return }
         let idx = min(max(0, index), feed.count - 1)
         let tight = constrained || expensive
 
-        // Photo window: settled only (mid-fling photo decode = scroll hitch).
-        // Near finger: full gallery pages. Farther: lead image only.
-        let nearAhead = tight ? 4 : 8
-        let nearBehind = tight ? 1 : 2
-        let farAhead = tight ? 6 : 12
+        let visibleAhead = 1
+        let nextAhead = tight ? 2 : 3
+        let aheadBand = tight ? 5 : 10
+        let behind = fling ? 0 : (tight ? 1 : 2)
+
+        // Keep-set identities so scheduler can drop far work.
+        var keep = Set<String>()
+        let keepLo = max(0, idx - behind)
+        let keepHi = min(feed.count, idx + aheadBand + 1)
+        for post in feed[keepLo..<keepHi] {
+            for u in photoURLs(for: post, fullGallery: true) {
+                keep.insert(ImageCache.stableIdentityPublic(for: u))
+            }
+            if let raw = post.author?.avatarURL {
+                let resolved = MediaService.normalizedAvatarURL(raw).flatMap(URL.init(string:))
+                    ?? URL(string: raw)
+                if let u = resolved {
+                    keep.insert(ImageCache.stableIdentityPublic(for: u))
+                }
+            }
+        }
 
         if !fling {
-            let nearLo = max(0, idx - nearBehind)
-            let nearHi = min(feed.count, idx + nearAhead + 1)
-            let nearBand = Array(feed[nearLo..<nearHi])
-            decodePhotos(posts: nearBand, fullGallery: true, gen: gen, priority: .userInitiated)
+            // VISIBLE — full gallery, highest priority
+            let visLo = idx
+            let visHi = min(feed.count, idx + visibleAhead + 1)
+            schedulePhotos(
+                Array(feed[visLo..<visHi]),
+                fullGallery: true,
+                priority: .visible,
+                keep: keep
+            )
 
-            if lastDirection == .forward {
-                let farLo = nearHi
-                let farHi = min(feed.count, idx + farAhead + 1)
-                if farLo < farHi {
-                    decodePhotos(
-                        posts: Array(feed[farLo..<farHi]),
+            // NEXT — full gallery
+            let nextLo = visHi
+            let nextHi = min(feed.count, idx + nextAhead + 1)
+            if nextLo < nextHi {
+                schedulePhotos(
+                    Array(feed[nextLo..<nextHi]),
+                    fullGallery: true,
+                    priority: .next,
+                    keep: keep
+                )
+            }
+
+            // AHEAD — lead image only (farther)
+            let farLo = nextHi
+            let farHi = min(feed.count, idx + aheadBand + 1)
+            if farLo < farHi {
+                schedulePhotos(
+                    Array(feed[farLo..<farHi]),
+                    fullGallery: false,
+                    priority: .ahead,
+                    keep: keep
+                )
+            }
+
+            // BEHIND — lead only
+            if behind > 0 {
+                let bLo = max(0, idx - behind)
+                if bLo < idx {
+                    schedulePhotos(
+                        Array(feed[bLo..<idx]),
                         fullGallery: false,
-                        gen: gen,
-                        priority: .utility
-                    )
-                }
-            } else {
-                let farLo = max(0, idx - farAhead)
-                let farHi = nearLo
-                if farLo < farHi {
-                    decodePhotos(
-                        posts: Array(feed[farLo..<farHi]),
-                        fullGallery: false,
-                        gen: gen,
-                        priority: .utility
+                        priority: .ahead,
+                        keep: keep
                     )
                 }
             }
 
-            // Avatars for the near band — cheap, stops gray circles.
-            let avatars = nearBand.compactMap { post -> URL? in
+            // Avatars for visible+next
+            let avatarBand = Array(feed[keepLo..<min(feed.count, idx + nextAhead + 1)])
+            let avatars = avatarBand.compactMap { post -> URL? in
                 guard let raw = post.author?.avatarURL else { return nil }
                 if let n = MediaService.normalizedAvatarURL(raw), let u = URL(string: n) { return u }
                 return URL(string: raw)
             }
-            ImageCache.shared.prefetchFeedURLs(
-                avatars,
-                maxPixelSize: Self.avatarPixels,
-                maxCount: 24,
-                priority: .utility
-            )
+            Task {
+                await FeedImageScheduler.shared.schedule(
+                    urls: avatars,
+                    maxPixelSize: Self.avatarPixels,
+                    priority: .next,
+                    keepIdentities: keep
+                )
+            }
         }
 
-        // Video sliding window — always (fling uses lighter ahead).
+        // Video window
         guard FeedVideoFocus.shared.allowsFeedAVWarm else { return }
         let videos = HomeFeedStore.feedWarmVideoQueue(from: feed)
         guard !videos.isEmpty else { return }
-        let tip = feed.indices.contains(idx) ? feed[idx] : feed[0]
+        let tip = feed[idx]
         let warmIdx =
             HomeFeedStore.feedWarmIndex(
                 for: tip,
@@ -181,7 +203,7 @@ final class FeedMediaPlane {
         let videoAhead = fling
             ? max(1, SparkWarmPool.MediaBudget.flingAhead)
             : (tight ? 2 : SparkWarmPool.MediaBudget.playerAheadFeed)
-        let videoBehind = fling ? 0 : (tight ? 1 : 1)
+        let videoBehind = fling ? 0 : 1
         SparkWarmPool.shared.prepareFeedWindow(
             posts: videos,
             around: warmIdx,
@@ -190,31 +212,32 @@ final class FeedMediaPlane {
         )
     }
 
-    private func decodePhotos(
-        posts: [CountryPost],
+    private func schedulePhotos(
+        _ posts: [CountryPost],
         fullGallery: Bool,
-        gen: UInt64,
-        priority: TaskPriority
+        priority: FeedImageScheduler.Priority,
+        keep: Set<String>
     ) {
         var urls: [URL] = []
-        urls.reserveCapacity(posts.count * (fullGallery ? 4 : 1))
         for post in posts {
-            guard !post.hasVideo else { continue }
-            let gallery = post.feedImageURLs.filter { MediaURLResolver.isUsablePosterURL($0) }
-            if gallery.isEmpty { continue }
-            if fullGallery {
-                urls.append(contentsOf: gallery)
-            } else if let lead = gallery.first {
-                urls.append(lead)
-            }
+            urls.append(contentsOf: photoURLs(for: post, fullGallery: fullGallery))
         }
         guard !urls.isEmpty else { return }
-        ImageCache.shared.prefetchFeedURLs(
-            urls,
-            maxPixelSize: Self.photoPixels,
-            maxCount: fullGallery ? 48 : 16,
-            priority: priority
-        )
-        _ = gen // reserved for future cancel tokens
+        Task {
+            await FeedImageScheduler.shared.schedule(
+                urls: urls,
+                maxPixelSize: Self.photoPixels,
+                priority: priority,
+                keepIdentities: keep
+            )
+        }
+    }
+
+    private func photoURLs(for post: CountryPost, fullGallery: Bool) -> [URL] {
+        guard !post.hasVideo else { return [] }
+        let gallery = post.feedImageURLs.filter { MediaURLResolver.isUsablePosterURL($0) }
+        if gallery.isEmpty { return [] }
+        if fullGallery { return gallery }
+        return gallery.first.map { [$0] } ?? []
     }
 }

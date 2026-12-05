@@ -903,13 +903,11 @@ struct FacebookPostCard: View {
                             onTapPage: { openPhotoLightbox(at: $0) }
                         )
                     } else if let url = urls.first {
-                        FeedPinchZoomPhoto(
+                        FeedInstantPhoto(
                             url: url,
                             maxPixelSize: 540,
                             contentMode: .fit,
                             placeholder: AnyView(mediaPlaceholder),
-                            // Feed Media Plane v2: never fling-skip paint.
-                            urgent: true,
                             onZoomingChanged: { zooming in
                                 isPhotoPinching = zooming
                             },

@@ -369,6 +369,11 @@ final class ImageCache: @unchecked Sendable {
         "\(identity)|\(Int(maxPixelSize))"
     }
 
+    /// Public identity for FeedImageScheduler keep-sets / decode notifications.
+    static func stableIdentityPublic(for url: URL) -> String {
+        stableCacheIdentity(for: url)
+    }
+
     /// Host+path without Amz/signature query — re-presigned Masquerade/R2 URLs must share one cache entry.
     private static func stableCacheIdentity(for url: URL) -> String {
         let base = cacheableURL(from: url)

@@ -65,14 +65,14 @@ struct ReelsVerticalFeed: View {
             // the warm buffer made open feel like a cold start.
             if posts.indices.contains(activeIndex) {
                 recordView(at: activeIndex)
-                // Defer neighbor warm on feed handoff — prepare() used to race/evict the live buffer.
-                if continueFromFeedPostID != nil {
-                    DispatchQueue.main.async {
-                        SparkWarmPool.shared.preparePlayerWindow(posts: posts, around: activeIndex)
-                    }
-                } else {
-                    SparkWarmPool.shared.preparePlayerWindow(posts: posts, around: activeIndex)
-                }
+                // Open already warmed focus+next in presentGlobalSparks. Refill with
+                // landing policy so coalesce cannot skip neighbors — never drain the
+                // handoff buffer (force keep-set includes inUse / continuing).
+                SparkWarmPool.shared.preparePlayerWindow(
+                    posts: posts,
+                    around: activeIndex,
+                    policy: .landing
+                )
             }
         }
         .onDisappear {
@@ -641,39 +641,13 @@ struct ReelsPagerCard: View {
                 SparkAdStandaloneCard(post: post, isActive: isActive)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-            // NEVER show Frame 0 / poster during feed handoff — that blinks t=0 then jumps mid-clip.
-            if !isFeedHandoffContinue {
-                if let poster = sparkPosterURL {
-                    CachedAsyncImage(
-                        url: poster,
-                        maxPixelSize: 720,
-                        contentMode: useFill ? .fill : .fit,
-                        placeholder: AnyView(Color.black)
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-                    .allowsHitTesting(false)
-                } else if let url = sparkPlayURL {
-                    // Pack-path Frame 0 only — never AV-extract on swipe (R2 storm / freeze).
-                    FrameZeroFallbackPoster(
-                        postID: post.id,
-                        videoURL: url,
-                        fillsFrame: useFill,
-                        allowClientExtract: false,
-                        seedPosterURL: Frame0PosterCache.url(for: post.id)
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .allowsHitTesting(false)
-                }
-            }
-
+            // No poster / Frame0 underlay — warm AV paints film immediately (no blank screen).
             if let url = sparkPlayURL {
                 Group {
                     if ArchiveVideoPlayback.isArchiveURL(url) || post.isHubSeedVideo {
                         ArchiveVideoPlayerView(
                             url: url,
-                            // No poster underlay on handoff — claim paints immediately.
-                            posterURL: isFeedHandoffContinue ? nil : sparkPosterURL,
+                            posterURL: nil,
                             isActive: isActive,
                             muted: false,
                             startTime: resumeStartTime,
@@ -699,7 +673,8 @@ struct ReelsPagerCard: View {
                         // Ads are standalone Sparks cards — never overlay pre-roll on organic clips.
                         VideoPlayerView(
                             url: url,
-                            posterURL: isFeedHandoffContinue ? nil : sparkPosterURL,
+                            // No poster cover — warm claim paints film immediately (no blank screen).
+                            posterURL: nil,
                             placement: nil,
                             countryCode: post.countryCode,
                             contentCountryCode: post.countryCode,
@@ -1670,26 +1645,23 @@ struct ReelsScrollViewer: View {
                 // Cold open: treat mount as swipe start so first card still records.
                 PerformanceTelemetry.mark("reel_swipe_start")
             }
-            // Feed handoff: do NOT prepare on the same turn as claim (evict race).
-            // Cold open: warm the ahead window immediately so swipe 1–N are already decoding.
-            if !context.continueFromFeed {
-                SparkWarmPool.shared.preparePlayerWindow(posts: posts, around: activeIndex)
-            }
-            // Frame 0 / thumbs for the open queue (AV depth is MediaBudget.playerAheadSparks).
-            Task {
-                await Frame0PosterResolver.shared.prefetch(
-                    postIDs: Array(posts.prefix(SparkWarmPool.MediaBudget.thumbAhead).map(\.id))
-                )
-            }
+            // presentGlobalSparks already deep-warmed focus+next. Refill landing window
+            // immediately (keep-set protects the handoff claim). Never Frame0-mint on
+            // the open path — that stole bandwidth from AV decode.
+            SparkWarmPool.shared.preparePlayerWindow(
+                posts: posts,
+                around: activeIndex,
+                policy: .landing
+            )
             if posts.indices.contains(activeIndex) {
                 CommentsWarmCache.shared.warm(posts[activeIndex].id)
             }
 
-            // Neighbors + catalog off the first paint path — one prepare after settle, not a storm.
+            // Neighbors + catalog off the first paint path.
             Task(priority: .userInitiated) { @MainActor in
                 if context.continueFromFeed {
-                    // Let claim + first paint finish, then warm neighbors.
-                    try? await Task.sleep(nanoseconds: 50_000_000)
+                    // Brief yield so claim/first paint win the runloop.
+                    try? await Task.sleep(nanoseconds: 30_000_000)
                 }
                 seedFromWarmCatalogIfNeeded()
                 SparkWarmPool.shared.preparePlayerWindow(

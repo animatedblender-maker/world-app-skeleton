@@ -2136,25 +2136,27 @@ final class AppState {
             syncPlaybackPosition(from: from.id, to: start.id)
         }
 
-        // FAST PATH: never rank catalogs on the tap frame — that made Feed→Sparks laggy.
-        // Prefer strip/rail seeds only (already on screen); expand after first paint.
+        // FAST PATH: strip seeds only on the tap frame — never rank catalogs here.
         let instantSeeds = Self.instantOpenSeeds(
             starting: start,
             preferred: seedPosts,
-            limit: 12
+            limit: max(8, SparkWarmPool.MediaBudget.playerAheadSparks + 4)
         )
 
-        // Deep-warm ONLY the tapped clip sync (already decoding if feed autoplay).
-        if let url = start.playableVideoURL ?? MediaURLResolver.videoURL(for: start) {
-            SparkWarmPool.shared.warmSingle(postID: start.id, url: url, deep: true)
-            if let from = fromFeedPost, from.id != start.id {
-                SparkWarmPool.shared.warmSingle(postID: from.id, url: url, deep: true)
-            }
-        }
+        // BEFORE overlay: deep-warm focus + next clips so Sparks mounts onto hot buffers.
+        // (Previously this ran after paint → first swipe felt cold.)
+        Self.warmSparksOpenHandoff(seeds: instantSeeds, focusIndex: 0)
+        SparkWarmPool.shared.preparePlayerWindow(
+            posts: instantSeeds,
+            around: 0,
+            policy: .landing
+        )
 
-        // Solo the parked buffer NOW (still muted) so Sparks mounts onto a live decoder.
+        // Solo the parked / feed-exported buffer NOW (still muted) for zero-black open.
         if let parked = SparkWarmPool.shared.parkedPlayer(for: start.id)
-            ?? (fromFeedPost.flatMap { SparkWarmPool.shared.parkedPlayer(for: $0.id) }) {
+            ?? (fromFeedPost.flatMap { SparkWarmPool.shared.parkedPlayer(for: $0.id) })
+            ?? SparkWarmPool.shared.parkedPlayer(for: start.id)
+        {
             _ = MediaPlaybackCoordinator.shared.soloSparkAudio(keeping: parked)
             parked.isMuted = true
             parked.volume = 0
@@ -2163,7 +2165,6 @@ final class AppState {
             }
         }
 
-        // Opened fullscreen Sparks = watched for Home (session + cold open).
         SparkDiscoveryEngine.markWatched(start)
         if let from = fromFeedPost { SparkDiscoveryEngine.markWatched(from) }
         Task {
@@ -2173,14 +2174,13 @@ final class AppState {
             }
         }
 
-        // Paint overlay THIS runloop — no catalog absorb, no ahead warm storm.
+        // Paint overlay THIS runloop — buffers already warming / solo'd.
         openReelsViewer(startingPost: start, seedPosts: instantSeeds)
 
-        // After paint: warm next 1–2 + expand seed queue (GraphQL only if strip was thin).
+        // After paint: expand seed queue (GraphQL only if strip was thin).
         let preferred = seedPosts
         Task(priority: .userInitiated) { @MainActor in
-            // Lighter than light: paint from the strip (~6); expand after first Sparks frame.
-            let seedLimit = max(6, SparkWarmPool.MediaBudget.playerAheadSparks + 3)
+            let seedLimit = max(10, SparkWarmPool.MediaBudget.playerAheadSparks + 5)
             let expanded = Self.mergeSparksOpenSeeds(
                 starting: start,
                 preferred: preferred,
