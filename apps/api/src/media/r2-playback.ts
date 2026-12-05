@@ -86,15 +86,14 @@ const NON_COUNTRY_ROOT_TOPS = new Set([
 
 /**
  * A/B kill switch for Bunny hot delivery.
- * Default **off** (signed R2 only) so we can compare R2 vs Bunny with no other changes.
- * Set `BUNNY_HOT_PATH=1` on Render to re-enable Bunny CDN for ShortForm / country-root.
+ * Default **on** (media.matterya.com for ShortForm / country-root) with the 657
+ * instant-film client path. Set `BUNNY_HOT_PATH=0` to force signed R2 only.
  */
 export function bunnyHotPathEnabled(): boolean {
   const v = (process.env.BUNNY_HOT_PATH ?? '').trim().toLowerCase();
   if (v === '1' || v === 'true' || v === 'on' || v === 'yes') return true;
   if (v === '0' || v === 'false' || v === 'off' || v === 'no') return false;
-  // Default OFF — R2 A/B (2026-12). Flip default back to true after the test.
-  return false;
+  return true;
 }
 
 /**
