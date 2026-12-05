@@ -125,7 +125,7 @@ struct VideoPlayerView: View {
 
     /// Letterbox / cold floor — always matte. Clear over black AVPlayerLayer was the Feed flash.
     private var softVideoFloor: some View {
-        Theme.matteDeep
+        Theme.videoVoid
     }
 
     var body: some View {
@@ -214,7 +214,7 @@ struct VideoPlayerView: View {
     private var playerLifecycleCore: some View {
         playerRoot
             // Clear when poster exists — matte (not black) when Feed instant-film has no poster.
-            .background(posterURL == nil ? Theme.matteDeep : Color.clear)
+            .background(posterURL == nil ? Theme.videoVoid : Color.clear)
             .onAppear { handlePlayerAppear() }
             .task(id: postID) {
                 // Every new post starts with CC off.
@@ -309,7 +309,7 @@ struct VideoPlayerView: View {
                 onComplete: { adFinished = true }
             )
         } else if let player {
-            // Never black AV floor — matte until real frames (Feed + in-frame cards).
+            // Black void under AV until frames paint (cream matte was the white flash).
             MatteryaVideoSurface(
                 player: player,
                 fillsFrame: fillsFrame,
@@ -329,7 +329,7 @@ struct VideoPlayerView: View {
             unavailableState
         } else if posterURL == nil {
             // Instant-film miss: matte only — ProgressView read as a black stall on scroll.
-            Theme.matteDeep
+            Theme.videoVoid
         }
     }
 
@@ -341,7 +341,7 @@ struct VideoPlayerView: View {
                     url: posterURL,
                     maxPixelSize: 900,
                     contentMode: fillsFrame ? .fill : .fit,
-                    placeholder: AnyView(Theme.matteDeep)
+                    placeholder: AnyView(Theme.videoVoid)
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
@@ -1294,7 +1294,8 @@ struct VideoPlayerView: View {
                 )
                 guard self.player === claimed else { return }
                 self.currentSeconds = resumeAt
-                self.showPosterCover = false
+                // Keep cover until kickAudible proves painted frames (ready ≠ pixels).
+                self.showPosterCover = true
                 if self.liveGate.isActive, !self.liveGate.userWantsPause {
                     self.kickAudiblePlayback(on: claimed)
                 } else {
@@ -1360,14 +1361,9 @@ struct VideoPlayerView: View {
         // Claimed warm players must still loop when the Spark finishes.
         claimed.actionAtItemEnd = loops ? .none : .pause
 
-        // Active: poster until frames. Inactive: keep painted mid-clip (no Frame-0 poster flash).
-        if liveGate.isActive {
-            showPosterCover = true
-        } else if playerHasPaintedFrames(claimed) {
-            showPosterCover = false
-        } else {
-            showPosterCover = true
-        }
+        // Never treat readyToPlay as painted — that was audio-on-black / stuck black.
+        // Hold cover; kickAudible + time observer lift only after rate + advanced time.
+        showPosterCover = true
 
         // If already at t≈0 (warm pool contract), play immediately — no seek, no jump.
         // Inactive path also returns here (needsExactStart false) — frozen frame stays.
@@ -1453,7 +1449,8 @@ struct VideoPlayerView: View {
                             toleranceAfter: .zero
                         )
                         currentSeconds = resumeAt
-                        showPosterCover = false
+                        // Cover stays until kickAudible sees painted frames.
+                        showPosterCover = true
                     } else if restartFromBeginningToken > 0 || loops {
                         // Cold Spark path: lock exact start before first play.
                         await newPlayer.seek(
@@ -2086,8 +2083,8 @@ private final class MatteryaPlayerUIView: UIView {
     /// Letterbox / empty AV floor — black by default; clear while poster covers; matte for Feed instant film.
     private static let softFloorBlack = UIColor.black
     private static let softFloorClear = UIColor.clear
-    /// Matches `Theme.matteDeep` — never flash pure black on Home Feed enter-frame.
-    private static let softFloorMatte = UIColor(red: 0.941, green: 0.929, blue: 0.910, alpha: 1)
+    /// Same as black — cream “matte” under AV was the white flash on Sparks/Hubs/Feed.
+    private static let softFloorMatte = UIColor.black
     private var softFloorClear = false
     private var softFloorMatte = false
 
@@ -2609,13 +2606,13 @@ struct InFrameVideoPlayer: View {
             }()
             ZStack {
                 // Solid matte under poster — clear let black AVPlayerLayer flash through.
-                Theme.matteDeep
+                Theme.videoVoid
                 if let usablePoster {
                     CachedAsyncImage(
                         url: usablePoster,
                         maxPixelSize: 720,
                         contentMode: fillsFrame ? .fill : .fit,
-                        placeholder: AnyView(Theme.matteDeep)
+                        placeholder: AnyView(Theme.videoVoid)
                     )
                     .id(usablePoster.absoluteString)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2650,9 +2647,11 @@ struct InFrameVideoPlayer: View {
 
     var body: some View {
         ZStack {
-            // Poster path: Frame0/thumb underlay.
-            // Instant-film Feed (no poster): never draw paper/black under AV — only mount
-            // video. Warm pool must already hold a decoded frame before enter-frame.
+            // Always void under film — Theme.matteDeep is cream paper and looked like a
+            // white screen while AV opacity was 0 waiting for framesReady.
+            Theme.videoVoid
+
+            // Poster path: Frame0/thumb underlay on top of void.
             if showsPosterUnderlay {
                 posterFloor
             }
@@ -2744,12 +2743,12 @@ struct InFrameVideoPlayer: View {
                         )
                     }
                 }
-                // Never show an unready AVPlayerLayer (launch crash / black flash).
-                // Instant film and poster path both wait for framesReady.
+                // Hide AV until paint proof everywhere — readyToPlay ≠ pixels (audio-on-black).
+                // Void floor stays under; cover lifts from onFramesReady / playhead threshold.
                 .opacity(framesReady ? 1 : 0)
                 .animation(nil, value: framesReady)
 
-                if showsPosterUnderlay, !framesReady {
+                if !framesReady {
                     posterFloor
                         .allowsHitTesting(false)
                 }
@@ -2799,25 +2798,19 @@ struct InFrameVideoPlayer: View {
             } else {
                 isMuted = muted
             }
-            // Instant-film Feed: if warm pool already decoded frame 0, show AV this tick —
-            // never flash paper/black. Poster path still waits for paint proof.
-            var instantReady = false
+            // Never set framesReady from readyToPlay alone — that showed black AV + audio.
+            // Warm still mounts silently; onFramesReady lifts after real paint.
+            framesReady = false
             if !showsPosterUnderlay,
                let postID,
                SparkWarmPool.shared.isReadyAtStart(postID: postID) {
                 preloadGate = true
-                framesReady = true
-                instantReady = true
-            } else {
-                framesReady = false
             }
             // Deep AV after autoplay unlock — every-cell prefetch on cold open froze UI.
             // Instant-film Feed skips Frame0 mint (no poster underlay).
             if FeedVideoFocus.shared.autoplayUnlocked {
                 if let postID {
-                    if !instantReady {
-                        SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
-                    }
+                    SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
                     if showsPosterUnderlay {
                         let needsPoster = posterURL.map { !MediaURLResolver.isUsablePosterURL($0) } ?? true
                         if needsPoster {
@@ -2902,10 +2895,8 @@ struct InFrameVideoPlayer: View {
                 framesReady = false
                 return
             }
-            // Instant film: keep framesReady if preload already painted — focus only bumps rate.
-            if !(showsPosterUnderlay == false && framesReady) {
-                framesReady = false
-            }
+            // Re-arm cover on focus win; lift only from paint callbacks.
+            framesReady = false
             if let postID {
                 SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
             }
@@ -2927,11 +2918,10 @@ struct InFrameVideoPlayer: View {
         syncPlayGate(immediate: win)
     }
 
-    /// Lift cover after real paint — never reveal an empty AV layer.
+    /// Lift cover after real paint — never on readyToPlay alone.
     private func markInFrameFramesReady() {
         guard !framesReady else { return }
         if !showsPosterUnderlay {
-            // Instant film: AV pixels are the UI — lift as soon as frames prove.
             guard playGate || preloadGate else { return }
             framesReady = true
             if playGate, sharesFeedMute {
@@ -2944,31 +2934,12 @@ struct InFrameVideoPlayer: View {
             return
         }
         guard playGate else { return }
-        // Cloudflare Stream HLS: lift immediately — holding 90–110ms made Feed feel laggy
-        // and flashed the paper floor when the poster hadn't decoded yet.
-        let streamInstant = MediaURLResolver.isCloudflareStreamURL(url)
-        if streamInstant {
-            framesReady = true
-            if sharesFeedMute {
-                let wantMute = appState.feedVideosMuted
-                isMuted = wantMute
-                if !wantMute {
-                    activatePlaybackAudioIfNeeded(unmuted: true)
-                }
-            }
-            return
-        }
-        Task { @MainActor in
-            // R2/Archive: brief hold past the black keyframe band.
-            try? await Task.sleep(nanoseconds: fillsFrame ? 90_000_000 : 110_000_000)
-            guard playGate, !framesReady else { return }
-            framesReady = true
-            if sharesFeedMute {
-                let wantMute = appState.feedVideosMuted
-                isMuted = wantMute
-                if !wantMute {
-                    activatePlaybackAudioIfNeeded(unmuted: true)
-                }
+        framesReady = true
+        if sharesFeedMute {
+            let wantMute = appState.feedVideosMuted
+            isMuted = wantMute
+            if !wantMute {
+                activatePlaybackAudioIfNeeded(unmuted: true)
             }
         }
     }
@@ -2979,19 +2950,17 @@ struct InFrameVideoPlayer: View {
             deactivateTask?.cancel()
             deactivateTask = nil
             let wasOff = !playGate
-            // Keep framesReady false until onFramesReady / playing (no black flash).
             playGate = true
-            // Enter-frame: kick warm + audio the same tick we become winner (don't wait onChange).
+            // Enter-frame: warm/preload mounts AV, but keep opacity 0 until paint proof.
             if wasOff, FeedVideoFocus.shared.allowsFeedAVWarm {
                 if let postID {
-                    // Already warm at t≈0 → reveal immediately (Stream's whole job).
-                    if showsPosterUnderlay,
-                       MediaURLResolver.isCloudflareStreamURL(url),
-                       SparkWarmPool.shared.isReadyAtStart(postID: postID) {
-                        framesReady = true
+                    if SparkWarmPool.shared.isReadyAtStart(postID: postID)
+                        || SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
+                        preloadGate = true
                     }
                     SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
                 }
+                // Do not set framesReady here — readyToPlay ≠ pixels (audio-on-black).
                 if !isMuted {
                     activatePlaybackAudioIfNeeded(unmuted: true)
                 }

@@ -26,6 +26,11 @@ actor R2PlaybackResolver {
             // Drop banned pub-*.r2.dev cache entries (CF 1010) so we re-fetch a signed URL.
             if MediaURLResolver.isBlockedR2PublicURL(hit.url) {
                 cache.removeValue(forKey: key)
+            } else if MediaURLResolver.looksLikeBunnyCDNURL(hit.url),
+                      Date().timeIntervalSince(hit.cachedAt) > 120 {
+                // Bunny URLs from feed can be optimistic 404s until sync catches up.
+                // Re-probe via /v1/playback every 2 minutes so R2 fallback appears promptly.
+                cache.removeValue(forKey: key)
             } else {
                 return hit.url
             }

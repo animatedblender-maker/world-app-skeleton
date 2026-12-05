@@ -152,7 +152,8 @@ export async function bunnyObjectExists(key: string): Promise<boolean> {
   const client = getBunny();
   if (!client) return false;
   try {
-    // Cap HEAD so feed freshen never stalls on a slow Bunny S3 round-trip.
+    // Cap HEAD so /v1/playback never stalls on a slow Bunny S3 round-trip.
+    // Feed freshen must not call this — use optimistic bunnyPublicUrl instead.
     await Promise.race([
       client.send(
         new HeadObjectCommand({
@@ -161,7 +162,7 @@ export async function bunnyObjectExists(key: string): Promise<boolean> {
         })
       ),
       new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('bunny head timeout')), 1_500)
+        setTimeout(() => reject(new Error('bunny head timeout')), 800)
       ),
     ]);
     cacheSet(clean, true);

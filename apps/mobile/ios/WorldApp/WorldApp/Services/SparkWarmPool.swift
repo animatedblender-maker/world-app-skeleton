@@ -3,11 +3,11 @@ import Foundation
 
 /// Keeps **nearby Sparks / feed / hubs videos** buffered so play is instant on focus.
 ///
-/// ## Sliding window (lighter than light)
-/// Focus + **1 ahead** only. No behind buffer. One concurrent warm.
+/// ## Sliding window (Instagram-class balanced)
+/// Focus + **~3 ahead** deep-prerolled; 2 concurrent warms; no behind buffer.
 /// On advance: overlap kept, new edge warmed, trailing edge evicted.
 ///
-/// Same policy for home-feed shared Sparks/Hubs cards and Hubs For you / related.
+/// Same policy for home-feed Sparks/Hubs cards and Hubs For you / Watch.
 ///
 /// Cards **claim** a player when visible, and **park** it back (item intact) when they
 /// scroll away — scrolling back reclaims the same buffered player instead of cold-start.
@@ -24,36 +24,55 @@ final class SparkWarmPool {
         static var isConstrained: Bool { physicalGB < 3.6 }
         static var isMid: Bool { physicalGB < 5.6 }
 
-        /// Locked **lighter-than-light** for Feed + Hubs (same feel as slug shelves).
-        /// Sparks stays path-local hotter. Do not raise Feed/Hubs ahead day-to-day —
-        /// that is what made Home scroll hitch.
+        /// Instagram-class balanced — ready film ahead of the finger without Max-5 storms.
         static var playerAhead: Int { playerAheadSparks }
         private static var coldOpen: Bool { ColdOpenGate.isActive }
-        /// Feed = focus + 1 only (slug-shelf style).
-        static var playerAheadFeed: Int { 1 }
+        /// Feed: focus + 2–3 decoded ahead (Bunny progressive MP4).
+        static var playerAheadFeed: Int {
+            if coldOpen { return 1 }
+            if isConstrained { return 2 }
+            return 3
+        }
         static var playerAheadSparks: Int {
-            if isConstrained { return 1 }
-            if isMid { return 2 }
+            if isConstrained { return 2 }
+            if isMid { return 3 }
+            return 3
+        }
+        static var playerAheadHubs: Int {
+            if coldOpen { return 1 }
+            if isConstrained { return 2 }
+            return 3
+        }
+        static var thumbAhead: Int { isConstrained ? 3 : 5 }
+        static var deepPrerollFeed: Int {
+            if coldOpen || isConstrained { return 1 }
             return 2
         }
-        static var playerAheadHubs: Int { 1 }
-        static var thumbAhead: Int { 2 }
-        static var deepPrerollFeed: Int { 1 }
         static var deepPrerollSparks: Int {
             if isConstrained { return 1 }
             return 2
         }
-        static var deepPrerollHubs: Int { 1 }
-        /// Two parked players max on Feed/Hubs path (focus + next).
-        static var maxSlots: Int { isConstrained || coldOpen ? 2 : 2 }
+        static var deepPrerollHubs: Int {
+            if coldOpen || isConstrained { return 1 }
+            return 2
+        }
+        /// Focus + ahead slots (parked + claimed).
+        static var maxSlots: Int {
+            if coldOpen { return 2 }
+            if isConstrained { return 3 }
+            return 4
+        }
         static var playerBehind: Int { 0 }
-        /// One warm at a time — parallel Stream/R2 warms hitch LazyVStack scroll.
-        static var maxConcurrentWarms: Int { 1 }
-        static var forwardBufferDeep: Double { isConstrained ? 1.25 : 2.0 }
-        static var forwardBufferLight: Double { isConstrained ? 0.75 : 1.0 }
+        /// Two parallel warms fill the ahead window without N-way thrash.
+        static var maxConcurrentWarms: Int {
+            if coldOpen || isConstrained { return 1 }
+            return 2
+        }
+        static var forwardBufferDeep: Double { isConstrained ? 1.5 : 2.5 }
+        static var forwardBufferLight: Double { isConstrained ? 0.9 : 1.25 }
         static var peakBitRateDeep: Double { isConstrained ? 1_800_000 : 2_800_000 }
         static var peakBitRateLight: Double { isConstrained ? 1_200_000 : 1_800_000 }
-        static var flingAhead: Int { 1 }
+        static var flingAhead: Int { isConstrained ? 1 : 2 }
     }
 
     /// How aggressively to warm the Sparks sliding window.
@@ -678,7 +697,9 @@ final class SparkWarmPool {
         slots[postID] != nil || warming.contains(postID)
     }
 
-    /// True when a parked (or in-use) player is ready at t≈0 for seamless first paint.
+    /// True when a parked (or in-use) player is asset-ready near t=0.
+    /// This is **not** paint proof — callers must still wait for rate + advanced time
+    /// before dropping a cover / unmuting (readyToPlay alone → audio on black).
     func isReadyAtStart(postID: String) -> Bool {
         if inUse.contains(postID) { return true }
         guard let slot = slots[postID] else { return false }
@@ -687,7 +708,9 @@ final class SparkWarmPool {
         }
         let itemOK = slot.player.currentItem?.status == .readyToPlay
             || slot.player.status == .readyToPlay
-        return itemOK && Self.isAtStart(slot.player)
+        guard itemOK else { return false }
+        // Prefer head-of-clip warms; mid-clip parks still count as ready for handoff claim.
+        return true
     }
 
     /// Block until the first few Sparks are warm at t=0 (or timeout).
@@ -847,10 +870,16 @@ final class SparkWarmPool {
             } else {
                 ok = await self.lightReady(postID: postID, player: player)
             }
-            guard !ok, retry, MediaURLResolver.looksLikeR2HostedURL(src) else { return }
+            let canRetryHost = MediaURLResolver.looksLikeR2HostedURL(src)
+                || MediaURLResolver.looksLikeBunnyCDNURL(src)
+            guard !ok, retry, canRetryHost else { return }
             await R2PlaybackResolver.shared.invalidate(postID: postID)
             guard let live = await R2PlaybackResolver.shared.playURL(postID: postID, fallback: nil),
-                  !MediaURLResolver.isBlockedR2PublicURL(live) else { return }
+                  !MediaURLResolver.isBlockedR2PublicURL(live),
+                  live.absoluteString != src.absoluteString
+            else { return }
+            // Drop the dead slot so re-warm can park a fresh item (Bunny 404 / expired R2).
+            self.evict(postID)
             await self.warm(
                 postID: postID,
                 sourceURL: live,

@@ -60,6 +60,17 @@ export function publicObjectUrl(key: string): string | null {
   return `${base}/${clean}`;
 }
 
+export type ResolvePlayUrlOptions = {
+  /**
+   * When true (playback endpoints): HEAD Bunny before returning a CDN URL so
+   * unsynced ShortForm keys fall through to signed R2 (no black AV 404).
+   * When false/omitted (feed freshen): optimistic Bunny public URL — never
+   * block /v1/feed on Bunny HeadObject (that hung Render at 0 bytes).
+   * Clients must live-resolve Bunny URLs via /v1/playback when AV fails.
+   */
+  probeBunny?: boolean;
+};
+
 /**
  * Resolve a durable play URL for an R2 object key.
  *
@@ -67,20 +78,34 @@ export function publicObjectUrl(key: string): string | null {
  * Else mint a **signed R2 GET** when credentials exist. `pub-*.r2.dev` is currently
  * CF 1010 / 403 for this bucket — never prefer it unless R2_FORCE_PUBLIC=1.
  */
-export async function resolvePlayUrlForKey(key: string): Promise<string | null> {
+export async function resolvePlayUrlForKey(
+  key: string,
+  opts?: ResolvePlayUrlOptions
+): Promise<string | null> {
   const clean = key.replace(/^\/+/, '').trim();
   if (!clean) return null;
 
-  // Hot delivery: Bunny CDN for ShortForm only (optimistic, no S3 HEAD).
-  // Never block /v1/feed on Bunny HeadObject — that hung Render responses (0 bytes).
+  // Hot delivery: Bunny CDN for ShortForm. Feed stays optimistic (no HEAD).
+  // /v1/playback probes presence so clients get R2 for unsynced keys.
   // LongForm stays on signed R2 until the overnight LongForm sync finishes.
   try {
     if (bunnyMediaBase() && /^ShortForm\//i.test(clean)) {
-      const bunnyUrl = bunnyPublicUrl(clean);
-      if (bunnyUrl) {
-        const now = Date.now();
-        urlCache.set(clean, { url: bunnyUrl, staleAt: now + 30 * 60 * 1000 });
-        return bunnyUrl;
+      if (opts?.probeBunny) {
+        const { resolveBunnyPlayUrlForKey } = await import('./bunny.js');
+        const bunnyUrl = await resolveBunnyPlayUrlForKey(clean);
+        if (bunnyUrl) {
+          const now = Date.now();
+          urlCache.set(clean, { url: bunnyUrl, staleAt: now + 30 * 60 * 1000 });
+          return bunnyUrl;
+        }
+        // Miss / timeout → fall through to signed R2 (do not return 404 CDN).
+      } else {
+        const bunnyUrl = bunnyPublicUrl(clean);
+        if (bunnyUrl) {
+          const now = Date.now();
+          urlCache.set(clean, { url: bunnyUrl, staleAt: now + 30 * 60 * 1000 });
+          return bunnyUrl;
+        }
       }
     }
   } catch (err) {
@@ -390,7 +415,8 @@ export async function resolvePlaybackForPostRow(row: {
     if (plain) return { url: plain, media_url: row.media_url || plain, key: '' };
     return null;
   }
-  const url = await resolvePlayUrlForKey(key);
+  // Probe Bunny — this is the live /v1/playback path clients use after CDN 404.
+  const url = await resolvePlayUrlForKey(key, { probeBunny: true });
   if (!url) return null;
   const media_url =
     (await freshenMediaUrlString(row.media_url || row.shared_post?.media_url, row.media_path)) ||

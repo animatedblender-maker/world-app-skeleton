@@ -378,6 +378,17 @@ enum MediaURLResolver {
             return MediaPlaybackConfiguration(url: url, headers: nil)
         }
 
+        // Bunny CDN: feed may return media.matterya.com before the object is synced (~70%
+        // ShortForm still on R2-only). Live /v1/playback probes Bunny and falls back to
+        // signed R2 — never hand a 404 CDN URL straight to AVPlayer (black forever).
+        if looksLikeBunnyCDNURL(url), let postID, !postID.isEmpty {
+            if let live = await R2PlaybackResolver.shared.playURL(postID: postID, fallback: url),
+               !isBlockedR2PublicURL(live) {
+                return MediaPlaybackConfiguration(url: live, headers: nil)
+            }
+            return MediaPlaybackConfiguration(url: url, headers: nil)
+        }
+
         // R2: pub-*.r2.dev is 403/CF1010; expired signed GETs also fail. Fresh-presign via API.
         if looksLikeR2HostedURL(url), let postID, !postID.isEmpty {
             let needsLive =
@@ -424,6 +435,16 @@ enum MediaURLResolver {
             || lower.contains("matterya-sparks")
             || lower.contains("r2.dev")
             || lower.contains("\"r2_key\"")
+    }
+
+    /// Bunny progressive CDN (`media.matterya.com` / `*.b-cdn.net`).
+    /// Feed may hand these out optimistically before R2→Bunny sync finishes — live-resolve.
+    static func looksLikeBunnyCDNURL(_ url: URL) -> Bool {
+        let host = (url.host ?? "").lowercased()
+        if host.isEmpty { return false }
+        if host == "media.matterya.com" { return true }
+        if host.hasSuffix(".b-cdn.net") || host == "b-cdn.net" { return true }
+        return false
     }
 
     /// `pub-*.r2.dev` is CF 1010 / 403 for matterya-sparks — never hand to AVPlayer/ImageCache.
