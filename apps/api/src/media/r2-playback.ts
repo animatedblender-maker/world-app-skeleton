@@ -63,13 +63,42 @@ export function publicObjectUrl(key: string): string | null {
 export type ResolvePlayUrlOptions = {
   /**
    * When true (playback endpoints): HEAD Bunny before returning a CDN URL so
-   * unsynced ShortForm keys fall through to signed R2 (no black AV 404).
+   * unsynced keys fall through to signed R2 (no black AV 404).
    * When false/omitted (feed freshen): optimistic Bunny public URL — never
    * block /v1/feed on Bunny HeadObject (that hung Render at 0 bytes).
    * Clients must live-resolve Bunny URLs via /v1/playback when AV fails.
    */
   probeBunny?: boolean;
 };
+
+/** Tops that are never country-root TikTok packs. */
+const NON_COUNTRY_ROOT_TOPS = new Set([
+  'shortform',
+  'longform',
+  'posts',
+  'facebookposts',
+  'redditposts',
+  'twitterposts',
+  'masquerade',
+  'secretsstrange',
+  'videos',
+]);
+
+/**
+ * Hot Bunny paths: ShortForm/* and country-root TikTok `<Country>/<id>/video.mp4`.
+ * LongForm + Posts stay on signed R2 until their waves finish / API opts in.
+ */
+export function prefersBunnyHotPath(key: string): boolean {
+  const clean = key.replace(/^\/+/, '').trim();
+  if (!clean) return false;
+  if (/^ShortForm\//i.test(clean)) return true;
+  const parts = clean.split('/');
+  if (parts.length !== 3) return false;
+  if (!/^video\.mp4$/i.test(parts[2] || '')) return false;
+  const top = (parts[0] || '').toLowerCase();
+  if (!top || NON_COUNTRY_ROOT_TOPS.has(top)) return false;
+  return true;
+}
 
 /**
  * Resolve a durable play URL for an R2 object key.
@@ -85,11 +114,11 @@ export async function resolvePlayUrlForKey(
   const clean = key.replace(/^\/+/, '').trim();
   if (!clean) return null;
 
-  // Hot delivery: Bunny CDN for ShortForm. Feed stays optimistic (no HEAD).
-  // /v1/playback probes presence so clients get R2 for unsynced keys.
+  // Hot delivery: Bunny for ShortForm + country-root TikTok.
+  // Feed stays optimistic (no HEAD). /v1/playback probes → R2 on miss.
   // LongForm stays on signed R2 until the overnight LongForm sync finishes.
   try {
-    if (bunnyMediaBase() && /^ShortForm\//i.test(clean)) {
+    if (bunnyMediaBase() && prefersBunnyHotPath(clean)) {
       if (opts?.probeBunny) {
         const { resolveBunnyPlayUrlForKey } = await import('./bunny.js');
         const bunnyUrl = await resolveBunnyPlayUrlForKey(clean);

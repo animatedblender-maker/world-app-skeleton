@@ -32,7 +32,10 @@
     "media:bunny-sync:dry": "tsx src/media/bunny-sync.ts --dry-run",
     "media:bunny-sync-feed-head": "tsx src/media/bunny-sync.ts --feed-head",
     "media:bunny-sync-r2": "tsx src/media/bunny-sync-r2.ts",
-    "media:bunny-sync-shortform": "tsx src/media/bunny-sync-r2.ts --prefix=ShortForm/"
+    "media:bunny-sync-shortform": "tsx src/media/bunny-sync-r2.ts --prefix=ShortForm/",
+    "media:bunny-sync-tiktok": "tsx src/media/bunny-sync-r2.ts --country-root",
+    "media:bunny-sync-reddit": "tsx src/media/bunny-sync-r2.ts --prefix=RedditPosts/ --all-objects",
+    "media:bunny-sync-posts": "tsx src/media/bunny-sync-r2.ts --prefix=Posts/ --all-objects"
   },
   "engines": {
     "node": "22.x"
