@@ -915,11 +915,14 @@ struct VideoPlayerView: View {
                 YouTubeCatalogService.shared.notePlaybackPosition(sec, for: id, duration: nil)
             }
         }
-        // Only mid-clip is a continuing handoff. t≈0 previews must not block resume seek.
-        if sec > 0.45 {
-            SparkWarmPool.shared.parkContinuing(postID: postID, player: player)
-        } else {
-            SparkWarmPool.shared.park(postID: postID, player: player)
+        SparkWarmPool.shared.clearLiveExportCandidate(postID: postID, player: player)
+        // presentGlobalSparks may already have sync-parked this player — detach only.
+        if !SparkWarmPool.shared.isParked(postID: postID, player: player) {
+            if sec > 0.45 {
+                SparkWarmPool.shared.parkContinuing(postID: postID, player: player)
+            } else {
+                SparkWarmPool.shared.park(postID: postID, player: player)
+            }
         }
         // Detach without destroying the item (pool owns it now).
         removeTimeObserver()
@@ -1270,6 +1273,7 @@ struct VideoPlayerView: View {
             if let postID {
                 SparkWarmPool.shared.clearContinueFlag(postID: postID)
                 appState.clearContinuePlayback(for: postID)
+                SparkWarmPool.shared.noteLiveExportCandidate(postID: postID, player: claimed)
             }
             currentSeconds = t0.isFinite ? max(0, t0) : 0
             showPosterCover = false
@@ -1397,6 +1401,9 @@ struct VideoPlayerView: View {
         } else {
             showPosterCover = true
         }
+        if let postID {
+            SparkWarmPool.shared.noteLiveExportCandidate(postID: postID, player: claimed)
+        }
 
         // If already at t≈0 (warm pool contract), play immediately — no seek, no jump.
         // Inactive path also returns here (needsExactStart false) — frozen frame stays.
@@ -1518,6 +1525,9 @@ struct VideoPlayerView: View {
         attachLoopObserver(for: item, player: newPlayer, gate: gate)
 
         player = newPlayer
+        if let postID {
+            SparkWarmPool.shared.noteLiveExportCandidate(postID: postID, player: newPlayer)
+        }
         MediaPlaybackCoordinator.shared.register(newPlayer)
         let resumeAt = resolvedStartTime()
         if resumeAt > 0.5 {
@@ -1784,6 +1794,9 @@ struct VideoPlayerView: View {
         presentationSizeObserver = nil
         didReportVideoSize = false
         if let player {
+            if let postID {
+                SparkWarmPool.shared.clearLiveExportCandidate(postID: postID, player: player)
+            }
             player.pause()
             player.isMuted = true
             player.volume = 0
@@ -1803,6 +1816,7 @@ struct VideoPlayerView: View {
                 MediaPlaybackCoordinator.shared.unregister(player)
             }
         } else if let postID {
+            SparkWarmPool.shared.clearLiveExportCandidate(postID: postID)
             SparkWarmPool.shared.release(postID: postID)
         }
         player = nil

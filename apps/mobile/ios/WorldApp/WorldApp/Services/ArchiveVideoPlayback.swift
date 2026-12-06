@@ -1843,13 +1843,19 @@ final class ArchiveVideoPlayerController: UIViewController {
         view.clipsToBounds = true
 
         // Feed → Sparks/Hubs: park live buffer mid-playhead (same as VideoPlayerView).
+        // queue:nil = sync on posting thread so park lands before presentGlobalSparks
+        // looks up parkedPlayer (Combine/.main+Task was one runloop too late).
         exportHandoffObserver = NotificationCenter.default.addObserver(
             forName: .matteryaExportPlaybackForHandoff,
             object: nil,
-            queue: .main
+            queue: nil
         ) { [weak self] note in
-            Task { @MainActor in
-                self?.exportForHandoff(note)
+            guard let self else { return }
+            let run = { self.exportForHandoff(note) }
+            if Thread.isMainThread {
+                MainActor.assumeIsolated(run)
+            } else {
+                DispatchQueue.main.sync { MainActor.assumeIsolated(run) }
             }
         }
 
@@ -2446,12 +2452,14 @@ final class ArchiveVideoPlayerController: UIViewController {
                 YouTubeCatalogService.shared.notePlaybackPosition(sec, for: id, duration: dur)
             }
         }
-        // Only mid-clip parks are "continuing". Parking a t≈0 preview as continuing made
-        // Continue watching claim it and skip the seek to the saved playhead.
-        if sec > 0.45 {
-            SparkWarmPool.shared.parkContinuing(postID: postID, player: player)
-        } else {
-            SparkWarmPool.shared.park(postID: postID, player: player)
+        SparkWarmPool.shared.clearLiveExportCandidate(postID: postID, player: player)
+        // presentGlobalSparks may already have sync-parked — detach only.
+        if !SparkWarmPool.shared.isParked(postID: postID, player: player) {
+            if sec > 0.45 {
+                SparkWarmPool.shared.parkContinuing(postID: postID, player: player)
+            } else {
+                SparkWarmPool.shared.park(postID: postID, player: player)
+            }
         }
         // Detach without destroying the item (pool owns it now).
         removeObservers()
@@ -2484,6 +2492,9 @@ final class ArchiveVideoPlayerController: UIViewController {
             player.pause()
             player.isMuted = true
             player.volume = 0
+            if let postID {
+                SparkWarmPool.shared.clearLiveExportCandidate(postID: postID, player: player)
+            }
             if let postID, player.currentItem != nil, player.status != .failed {
                 // Hubs continuous / mid-clip: park without rewind. Sparks scroll-away parks at 0.
                 let midClip = sec > 0.45 || protectAsContinuousHubs
@@ -2502,6 +2513,7 @@ final class ArchiveVideoPlayerController: UIViewController {
                 MediaPlaybackCoordinator.shared.unregister(player)
             }
         } else if let postID {
+            SparkWarmPool.shared.clearLiveExportCandidate(postID: postID)
             SparkWarmPool.shared.release(postID: postID)
         }
         playerLayer?.removeFromSuperlayer()
@@ -2636,6 +2648,9 @@ final class ArchiveVideoPlayerController: UIViewController {
         resolvedPlayURL = original
         MediaPlaybackCoordinator.shared.register(claimed)
         noteContinuousProtection(claimed)
+        if let postID {
+            SparkWarmPool.shared.noteLiveExportCandidate(postID: postID, player: claimed)
+        }
         if autoplay {
             noteForegroundWatchProtection(claimed)
             configureAudioSession()
@@ -2896,6 +2911,9 @@ final class ArchiveVideoPlayerController: UIViewController {
         resolvedPlayURL = original
         MediaPlaybackCoordinator.shared.register(claimed)
         noteContinuousProtection(claimed)
+        if let postID {
+            SparkWarmPool.shared.noteLiveExportCandidate(postID: postID, player: claimed)
+        }
         if userWantsPlayback {
             noteForegroundWatchProtection(claimed)
         }
@@ -3094,6 +3112,9 @@ final class ArchiveVideoPlayerController: UIViewController {
         mutedFlag = muted
         MediaPlaybackCoordinator.shared.register(newPlayer)
         noteContinuousProtection(newPlayer)
+        if let postID {
+            SparkWarmPool.shared.noteLiveExportCandidate(postID: postID, player: newPlayer)
+        }
         if userWantsPlayback {
             noteForegroundWatchProtection(newPlayer)
             configureAudioSession()

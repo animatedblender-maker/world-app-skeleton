@@ -119,8 +119,55 @@ final class SparkWarmPool {
     private var lastPrepareIndex: Int = .min
     private var lastPrepareAt: Date = .distantPast
     private var lastPreparePostCount: Int = 0
+    /// Live feed/hubs players keyed by post id — sync park on Sparks open (no NC hop).
+    private var liveExportCandidates: [String: AVPlayer] = [:]
 
     private init() {}
+
+    /// Register a playing feed/hubs player so Feed→Sparks can park it on the tap frame.
+    func noteLiveExportCandidate(postID: String, player: AVPlayer) {
+        let id = postID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty, player.currentItem != nil else { return }
+        liveExportCandidates[id] = player
+    }
+
+    /// Drop a live export candidate (teardown / remount).
+    func clearLiveExportCandidate(postID: String, player: AVPlayer? = nil) {
+        let id = postID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { return }
+        if let player {
+            if liveExportCandidates[id] === player {
+                liveExportCandidates.removeValue(forKey: id)
+            }
+        } else {
+            liveExportCandidates.removeValue(forKey: id)
+        }
+    }
+
+    /// Park matching live feed/hubs players into the warm pool **synchronously**.
+    /// NotificationCenter Combine delivery is async — without this, open looks for
+    /// parkedPlayer before the export observer runs and misses the handoff.
+    @discardableResult
+    func parkLiveExportCandidates(matching ids: [String]) -> [String] {
+        var parked: [String] = []
+        for raw in ids {
+            let id = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty else { continue }
+            guard let player = liveExportCandidates.removeValue(forKey: id),
+                  player.currentItem != nil,
+                  player.status != .failed,
+                  player.currentItem?.status != .failed
+            else { continue }
+            let t = player.currentTime().seconds
+            if t.isFinite, t > 0.45 {
+                parkContinuing(postID: id, player: player)
+            } else {
+                park(postID: id, player: player)
+            }
+            parked.append(id)
+        }
+        return parked
+    }
 
     /// Convenience for Sparks player — sliding AV window (device-adaptive ahead).
     /// - Parameter policy: `.landing` / `.settled` ignore a stale fling gate so the next

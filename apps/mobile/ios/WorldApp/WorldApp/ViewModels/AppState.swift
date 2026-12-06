@@ -2122,6 +2122,9 @@ final class AppState {
         markContinuePlayback(for: ids)
         PerformanceTelemetry.mark("sparks_feed_handoff_start")
         PerformanceTelemetry.mark("sparks_open_start")
+        // SYNC park first — Combine onReceive for export is async and used to miss
+        // the parkedPlayer lookup on this same runloop (cold open instead of handoff).
+        _ = SparkWarmPool.shared.parkLiveExportCandidates(matching: ids)
         NotificationCenter.default.post(
             name: .matteryaExportPlaybackForHandoff,
             object: nil,
