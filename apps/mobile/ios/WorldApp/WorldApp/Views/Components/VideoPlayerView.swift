@@ -3000,8 +3000,10 @@ struct InFrameVideoPlayer: View {
         }
         .onChange(of: playGate) { _, active in
             if !active {
-                // Unmount player (body) + re-arm soft cover for next win.
-                framesReady = false
+                // Leaving play: keep first-frame paint if still silently preloading.
+                if !preloadGate {
+                    framesReady = false
+                }
                 return
             }
             // 657 instant film: keep framesReady if preload already painted — focus only bumps rate.
@@ -3094,7 +3096,7 @@ struct InFrameVideoPlayer: View {
             framesReady = false
             return
         }
-        // Focus lost — short hold, then pause (keep preloadGate if still approaching).
+        // Focus lost — short hold, then pause (keep preloadGate + first frame if approaching).
         guard playGate else { return }
         deactivateTask?.cancel()
         deactivateTask = Task {
@@ -3103,7 +3105,9 @@ struct InFrameVideoPlayer: View {
             await MainActor.run {
                 if !shouldPlay {
                     playGate = false
-                    framesReady = false
+                    if !preloadGate {
+                        framesReady = false
+                    }
                 }
             }
         }
@@ -3148,12 +3152,26 @@ struct InFrameVideoPlayer: View {
         let ratio = metrics.ratio
         let flinging = ScrollBudget.isFlinging
         // Mid-fling: GeometryReader only updates election at play-threshold crossings.
-        // No warmSingle / preloadGate / Archive resolve — that is the scroll hitch.
+        // Still open preloadGate so approaching cards paint first frame (paused).
         let playT = FeedVideoFocus.playThreshold
         let keepT = FeedVideoFocus.keepThreshold
+        let preloadT = FeedVideoFocus.preloadThreshold
         let crossedPlay =
             (lastReportedRatio < playT && ratio >= playT)
             || (lastReportedRatio >= playT && ratio < keepT)
+        if ratio >= preloadT, FeedVideoFocus.shared.autoplayUnlocked {
+            if let postID, !SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
+                SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+            }
+            if usesArchivePath {
+                ArchiveVideoPlayback.warmResolve(url)
+            }
+            if !preloadGate {
+                preloadGate = true
+            }
+        } else if ratio < preloadT, preloadGate, !playGate {
+            preloadGate = false
+        }
         if flinging {
             let deadband: CGFloat = 0.10
             if !crossedPlay, abs(ratio - lastReportedRatio) < deadband, lastReportedRatio >= 0 {
@@ -3170,20 +3188,6 @@ struct InFrameVideoPlayer: View {
                 refreshFocusWinner()
             }
             return
-        }
-        // Settled: deep-warm on peek; silent mount before election (focus+1 budget).
-        if ratio >= 0.02, FeedVideoFocus.shared.autoplayUnlocked {
-            if let postID, !SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
-                SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
-            }
-            if usesArchivePath {
-                ArchiveVideoPlayback.warmResolve(url)
-            }
-            if ratio >= 0.04, !preloadGate {
-                preloadGate = true
-            }
-        } else if ratio < 0.02, preloadGate, !playGate {
-            preloadGate = false
         }
         if !crossedPlay, abs(ratio - lastReportedRatio) < 0.03, lastReportedRatio >= 0 {
             // Still push absolute height/midY so equal-ratio Hubs re-elect by height/center.

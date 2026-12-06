@@ -112,7 +112,7 @@ enum MatteryaPlayerFrameStyle {
     case watch
 }
 
-/// Matterya Hubs video frame — warm paper chrome, never a black letterbox.
+/// Matterya Hubs video frame — black void under film (never cream/paper flash).
 struct YouTubeVideoFrame<Content: View>: View {
     var style: MatteryaPlayerFrameStyle = .card
     @ViewBuilder var content: () -> Content
@@ -131,32 +131,31 @@ struct YouTubeVideoFrame<Content: View>: View {
             case .watch:
                 Color.clear
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    // Clear — ink/black beds show as top/bottom gaps with aspectFit.
-                    .background(Color.clear)
+                    // Black void — cream/paper behind aspectFit looked like a white flash.
+                    .background(Theme.videoVoid)
                     .overlay {
                         content().clipShape(Rectangle())
                     }
                     .clipShape(Rectangle())
             case .feed:
                 // Full-width 16:9 container — film fits (Hubs gravity); timeline overlays bottom of film.
-                // No extra black strip under the picture. Like/share/keep sit under this container.
                 Color.clear
                     .frame(maxWidth: .infinity)
                     .frame(height: FacebookMediaLayout.hubFeedVideoHeight())
-                    .background(Color.black)
+                    .background(Theme.videoVoid)
                     .overlay {
                         content()
                     }
                     .clipped()
                     .contentShape(Rectangle())
             case .card:
-                // Shelf / search cards stay compact 16:9.
+                // Shelf / search cards stay compact 16:9 — void under thumbs (not cream paper).
                 Color.clear
                     .aspectRatio(YouTubeMediaLayout.aspect, contentMode: .fit)
                     .frame(maxWidth: .infinity)
                     .background(
                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .fill(Theme.canvasDeep)
+                            .fill(Theme.videoVoid)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -218,15 +217,10 @@ struct YouTubeVideoThumbnail: View {
     }
 
     private var matteryaPlaceholder: some View {
-        // Soft canvas while posters load — pure black looked like a broken thumb.
+        // Video: black void (cream canvas flashed white before film). Photos keep soft paper.
         Group {
             if post.hasVideo {
-                Theme.canvasDeep
-                    .overlay {
-                        Image(systemName: "film")
-                            .font(.title3)
-                            .foregroundStyle(Theme.inkMuted.opacity(0.45))
-                    }
+                Theme.videoVoid
             } else {
                 Rectangle()
                     .fill(
@@ -396,7 +390,7 @@ struct YouTubeVideoMetadataRow: View {
 }
 
 /// Hub video in Feed / shares: same player as Hubs watch + small Hubs badge (hub content only).
-/// Participates in `FeedVideoFocus` — only one feed video plays; elects as soon as it peeks in (~6%).
+/// Participates in `FeedVideoFocus` — only one feed video plays; elects at ~25% visible (first frame preloaded while peeking).
 struct PlayFeedLinkCard: View {
     @Environment(AppState.self) private var appState
 
@@ -469,32 +463,10 @@ struct PlayFeedLinkCard: View {
             // froze the feed (AV + warm storms).
             let useArchivePath = ArchiveVideoPlayback.isArchiveURL(url)
             ZStack {
-                Color.black
-                if let poster {
-                    CachedAsyncImage(
-                        url: poster,
-                        maxPixelSize: 720,
-                        contentMode: .fit,
-                        placeholder: AnyView(Color.black)
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-                    .allowsHitTesting(false)
-                } else {
-                    FrameZeroFallbackPoster(
-                        postID: playPost.id,
-                        videoURL: url,
-                        fillsFrame: false,
-                        allowClientExtract: false,
-                        seedPosterURL: liveFrame0URL ?? Frame0PosterCache.url(for: playPost.id)
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .allowsHitTesting(false)
-                }
-
+                Theme.videoVoid
                 InFrameVideoPlayer(
                     url: url,
-                    posterURL: poster,
+                    posterURL: nil,
                     placement: nil,
                     countryCode: playPost.countryCode ?? post.countryCode,
                     contentCountryCode: playPost.countryCode ?? post.countryCode,
@@ -514,6 +486,8 @@ struct PlayFeedLinkCard: View {
                     allowsFullscreen: true,
                     // Hubs surfaces only — Sparks never set allowsCaptions.
                     allowsCaptions: true,
+                    // Instant film — no poster opacity gate (warm pool paints frame 0).
+                    showsPosterUnderlay: false,
                     onFullscreenRequest: {
                         appState.startHubPlayback(post, expanded: true)
                         appState.requestHubFullscreen()
@@ -621,31 +595,10 @@ struct YouTubeFeedVideoCard: View {
                     }()
                     // Same fit gravity as Hubs watch (not fill/zoom).
                     ZStack {
-                        Color.black
-                        if let poster {
-                            CachedAsyncImage(
-                                url: poster,
-                                maxPixelSize: 720,
-                                contentMode: .fit,
-                                placeholder: AnyView(Color.black)
-                            )
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .clipped()
-                            .allowsHitTesting(false)
-                        } else {
-                            FrameZeroFallbackPoster(
-                                postID: post.id,
-                                videoURL: url,
-                                fillsFrame: false,
-                                allowClientExtract: false,
-                                seedPosterURL: Frame0PosterCache.url(for: post.id)
-                            )
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .allowsHitTesting(false)
-                        }
+                        Theme.videoVoid
                         InFrameVideoPlayer(
                             url: url,
-                            posterURL: poster,
+                            posterURL: nil,
                             countryCode: post.countryCode,
                             contentCountryCode: post.countryCode,
                             postID: post.id,
@@ -657,6 +610,7 @@ struct YouTubeFeedVideoCard: View {
                             tapToRevealControls: true,
                             allowsFullscreen: true,
                             allowsCaptions: true,
+                            showsPosterUnderlay: false,
                             onFullscreenRequest: {
                                 appState.startHubPlayback(post, expanded: true)
                                 appState.requestHubFullscreen()
