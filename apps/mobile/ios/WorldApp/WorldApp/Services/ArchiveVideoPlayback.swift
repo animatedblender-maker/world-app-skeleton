@@ -2642,6 +2642,8 @@ final class ArchiveVideoPlayerController: UIViewController {
         mutedFlag = muted
         // Keep GET-only R2 proxy alive after warm-pool Slot is removed.
         r2ResourceLoader = SparkWarmPool.shared.takePendingResourceLoader(for: claimed)
+        // Warm used a short first-frame buffer; LongForm play needs 8–14s depth.
+        SparkWarmPool.deepenForwardBufferIfNeeded(for: claimed)
 
         let layer = AVPlayerLayer(player: claimed)
         // Gravity + frame match the host view only — NEVER UIScreen.main.bounds
@@ -2910,6 +2912,7 @@ final class ArchiveVideoPlayerController: UIViewController {
         claimed.automaticallyWaitsToMinimizeStalling = false
         claimed.actionAtItemEnd = loops ? .none : .pause
         mutedFlag = muted
+        SparkWarmPool.deepenForwardBufferIfNeeded(for: claimed)
 
         let layer = AVPlayerLayer(player: claimed)
         layer.videoGravity = preferredVideoGravity

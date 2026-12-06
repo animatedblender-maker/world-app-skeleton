@@ -119,6 +119,8 @@ final class SparkWarmPool {
     private var lastPrepareIndex: Int = .min
     private var lastPrepareAt: Date = .distantPast
     private var lastPreparePostCount: Int = 0
+    /// Last prepare keep-set — warm() must never evict these (that killed Feed Hubs preload).
+    private var lastKeepIDs: Set<String> = []
     /// Live feed/hubs players keyed by post id — sync park on Sparks open (no NC hop).
     private var liveExportCandidates: [String: AVPlayer] = [:]
 
@@ -224,8 +226,8 @@ final class SparkWarmPool {
         }
     }
 
-    /// Home feed sliding AV window (Meta Newsfeed pattern): current + small ahead/behind.
-    /// Default ahead=2, behind=2 — not the whole pool. Evict outside keep-set.
+    /// Home feed sliding AV window (Meta Newsfeed pattern): current + ahead/behind.
+    /// Uses MediaBudget.playerAheadFeed / deepPrerollFeed — never the old hardcoded ahead=2.
     func prepareFeedWindow(
         posts: [CountryPost],
         around index: Int,
@@ -235,18 +237,23 @@ final class SparkWarmPool {
         guard !posts.isEmpty else { return }
         // Cold open / splash: never spin AV under a frozen MainActor (ghost audio).
         guard FeedVideoFocus.shared.allowsFeedAVWarm else { return }
-        let aheadN = ahead ?? (ScrollBudget.isFlinging ? max(1, MediaBudget.flingAhead) : 2)
-        let behindN = behind ?? 2
-        let deep = min(aheadN, max(1, aheadN))
+        let aheadN = ahead ?? (
+            ScrollBudget.isFlinging
+                ? max(1, MediaBudget.flingAhead)
+                : MediaBudget.playerAheadFeed
+        )
+        let behindN = behind ?? (ScrollBudget.isFlinging ? 0 : 1)
+        let deep = min(aheadN, MediaBudget.deepPrerollFeed)
         prepare(
             posts: posts,
             around: index,
             ahead: aheadN,
             behind: behindN,
-            deepPrerollLimit: deep,
+            deepPrerollLimit: max(1, deep),
             // Photos handled by FeedMediaPreloadManager — AV path stays video-only.
             skipThumbWarm: true,
-            allowNewWarms: true
+            allowNewWarms: true,
+            force: !ScrollBudget.isFlinging
         )
     }
 
@@ -356,6 +363,7 @@ final class SparkWarmPool {
                 keep.insert(p.id)
             }
         }
+        lastKeepIDs = keep
 
         for id in slots.keys where !keep.contains(id) {
             evict(id)
@@ -499,6 +507,8 @@ final class SparkWarmPool {
         }
         player.isMuted = true
         player.volume = 0
+        // Warm used a short first-frame buffer so neighbors could preroll; play needs depth.
+        Self.deepenForwardBufferIfNeeded(for: player)
         if wasContinuing {
             // Keep decoding mid-clip — claim installs and unmutes without a t=0 blink.
             if player.rate < 0.05 {
@@ -512,6 +522,25 @@ final class SparkWarmPool {
             player.rate = 0
         }
         return player
+    }
+
+    /// LongForm / Feed-Hubs: warm keeps a short first-frame buffer so the keep window
+    /// fills. Once the card owns the player, bump to 8–14s so mid-clip does not rebuffer.
+    /// - Parameter force: also deepen non-LongForm (Feed in-frame hubs cards).
+    static func deepenForwardBufferIfNeeded(for player: AVPlayer, force: Bool = false) {
+        guard let item = player.currentItem else { return }
+        let assetURL = (item.asset as? AVURLAsset).flatMap { asset -> URL? in
+            R2PresignedPlayback.httpsURL(from: asset.url) ?? asset.url
+        }
+        let isLong = assetURL.map { MediaURLResolver.isLongFormPlaybackURL($0) } ?? false
+        guard force || isLong else { return }
+        let target = MediaBudget.isConstrained ? 8.0 : 14.0
+        if item.preferredForwardBufferDuration < target - 0.25 {
+            item.preferredForwardBufferDuration = target
+        }
+        item.preferredPeakBitRate = MediaBudget.peakBitRateDeep
+        // Keep last painted frame while the next Range chunk loads (white stall fix).
+        player.automaticallyWaitsToMinimizeStalling = true
     }
 
     /// Install path must retain this for the claimed player's asset lifetime.
@@ -856,10 +885,12 @@ final class SparkWarmPool {
             // Start on a low rung so first paint is immediate; AVPlayer upshifts.
             item.preferredPeakBitRate = deepPreroll ? 2_000_000 : 1_200_000
         } else if MediaURLResolver.isLongFormPlaybackURL(playURL) {
-            // Hubs LongForm on Feed — deep warm so enter-frame is not a cold Range wait.
+            // FIRST-FRAME warm only — 8–14s preferredForwardBuffer blocked the warm
+            // queue on huge Hubs files so the next cards never prerolled (cold load).
+            // Deepen the buffer on claim/play (see deepenForwardBufferIfNeeded).
             item.preferredForwardBufferDuration = deepPreroll
-                ? (MediaBudget.isConstrained ? 8 : 14)
-                : (MediaBudget.isConstrained ? 5 : 9)
+                ? MediaBudget.forwardBufferDeep
+                : MediaBudget.forwardBufferLight
             item.preferredPeakBitRate = MediaBudget.peakBitRateDeep
         } else {
             item.preferredForwardBufferDuration = deepPreroll
@@ -885,8 +916,15 @@ final class SparkWarmPool {
         }
 
         while slots.count >= maxSlots {
+            // Never evict the current keep window / in-use / continuing — that wiped
+            // Feed Hubs preload the moment a farther warm started.
             let victim = slots
                 .filter { $0.key != postID }
+                .filter {
+                    !lastKeepIDs.contains($0.key)
+                        && !inUse.contains($0.key)
+                        && !continuingIDs.contains($0.key)
+                }
                 .min(by: { $0.value.parkedAt < $1.value.parkedAt })?
                 .key
             if let victim {

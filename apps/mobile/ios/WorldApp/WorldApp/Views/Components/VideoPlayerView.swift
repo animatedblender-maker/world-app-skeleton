@@ -1265,6 +1265,9 @@ struct VideoPlayerView: View {
         claimed.automaticallyWaitsToMinimizeStalling = false
         claimed.actionAtItemEnd = loops ? .none : .pause
         MediaPlaybackCoordinator.shared.register(claimed)
+        // Feed hubs / LongForm: deepen beyond warm first-frame buffer (avoids mid-play white).
+        let feedHubsCard = sharesFeedMute && loops && !fillsFrame
+        SparkWarmPool.deepenForwardBufferIfNeeded(for: claimed, force: feedHubsCard)
 
         let gate = liveGate
         // Seek-to-0 only when this page is focused. Inactive preload / deactivate must keep
@@ -1298,7 +1301,10 @@ struct VideoPlayerView: View {
             showPosterCover = false
             player = claimed
             if let item = claimed.currentItem {
-                item.preferredForwardBufferDuration = 8
+                // deepenForwardBufferIfNeeded already ran; keep Sparks continue ≥8s.
+                if item.preferredForwardBufferDuration < 8 {
+                    item.preferredForwardBufferDuration = 8
+                }
                 updateDuration(from: item)
                 reportVideoSizeIfNeeded(from: item)
                 attachLoopObserver(for: item, player: claimed, gate: gate)
@@ -1326,7 +1332,9 @@ struct VideoPlayerView: View {
             claimed.isMuted = true
             claimed.volume = 0
             if let item = claimed.currentItem {
-                item.preferredForwardBufferDuration = 8
+                if item.preferredForwardBufferDuration < 8 {
+                    item.preferredForwardBufferDuration = 8
+                }
                 updateDuration(from: item)
                 reportVideoSizeIfNeeded(from: item)
                 attachLoopObserver(for: item, player: claimed, gate: gate)
@@ -1377,10 +1385,14 @@ struct VideoPlayerView: View {
         }
 
         if let item = claimed.currentItem {
-            // Sparks short clips: ~3s forward is enough; 8s fought the light MediaBudget.
-            item.preferredForwardBufferDuration = sparksSnapReveal
+            // deepenForwardBufferIfNeeded already set LongForm/Feed-Hubs to 8–14s.
+            // Sparks short clips: floor at snap/deep or 8 — never shrink a deepened LongForm.
+            let sparksFloor = sparksSnapReveal
                 ? SparkWarmPool.MediaBudget.forwardBufferDeep + 1
-                : 8
+                : 8.0
+            if item.preferredForwardBufferDuration < sparksFloor {
+                item.preferredForwardBufferDuration = sparksFloor
+            }
             if sparksSnapReveal {
                 item.preferredPeakBitRate = SparkWarmPool.MediaBudget.peakBitRateDeep
             }
