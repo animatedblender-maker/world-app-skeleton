@@ -257,6 +257,41 @@ final class SparkWarmPool {
         )
     }
 
+    /// Masquerade For you / Space list — heavy media; warm video first-frames ahead.
+    /// Ids must be `masq:<anonPostId>` so they never hit Hubs `/v1/playback`.
+    func prepareMasqueradeWindow(videos: [(id: String, url: URL)], around index: Int) {
+        guard !videos.isEmpty else { return }
+        guard FeedVideoFocus.shared.allowsFeedAVWarm else { return }
+        let ahead = ScrollBudget.isFlinging
+            ? max(1, MediaBudget.flingAhead)
+            : max(MediaBudget.playerAheadFeed, 3)
+        let behind = ScrollBudget.isFlinging ? 0 : 1
+        let deep = min(ahead, MediaBudget.deepPrerollFeed)
+        let lo = max(0, index - behind)
+        let hi = min(videos.count, index + ahead + 1)
+        guard lo < hi else { return }
+        let window = Array(videos[lo..<hi])
+        let keep = Set(window.map(\.id)).union(inUse)
+        lastKeepIDs = keep
+        // Evict far tails outside keep (same as prepareFeedWindow).
+        let victims = slots.keys.filter { !keep.contains($0) }
+        for id in victims {
+            guard let slot = slots.removeValue(forKey: id) else { continue }
+            continuingIDs.remove(id)
+            slot.player.pause()
+            slot.player.replaceCurrentItem(with: nil)
+            MediaPlaybackCoordinator.shared.unregister(slot.player)
+        }
+        let deepIDs = Set(window.prefix(deep).map(\.id))
+        for item in window {
+            guard slots[item.id] == nil, !inUse.contains(item.id), !warming.contains(item.id) else {
+                continue
+            }
+            let deepPreroll = deepIDs.contains(item.id)
+            Task { await warm(postID: item.id, sourceURL: item.url, deepPreroll: deepPreroll) }
+        }
+    }
+
     /// Hubs For you shelf + related / up-next while watching.
     /// Mid-fling: next-1 only (slug shelves stay poster-light; AV stays focus-tight).
     func prepareHubsWindow(posts: [CountryPost], around index: Int) {

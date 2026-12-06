@@ -16,6 +16,8 @@ struct AnonymousFeedView: View {
                 }
                 // Prefetch comments for the first screen only — keep feed light.
                 AnonymousCommentsWarmCache.shared.warmMany(store.feed.prefix(6).map(\.id))
+                // Heavy media: seed image + video first-frames for the head of For you.
+                store.warmMasqueradeMediaWindow(posts: store.feed, around: 0, force: true)
             }
     }
 
@@ -62,6 +64,8 @@ struct AnonymousFeedView: View {
                                 if index < 6 || index >= store.feed.count - 3 {
                                     AnonymousCommentsWarmCache.shared.warm(post.id)
                                 }
+                                // Heavy media: keep image + AV first-frames ahead of the viewport.
+                                store.warmMasqueradeMediaWindow(posts: store.feed, around: index)
                                 // Light-speed endless — top up well before the last card.
                                 let remaining = store.feed.count - index
                                 if remaining <= AnonymousService.feedPrefetchRemaining {

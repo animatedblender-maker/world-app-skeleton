@@ -289,6 +289,7 @@ struct AnonymousSpaceDetailView: View {
                     }
                     .onAppear {
                         AnonymousCommentsWarmCache.shared.warm(post.id)
+                        store.warmMasqueradeMediaWindow(posts: store.spacePosts, around: index)
                         if index >= store.spacePosts.count - 6 {
                             Task { await store.loadMoreSpacePosts() }
                         }
@@ -864,29 +865,21 @@ private struct MasqueradeVeilChrome: View {
             .allowsHitTesting(false)
 
             VStack {
-                HStack(spacing: 6) {
-                    Image(systemName: "theatermasks.fill")
-                        .font(.system(size: compact ? 11 : 13, weight: .semibold))
-                    if !compact {
-                        Text("Masquerade")
-                            .font(.caption2.weight(.semibold))
-                            .tracking(0.6)
-                    }
+                HStack {
+                    // Same wordmark as Masquerade header (no mask glyph).
+                    (
+                        Text(AppConfig.appName)
+                            .font(.system(size: compact ? 13 : 15, weight: .regular, design: .serif))
+                            .tracking(0.35)
+                        + Text("\u{00A0}Masquerade")
+                            .font(compact ? .subheadline.weight(.bold) : .headline.weight(.bold))
+                    )
+                    .foregroundStyle(.white.opacity(0.92))
+                    .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
                     Spacer(minLength: 0)
                 }
-                .foregroundStyle(.white.opacity(0.78))
-                .padding(.horizontal, compact ? 10 : 14)
-                .padding(.vertical, compact ? 6 : 8)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(Color.black.opacity(0.38))
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .stroke(Color.white.opacity(0.12), lineWidth: 0.5)
-                        )
-                )
-                .padding(.leading, compact ? 10 : 14)
-                .padding(.top, compact ? 8 : 12)
+                .padding(.leading, compact ? 12 : 16)
+                .padding(.top, compact ? 10 : 14)
                 Spacer(minLength: 0)
             }
             .allowsHitTesting(false)
@@ -915,7 +908,7 @@ private struct MasqueradeFeedVideoStage: View {
                 url: url,
                 posterURL: posterURL,
                 postID: focusPostID,
-                muted: true,
+                muted: false,
                 loops: true,
                 preferArchivePlayer: false,
                 showsControls: true,
@@ -923,7 +916,7 @@ private struct MasqueradeFeedVideoStage: View {
                 fillsFrame: false,
                 topChromeReserve: 10,
                 bottomChromeReserve: 12,
-                forceSilentUntilUnmute: true,
+                forceSilentUntilUnmute: false,
                 sharesFeedMute: false,
                 autoplaySurface: .masquerade,
                 tapToRevealControls: true,
@@ -1007,19 +1000,12 @@ private struct MasqueradeVideoPlayerCover: View {
             Button {
                 dismiss()
             } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .bold))
-                    Image(systemName: "theatermasks.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 12)
-                .frame(height: 36)
-                .background(Color.black.opacity(0.55), in: Capsule())
-                .overlay(
-                    Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.5)
-                )
+                Image(systemName: "xmark")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 36, height: 36)
+                    .background(Color.black.opacity(0.55), in: Circle())
+                    .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 0.5))
             }
             .buttonStyle(.plain)
             .padding(.leading, 16)

@@ -716,19 +716,52 @@ final class AnonymousStore {
 
     /// Warm image/poster bytes as soon as a Space page lands — no spinner wait on scroll.
     private func prefetchSpaceMedia(_ posts: [AnonymousPost]) {
-        var urls: [URL] = []
-        urls.reserveCapacity(posts.count * 2)
-        for post in posts {
-            if post.hasImage, let u = post.mediaURLValue, u.scheme?.lowercased() != "r2" {
-                urls.append(u)
-            } else if let t = post.thumbURLValue, t.scheme?.lowercased() != "r2" {
-                urls.append(t)
-            } else if let m = post.mediaURLValue, m.scheme?.lowercased() != "r2" {
-                urls.append(m)
+        warmMasqueradeMediaWindow(posts: posts, around: 0, force: true)
+    }
+
+    /// Sliding image + video first-frame preload for Masquerade For you / Space lists.
+    func warmMasqueradeMediaWindow(posts: [AnonymousPost], around index: Int, force: Bool = false) {
+        guard !posts.isEmpty else { return }
+        let idx = min(max(0, index), posts.count - 1)
+        let ahead = ScrollBudget.isFlinging ? 2 : (force ? 10 : 8)
+        let behind = ScrollBudget.isFlinging ? 0 : 1
+        let lo = max(0, idx - behind)
+        let hi = min(posts.count, idx + ahead + 1)
+        guard lo < hi else { return }
+        let band = Array(posts[lo..<hi])
+
+        var imageURLs: [URL] = []
+        imageURLs.reserveCapacity(band.count)
+        for post in band {
+            if post.hasImage, let u = post.mediaURLValue {
+                imageURLs.append(u)
+            } else if let t = post.thumbURLValue {
+                imageURLs.append(t)
             }
         }
-        guard !urls.isEmpty else { return }
-        ImageCache.shared.prefetch(urls, maxPixelSize: 420, aggressive: false)
+        if !imageURLs.isEmpty {
+            ImageCache.shared.prefetchFeedURLs(
+                imageURLs,
+                maxPixelSize: 420,
+                maxCount: force ? 16 : 10,
+                priority: ScrollBudget.isFlinging ? .background : .utility
+            )
+        }
+
+        let allVideos: [(id: String, url: URL)] = posts.compactMap { post in
+            guard post.hasVideo, let u = post.mediaURLValue else { return nil }
+            return (id: "masq:\(post.id)", url: u)
+        }
+        guard !allVideos.isEmpty else { return }
+        let focusKey = "masq:\(posts[idx].id)"
+        let videoIndex: Int = {
+            if let exact = allVideos.firstIndex(where: { $0.id == focusKey }) {
+                return exact
+            }
+            let prior = posts.prefix(idx).filter(\.hasVideo).count
+            return min(prior, allVideos.count - 1)
+        }()
+        SparkWarmPool.shared.prepareMasqueradeWindow(videos: allVideos, around: videoIndex)
     }
 
     /// Effective membership — prefers optimistic override over directory / space payload.
