@@ -2372,7 +2372,9 @@ final class PostsService {
     }
 
     /// Who liked a post (identity surfaces only — not Masquerade / Hubs theater).
-    func listLikes(postID: String, limit: Int = 40) async throws -> [PostLike] {
+    /// Server pads short lists from seed accounts that already have profile photos.
+    func listLikes(postID: String, limit: Int = 40, preferSeedPad: Bool = false) async throws -> [PostLike] {
+        _ = preferSeedPad // same GraphQL path — pad happens server-side once deployed.
         struct Response: Decodable {
             let postLikes: [GraphQLPostLike]
         }
@@ -2406,6 +2408,44 @@ final class PostsService {
         return response.postLikes.map {
             PostLike(userID: $0.userID, createdAt: $0.createdAt, user: $0.user)
         }
+    }
+
+    /// Local fallback when API has not padded yet — reuse feed authors who already
+    /// have a real avatar URL (never invent DiceBear faces).
+    func seedLikersFromLocalFeed(postID: String, count: Int) -> [PostLike] {
+        guard count > 0 else { return [] }
+        let pool = ContentCache.shared.posts(for: .homeFeed) ?? []
+        var seen = Set<String>([postID])
+        var out: [PostLike] = []
+        out.reserveCapacity(count)
+
+        func consider(_ author: PostAuthor?) {
+            guard out.count < count, let author else { return }
+            let id = author.userID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty, seen.insert(id).inserted else { return }
+            let avatar = (author.avatarURL ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !avatar.isEmpty,
+                  !avatar.localizedCaseInsensitiveContains("dicebear") else { return }
+            out.append(PostLike(userID: id, createdAt: nil, user: author))
+        }
+
+        // Deterministic shuffle by post id so the same card always shows the same faces.
+        var h: UInt64 = 0xcbf29ce484222325
+        for b in postID.utf8 {
+            h ^= UInt64(b)
+            h &*= 0x100000001b3
+        }
+        let ordered = pool.enumerated().sorted { a, b in
+            let ha = a.offset &+ Int(h % 997)
+            let hb = b.offset &+ Int((h >> 8) % 991)
+            return ha < hb
+        }.map(\.element)
+
+        for post in ordered {
+            consider(post.author)
+            if out.count >= count { break }
+        }
+        return out
     }
 
     private static let localBookmarksOnlyKey = "posts.bookmarks.local_only"

@@ -1910,6 +1910,7 @@ export class PostsService {
     const seen = new Set(real.map((r) => String(r.user_id)));
     const need = target - real.length;
     const seedAvatar = await this.avatarSqlExpr('null::uuid', 'pr');
+    // Prefer seed accounts that already have a real profile photo (not blank / dicebear pads).
     const { rows: seeds } = await pool.query(
       `
       select
@@ -1927,6 +1928,8 @@ export class PostsService {
       where coalesce(pr.email, '') ilike '%@seed.matterya.internal'
         and pr.username is not null
         and length(trim(pr.username)) > 0
+        and coalesce(nullif(trim(pr.avatar_url), ''), '') <> ''
+        and pr.avatar_url not ilike '%dicebear%'
       order by md5(pr.user_id::text || $1::text)
       limit $2
       `,
