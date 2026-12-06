@@ -834,13 +834,14 @@ struct AnonymousPostCard: View {
 
 }
 
-/// Soft veil vignette + mask mark — Masquerade stage over any video layer.
+/// Soft veil vignette — optional “Masquerade” wordmark (never Matterya).
 private struct MasqueradeVeilChrome: View {
     var compact: Bool = false
+    /// Theater cover owns close + title in one bar — skip the overlapping wordmark.
+    var showsWordmark: Bool = true
 
     var body: some View {
         ZStack {
-            // Edge veil — dark matte falloff, identity stays outside the frame.
             LinearGradient(
                 colors: [
                     Color.black.opacity(compact ? 0.42 : 0.55),
@@ -864,26 +865,27 @@ private struct MasqueradeVeilChrome: View {
             )
             .allowsHitTesting(false)
 
-            VStack {
-                HStack {
-                    // Only the “Masquerade” half of the header wordmark (never Matterya).
-                    Text("Masquerade")
-                        .font(compact ? .subheadline.weight(.bold) : .headline.weight(.bold))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
+            if showsWordmark {
+                VStack {
+                    HStack {
+                        Text("Masquerade")
+                            .font(compact ? .subheadline.weight(.bold) : .headline.weight(.bold))
+                            .foregroundStyle(.white.opacity(0.92))
+                            .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.leading, compact ? 12 : 16)
+                    .padding(.top, compact ? 10 : 14)
                     Spacer(minLength: 0)
                 }
-                .padding(.leading, compact ? 12 : 16)
-                .padding(.top, compact ? 10 : 14)
-                Spacer(minLength: 0)
+                .allowsHitTesting(false)
             }
-            .allowsHitTesting(false)
         }
     }
 }
 
 /// Masquerade feed video — preload paused on first frame; play at ~25% visible.
-/// Expand control opens the full Masquerade theater cover.
+/// One fullscreen control (player chrome) → Masquerade theater cover.
 private struct MasqueradeFeedVideoStage: View {
     let url: URL
     var posterURL: URL? = nil
@@ -915,13 +917,14 @@ private struct MasqueradeFeedVideoStage: View {
                 sharesFeedMute: false,
                 autoplaySurface: .masquerade,
                 tapToRevealControls: true,
+                // Single expand affordance — no second corner button.
                 allowsFullscreen: true,
                 allowsCaptions: false,
                 showsPosterUnderlay: true,
                 onFullscreenRequest: { onExpand?() }
             )
 
-            MasqueradeVeilChrome(compact: true)
+            MasqueradeVeilChrome(compact: true, showsWordmark: true)
                 .allowsHitTesting(false)
         }
         .frame(maxWidth: .infinity)
@@ -931,25 +934,10 @@ private struct MasqueradeFeedVideoStage: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(Color.white.opacity(0.10), lineWidth: 0.5)
         )
-        .overlay(alignment: .bottomTrailing) {
-            Button {
-                onExpand?()
-            } label: {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .frame(width: 32, height: 32)
-                    .background(Color.black.opacity(0.45), in: Circle())
-                    .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 0.5))
-            }
-            .buttonStyle(.plain)
-            .padding(10)
-            .accessibilityLabel("Expand Masquerade video")
-        }
     }
 }
 
-/// Full-screen Masquerade theater — veil chrome + signed media (no Hubs post id).
+/// Full-screen Masquerade theater — veil + one top bar (X then Masquerade).
 private struct MasqueradeVideoPlayerCover: View {
     let url: URL
     var posterURL: URL? = nil
@@ -957,7 +945,7 @@ private struct MasqueradeVideoPlayerCover: View {
     @State private var muted = false
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
+        ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
 
             FeedPinchZoomContainer {
@@ -969,17 +957,18 @@ private struct MasqueradeVideoPlayerCover: View {
                     showsControls: true,
                     loops: true,
                     fillsFrame: false,
-                    topChromeReserve: 8,
+                    topChromeReserve: 52,
                     bottomChromeReserve: 12,
                     isMuted: $muted,
-                    allowsFullscreen: true
+                    // Already fullscreen — no second expand control.
+                    allowsFullscreen: false
                 )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.top, 4)
             .padding(.bottom, 4)
             .overlay {
-                MasqueradeVeilChrome(compact: false)
+                MasqueradeVeilChrome(compact: false, showsWordmark: false)
                     .allowsHitTesting(false)
             }
             .onAppear {
@@ -992,20 +981,30 @@ private struct MasqueradeVideoPlayerCover: View {
                 }
             }
 
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(Color.black.opacity(0.55), in: Circle())
-                    .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 0.5))
+            // One row: close + title — never stacked on top of each other.
+            HStack(spacing: 10) {
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(Color.black.opacity(0.55), in: Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 0.5))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close Masquerade video")
+
+                Text("Masquerade")
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
+
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.plain)
-            .padding(.leading, 16)
+            .padding(.horizontal, 16)
             .safeAreaPadding(.top, 12)
-            .accessibilityLabel("Close Masquerade video")
         }
         .statusBarHidden(true)
         .onDisappear {

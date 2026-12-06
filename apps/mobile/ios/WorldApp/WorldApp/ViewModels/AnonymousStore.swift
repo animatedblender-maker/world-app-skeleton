@@ -33,6 +33,8 @@ final class AnonymousStore {
     private let welcomeLetterSeenKeyLegacy = "matterya.anonymous.welcomeLetterSeen.v1"
     private let spacesOnboardingSeenKeyLegacy = "matterya.anonymous.spacesOnboardingSeen.v1"
     private let pinnedUsernameKey = "matterya.anonymous.pinnedUsername.v1"
+    /// Device-local age attest — survives brief session payloads that omit ageAttested.
+    private let ageAttestedLocalKeyLegacy = "matterya.anonymous.ageAttested.v1"
 
     private func welcomeLetterSeenKey(for profileId: String) -> String {
         "matterya.anonymous.welcomeLetterSeen.v2.\(profileId)"
@@ -40,6 +42,23 @@ final class AnonymousStore {
 
     private func spacesOnboardingSeenKey(for profileId: String) -> String {
         "matterya.anonymous.spacesOnboardingSeen.v2.\(profileId)"
+    }
+
+    /// Stable across anonymous profile-id churn — keyed to the Matterya account.
+    private func welcomeLetterSeenKeyForAccount(_ accountId: String) -> String {
+        "matterya.anonymous.welcomeLetterSeen.v3.account.\(accountId)"
+    }
+
+    private func spacesOnboardingSeenKeyForAccount(_ accountId: String) -> String {
+        "matterya.anonymous.spacesOnboardingSeen.v3.account.\(accountId)"
+    }
+
+    private func ageAttestedLocalKey(for accountId: String) -> String {
+        "matterya.anonymous.ageAttested.v2.\(accountId)"
+    }
+
+    private var matteryaAccountId: String? {
+        AuthService.shared.currentUser?.id
     }
 
     var phase: AnonymousPhase = .loading
@@ -367,6 +386,7 @@ final class AnonymousStore {
         do {
             // Attest endpoint returns a partial payload — always re-fetch /session after.
             _ = try await AnonymousService.attest()
+            markLocalAgeAttestation()
             await refreshSession()
         } catch let err as AnonymousError {
             lastError = err.errorDescription
@@ -453,35 +473,71 @@ final class AnonymousStore {
     }
 
     private func hasCompletedWelcomeLetter(for profileId: String?) -> Bool {
-        guard let id = profileId, !id.isEmpty else { return false }
-        let key = welcomeLetterSeenKey(for: id)
-        if UserDefaults.standard.object(forKey: key) != nil {
-            return UserDefaults.standard.bool(forKey: key)
+        if let accountId = matteryaAccountId,
+           UserDefaults.standard.bool(forKey: welcomeLetterSeenKeyForAccount(accountId)) {
+            return true
+        }
+        if let id = profileId, !id.isEmpty {
+            let key = welcomeLetterSeenKey(for: id)
+            if UserDefaults.standard.object(forKey: key) != nil {
+                return UserDefaults.standard.bool(forKey: key)
+            }
         }
         // One-time migrate for the continuing profile on this device only.
         guard UserDefaults.standard.bool(forKey: welcomeLetterSeenKeyLegacy) else { return false }
-        UserDefaults.standard.set(true, forKey: key)
+        if let id = profileId, !id.isEmpty {
+            UserDefaults.standard.set(true, forKey: welcomeLetterSeenKey(for: id))
+        }
+        if let accountId = matteryaAccountId {
+            UserDefaults.standard.set(true, forKey: welcomeLetterSeenKeyForAccount(accountId))
+        }
         return true
     }
 
     private func hasCompletedSpacesOnboarding(for profileId: String?) -> Bool {
-        guard let id = profileId, !id.isEmpty else { return false }
-        let key = spacesOnboardingSeenKey(for: id)
-        if UserDefaults.standard.object(forKey: key) != nil {
-            return UserDefaults.standard.bool(forKey: key)
+        if let accountId = matteryaAccountId,
+           UserDefaults.standard.bool(forKey: spacesOnboardingSeenKeyForAccount(accountId)) {
+            return true
+        }
+        if let id = profileId, !id.isEmpty {
+            let key = spacesOnboardingSeenKey(for: id)
+            if UserDefaults.standard.object(forKey: key) != nil {
+                return UserDefaults.standard.bool(forKey: key)
+            }
         }
         guard UserDefaults.standard.bool(forKey: spacesOnboardingSeenKeyLegacy) else { return false }
-        UserDefaults.standard.set(true, forKey: key)
+        if let id = profileId, !id.isEmpty {
+            UserDefaults.standard.set(true, forKey: spacesOnboardingSeenKey(for: id))
+        }
+        if let accountId = matteryaAccountId {
+            UserDefaults.standard.set(true, forKey: spacesOnboardingSeenKeyForAccount(accountId))
+        }
         return true
+    }
+
+    private func hasLocalAgeAttestation() -> Bool {
+        if let accountId = matteryaAccountId,
+           UserDefaults.standard.bool(forKey: ageAttestedLocalKey(for: accountId)) {
+            return true
+        }
+        return UserDefaults.standard.bool(forKey: ageAttestedLocalKeyLegacy)
+    }
+
+    private func markLocalAgeAttestation() {
+        if let accountId = matteryaAccountId {
+            UserDefaults.standard.set(true, forKey: ageAttestedLocalKey(for: accountId))
+        }
+        UserDefaults.standard.set(true, forKey: ageAttestedLocalKeyLegacy)
     }
 
     func completeWelcomeLetter() {
         if let id = session.profile?.id, !id.isEmpty {
             UserDefaults.standard.set(true, forKey: welcomeLetterSeenKey(for: id))
-        } else {
-            // Profile id missing — still mark legacy so applySession cannot bounce back.
-            UserDefaults.standard.set(true, forKey: welcomeLetterSeenKeyLegacy)
         }
+        if let accountId = matteryaAccountId {
+            UserDefaults.standard.set(true, forKey: welcomeLetterSeenKeyForAccount(accountId))
+        }
+        UserDefaults.standard.set(true, forKey: welcomeLetterSeenKeyLegacy)
         // If Spaces onboarding already done, never re-open the picker / welcome loop.
         if hasCompletedSpacesOnboarding {
             withAnimation(MatteryaMotion.snappy) { phase = .ready }
@@ -527,10 +583,13 @@ final class AnonymousStore {
             UserDefaults.standard.set(true, forKey: spacesOnboardingSeenKey(for: id))
             // Belt-and-suspenders: finishing Spaces means welcome was already seen.
             UserDefaults.standard.set(true, forKey: welcomeLetterSeenKey(for: id))
-        } else {
-            UserDefaults.standard.set(true, forKey: spacesOnboardingSeenKeyLegacy)
-            UserDefaults.standard.set(true, forKey: welcomeLetterSeenKeyLegacy)
         }
+        if let accountId = matteryaAccountId {
+            UserDefaults.standard.set(true, forKey: spacesOnboardingSeenKeyForAccount(accountId))
+            UserDefaults.standard.set(true, forKey: welcomeLetterSeenKeyForAccount(accountId))
+        }
+        UserDefaults.standard.set(true, forKey: spacesOnboardingSeenKeyLegacy)
+        UserDefaults.standard.set(true, forKey: welcomeLetterSeenKeyLegacy)
         withAnimation(MatteryaMotion.snappy) { phase = .ready }
         Task {
             await loadFeed(force: true)
@@ -1606,12 +1665,19 @@ final class AnonymousStore {
             suggestedUsername = remote.profile?.username ?? suggestedUsername
         }
 
+        // Server + local attest — never re-prompt after a successful confirm on this account.
+        let ageOK = remote.ageAttested || hasLocalAgeAttestation()
+        if ageOK {
+            remote.ageAttested = true
+            markLocalAgeAttestation()
+        }
+
         var next: AnonymousPhase
         if remote.suspended {
             next = .suspended
         } else if remote.birthdateMissing || !remote.eligibleAdult {
             next = .gatedUnder18
-        } else if !remote.ageAttested {
+        } else if !ageOK {
             next = .needAttest
         } else if remote.profile == nil {
             next = .needUsername
@@ -1629,6 +1695,13 @@ final class AnonymousStore {
             next = hasCompletedSpacesOnboarding(for: remote.profile?.id) ? .ready : .pickSpaces
         } else if next == .pickSpaces, phase == .ready,
                   hasCompletedSpacesOnboarding(for: remote.profile?.id) {
+            next = .ready
+        } else if (next == .welcomeLetter || next == .pickSpaces || next == .needAttest),
+                  hasCompletedWelcomeLetter(for: remote.profile?.id),
+                  hasCompletedSpacesOnboarding(for: remote.profile?.id),
+                  ageOK,
+                  remote.profile != nil {
+            // Account already finished Masquerade onboarding on this device — skip the stack.
             next = .ready
         }
 
