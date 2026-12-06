@@ -833,10 +833,10 @@ final class SparksPagerViewController: UIViewController, UICollectionViewDataSou
                     policy: .landing
                 )
             }
-            // ±1 always early-commits. ±2 on a strong flick commits too so the
-            // second page is already claiming before settle (faster than butter).
+            // ±1 always early-commits. ±2 on a moderate flick claims before settle
+            // so page+2 is already decoding when the finger lands.
             let delta = abs(targetPage - activeIndex)
-            if delta == 1 || (delta == 2 && abs(velocity.y) > 0.9) {
+            if delta == 1 || (delta == 2 && abs(velocity.y) > 0.55) {
                 commitPage(targetPage)
             }
         }

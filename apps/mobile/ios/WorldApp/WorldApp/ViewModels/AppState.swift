@@ -2108,18 +2108,14 @@ final class AppState {
         presentGlobalSparks(starting: start, fromFeedPost: startingPost, seedPosts: seedPosts)
     }
 
-    /// Shared open path for feed + chat + strip: paint overlay first, expand seeds after.
+    /// Shared open path for feed + chat + strip: warm → solo → overlay, then expand.
     private func presentGlobalSparks(
         starting start: CountryPost,
         fromFeedPost: CountryPost? = nil,
         seedPosts: [CountryPost] = []
     ) {
-        // Warm Sparks ad inventory so standalone cards insert without a cold GraphQL wait.
-        AdsService.shared.prefetchServe(
-            placement: "reel",
-            countryCode: start.countryCode ?? currentProfile?.countryCode
-        )
         // Mark continue + sync-export live feed player into the warm pool (same runloop).
+        // Ads prefetch stays AFTER overlay — GraphQL must not compete with claim/paint.
         var handoffIDs = [start.id]
         if let from = fromFeedPost { handoffIDs.append(from.id) }
         let ids = Array(Set(handoffIDs))
@@ -2144,7 +2140,6 @@ final class AppState {
         )
 
         // BEFORE overlay: deep-warm focus + next clips so Sparks mounts onto hot buffers.
-        // (Previously this ran after paint → first swipe felt cold.)
         Self.warmSparksOpenHandoff(seeds: instantSeeds, focusIndex: 0)
         SparkWarmPool.shared.preparePlayerWindow(
             posts: instantSeeds,
@@ -2167,19 +2162,19 @@ final class AppState {
 
         SparkDiscoveryEngine.markWatched(start)
         if let from = fromFeedPost { SparkDiscoveryEngine.markWatched(from) }
-        Task {
-            await PostsService.shared.recordView(start)
-            if let from = fromFeedPost, from.id != start.id {
-                await PostsService.shared.recordView(from)
-            }
-        }
 
         // Paint overlay THIS runloop — buffers already warming / solo'd.
         openReelsViewer(startingPost: start, seedPosts: instantSeeds)
 
-        // After paint: expand seed queue (GraphQL only if strip was thin).
+        // After paint: ads + view marks + expand seed queue (never on the tap frame).
         let preferred = seedPosts
+        let adCountry = start.countryCode ?? currentProfile?.countryCode
         Task(priority: .userInitiated) { @MainActor in
+            AdsService.shared.prefetchServe(placement: "reel", countryCode: adCountry)
+            await PostsService.shared.recordView(start)
+            if let from = fromFeedPost, from.id != start.id {
+                await PostsService.shared.recordView(from)
+            }
             let seedLimit = max(10, SparkWarmPool.MediaBudget.playerAheadSparks + 5)
             let expanded = Self.mergeSparksOpenSeeds(
                 starting: start,

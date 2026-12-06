@@ -63,16 +63,10 @@ struct ReelsVerticalFeed: View {
         .onAppear {
             // Don’t silenceAll / pauseAll here — feed already soft-handed off; wiping
             // the warm buffer made open feel like a cold start.
+            // presentGlobalSparks already landing-warmed focus+next; ReelsScrollViewer.task
+            // refills after claim. Skip a third MainActor prepare on the open frame.
             if posts.indices.contains(activeIndex) {
                 recordView(at: activeIndex)
-                // Open already warmed focus+next in presentGlobalSparks. Refill with
-                // landing policy so coalesce cannot skip neighbors — never drain the
-                // handoff buffer (force keep-set includes inUse / continuing).
-                SparkWarmPool.shared.preparePlayerWindow(
-                    posts: posts,
-                    around: activeIndex,
-                    policy: .landing
-                )
             }
         }
         .onDisappear {
@@ -1645,30 +1639,19 @@ struct ReelsScrollViewer: View {
                 // Cold open: treat mount as swipe start so first card still records.
                 PerformanceTelemetry.mark("reel_swipe_start")
             }
-            // presentGlobalSparks already deep-warmed focus+next. Refill landing window
-            // immediately (keep-set protects the handoff claim). Never Frame0-mint on
-            // the open path — that stole bandwidth from AV decode.
-            SparkWarmPool.shared.preparePlayerWindow(
-                posts: posts,
-                around: activeIndex,
-                policy: .landing
-            )
-            if posts.indices.contains(activeIndex) {
-                CommentsWarmCache.shared.warm(posts[activeIndex].id)
-            }
-
-            // Neighbors + catalog off the first paint path.
+            // Claim/first paint own this turn. Neighbor landing + comments + catalog
+            // yield one runloop so the open card attaches the warm buffer first.
             Task(priority: .userInitiated) { @MainActor in
-                if context.continueFromFeed {
-                    // Brief yield so claim/first paint win the runloop.
-                    try? await Task.sleep(nanoseconds: 30_000_000)
-                }
-                seedFromWarmCatalogIfNeeded()
+                await Task.yield()
                 SparkWarmPool.shared.preparePlayerWindow(
                     posts: posts,
                     around: activeIndex,
                     policy: .landing
                 )
+                if posts.indices.contains(activeIndex) {
+                    CommentsWarmCache.shared.warm(posts[activeIndex].id)
+                }
+                seedFromWarmCatalogIfNeeded()
                 await ensureBulkQueueAhead(target: max(12, SparksQueueBudget.minQueueAhead))
                 await expandFeed()
                 await ensureBulkQueueAhead(target: SparksQueueBudget.minQueueAhead)

@@ -553,9 +553,10 @@ struct VideoPlayerView: View {
         }
     }
 
-    /// Sparks fullscreen (loops + fill, not feed-mute cards): snap poster lift like IG/Loops.
+    /// Sparks fullscreen (loops, not feed-mute cards): snap poster lift like IG/Loops.
+    /// Independent of fillsFrame — landscape fit clips must still lift cover on warm claim.
     private var sparksSnapReveal: Bool {
-        loops && fillsFrame && !sharesFeedMute
+        loops && !sharesFeedMute
     }
 
     /// Home Feed embeds: void under film — snap reveal like the old R2/slug path once warm.
@@ -579,6 +580,9 @@ struct VideoPlayerView: View {
     private func warmClaimIsPrerolled(_ player: AVPlayer, alreadyAtStart: Bool) -> Bool {
         guard alreadyAtStart else { return false }
         guard let item = player.currentItem, item.status == .readyToPlay else { return false }
+        // Sparks fullscreen: readyToPlay at t≈0 is enough — presentationSize often
+        // arrives a beat later and used to leave a black cover on an already-decoded claim.
+        if sparksSnapReveal { return true }
         let size = item.presentationSize
         if size.width > 2, size.height > 2 { return true }
         return item.isPlaybackLikelyToKeepUp

@@ -139,13 +139,14 @@ final class SparkWarmPool {
         switch resolved {
         case .settled:
             // Force: never let willDisplay/prefetch coalesce eat the settle refill.
+            // Sparks is video-only — skip ImageCache/thumb storms so AV decode owns the pipe.
             prepare(
                 posts: posts,
                 around: index,
                 ahead: MediaBudget.playerAheadSparks,
                 behind: MediaBudget.playerBehind,
                 deepPrerollLimit: MediaBudget.deepPrerollSparks,
-                skipThumbWarm: false,
+                skipThumbWarm: true,
                 allowNewWarms: true,
                 force: true
             )
@@ -162,13 +163,14 @@ final class SparkWarmPool {
             )
         case .landing:
             // Snap target: force deep warm even if fling coalesce window is open.
+            // No thumb prefetch — open/swipe first-frame competes with ImageCache otherwise.
             prepare(
                 posts: posts,
                 around: index,
                 ahead: MediaBudget.playerAheadSparks,
                 behind: MediaBudget.playerBehind,
                 deepPrerollLimit: MediaBudget.deepPrerollSparks,
-                skipThumbWarm: false,
+                skipThumbWarm: true,
                 allowNewWarms: true,
                 force: true
             )
