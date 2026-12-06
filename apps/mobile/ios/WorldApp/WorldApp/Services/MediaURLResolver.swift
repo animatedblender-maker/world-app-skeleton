@@ -386,13 +386,19 @@ enum MediaURLResolver {
         }
 
         // R2: pub-*.r2.dev is 403/CF1010; expired signed GETs also fail. Fresh-presign via API.
-        if looksLikeR2HostedURL(url), let postID, !postID.isEmpty {
+        // Skip Hubs `/v1/playback` for Masquerade `masq:` / `anon:` focus keys (not CountryPost ids).
+        let hubsPlaybackID =
+            postID.map { id -> String? in
+                if id.hasPrefix("masq:") || id.hasPrefix("anon:") { return nil }
+                return id
+            } ?? nil
+        if looksLikeR2HostedURL(url), let hubsPlaybackID, !hubsPlaybackID.isEmpty {
             let needsLive =
                 isBlockedR2PublicURL(url)
                 || !isPresignedObjectURL(url)
                 || isPresignExpiredOrNearExpiry(url, slackSeconds: 3600)
             if needsLive {
-                if let live = await R2PlaybackResolver.shared.playURL(postID: postID, fallback: nil),
+                if let live = await R2PlaybackResolver.shared.playURL(postID: hubsPlaybackID, fallback: nil),
                    isPresignedObjectURL(live),
                    !isBlockedR2PublicURL(live) {
                     return MediaPlaybackConfiguration(url: live, headers: nil)

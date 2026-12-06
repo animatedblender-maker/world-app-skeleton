@@ -8,6 +8,8 @@ enum FeedAutoplaySurface: String, Equatable, Sendable {
     case profile
     /// Pushed post detail (e.g. Search → Post) — autoplay the card video when visible.
     case postDetail
+    /// Masquerade For you / Space list — in-feed video, mask/veil chrome.
+    case masquerade
 
     /// Whether this surface should elect an autoplay winner right now.
     @MainActor
@@ -41,6 +43,9 @@ enum FeedAutoplaySurface: String, Equatable, Sendable {
                 if case .post = destination { return true }
                 return false
             }
+        case .masquerade:
+            // Masquerade root feed / Space list — not under a pushed thread overlay.
+            return appState.selectedTab == .anonymous && !appState.masqueradeHidesTabBar
         }
     }
 }

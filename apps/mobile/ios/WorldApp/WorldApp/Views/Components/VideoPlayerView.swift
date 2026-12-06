@@ -2669,7 +2669,8 @@ struct InFrameVideoPlayer: View {
     /// Never under splash — mounting Stream/R2 AV while locked jetsam'd / crashed launch (658).
     private var shouldMountPlayer: Bool {
         guard surfaceLive else { return false }
-        if autoplaySurface == .home {
+        // Home + Masquerade: never spin AV under splash / locked cold open.
+        if autoplaySurface == .home || autoplaySurface == .masquerade {
             guard FeedVideoFocus.shared.allowsFeedAVWarm else { return false }
         }
         return playGate || preloadGate

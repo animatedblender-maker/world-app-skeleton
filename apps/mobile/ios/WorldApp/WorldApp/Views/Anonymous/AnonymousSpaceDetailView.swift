@@ -800,18 +800,15 @@ struct AnonymousPostCard: View {
                     MediaPlaybackCoordinator.shared.clearForegroundWatchProtection()
                 }
             } else {
-                // Outside card: client-extracted first frame (Masquerade-only).
-                Button {
-                    showFeedVideoPlayer = true
-                } label: {
-                    MasqueradeVideoPoster(
-                        postID: post.id,
-                        videoURL: url,
-                        remotePosterURL: post.thumbURLValue,
-                        height: posterH
-                    )
-                }
-                .buttonStyle(.plain)
+                // In-feed: first-frame preload, play at ~25% visible (same as Home Feed).
+                // Mask/veil chrome — tap expands to full Masquerade theater.
+                MasqueradeFeedVideoStage(
+                    url: url,
+                    posterURL: post.thumbURLValue,
+                    postID: post.id,
+                    height: posterH,
+                    onExpand: { showFeedVideoPlayer = true }
+                )
                 .fullScreenCover(isPresented: $showFeedVideoPlayer) {
                     MasqueradeVideoPlayerCover(
                         url: url,
@@ -836,77 +833,135 @@ struct AnonymousPostCard: View {
 
 }
 
-/// Feed / list poster for Masquerade videos — paints the literal first frame.
-/// Uses a remote thumb only as a fast placeholder while AV extracts frame 0.
-private struct MasqueradeVideoPoster: View {
-    let postID: String
-    let videoURL: URL
-    var remotePosterURL: URL? = nil
-    var height: CGFloat = 240
-
-    @State private var firstFrame: UIImage?
-    @State private var remoteFailed = false
+/// Soft veil vignette + mask mark — Masquerade stage over any video layer.
+private struct MasqueradeVeilChrome: View {
+    var compact: Bool = false
 
     var body: some View {
         ZStack {
-            Color.black
+            // Edge veil — dark matte falloff, identity stays outside the frame.
+            LinearGradient(
+                colors: [
+                    Color.black.opacity(compact ? 0.42 : 0.55),
+                    .clear,
+                    .clear,
+                    Color.black.opacity(compact ? 0.48 : 0.62),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .allowsHitTesting(false)
 
-            if let firstFrame {
-                Image(uiImage: firstFrame)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: height)
-                    .clipped()
-            } else if let remote = remotePosterURL, !remoteFailed {
-                CachedAsyncImage(
-                    url: remote,
-                    maxPixelSize: 420,
-                    contentMode: .fill,
-                    placeholder: AnyView(Color.black),
-                    urgent: false,
-                    onLoadFailed: { _ in remoteFailed = true }
+            RadialGradient(
+                colors: [
+                    .clear,
+                    Color.black.opacity(compact ? 0.18 : 0.28),
+                ],
+                center: .center,
+                startRadius: 40,
+                endRadius: 280
+            )
+            .allowsHitTesting(false)
+
+            VStack {
+                HStack(spacing: 6) {
+                    Image(systemName: "theatermasks.fill")
+                        .font(.system(size: compact ? 11 : 13, weight: .semibold))
+                    if !compact {
+                        Text("Masquerade")
+                            .font(.caption2.weight(.semibold))
+                            .tracking(0.6)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(.white.opacity(0.78))
+                .padding(.horizontal, compact ? 10 : 14)
+                .padding(.vertical, compact ? 6 : 8)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color.black.opacity(0.38))
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .stroke(Color.white.opacity(0.12), lineWidth: 0.5)
+                        )
                 )
-                .frame(maxWidth: .infinity)
-                .frame(height: height)
-                .clipped()
+                .padding(.leading, compact ? 10 : 14)
+                .padding(.top, compact ? 8 : 12)
+                Spacer(minLength: 0)
             }
+            .allowsHitTesting(false)
+        }
+    }
+}
 
-            Image(systemName: "play.circle.fill")
-                .font(.system(size: 52, weight: .light))
-                .foregroundStyle(.white.opacity(0.92))
-                .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
+/// Masquerade feed video — preload paused on first frame; play at ~25% visible.
+/// Expand control opens the full Masquerade theater cover.
+private struct MasqueradeFeedVideoStage: View {
+    let url: URL
+    var posterURL: URL? = nil
+    /// Anonymous post id — stored as `masq:` so FeedVideoFocus / warm pool stay stable
+    /// without calling Hubs R2PlaybackResolver.
+    var postID: String
+    var height: CGFloat = 240
+    var onExpand: (() -> Void)? = nil
+
+    private var focusPostID: String { "masq:\(postID)" }
+
+    var body: some View {
+        ZStack {
+            Theme.videoVoid
+
+            InFrameVideoPlayer(
+                url: url,
+                posterURL: posterURL,
+                postID: focusPostID,
+                muted: true,
+                loops: true,
+                preferArchivePlayer: false,
+                showsControls: true,
+                muteOnlyControls: false,
+                fillsFrame: false,
+                topChromeReserve: 10,
+                bottomChromeReserve: 12,
+                forceSilentUntilUnmute: true,
+                sharesFeedMute: false,
+                autoplaySurface: .masquerade,
+                tapToRevealControls: true,
+                allowsFullscreen: true,
+                allowsCaptions: false,
+                showsPosterUnderlay: true,
+                onFullscreenRequest: { onExpand?() }
+            )
+
+            MasqueradeVeilChrome(compact: true)
+                .allowsHitTesting(false)
         }
         .frame(maxWidth: .infinity)
         .frame(height: height)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Theme.border.opacity(0.7), lineWidth: 0.5)
+                .stroke(Color.white.opacity(0.10), lineWidth: 0.5)
         )
-        .task(id: "\(postID)|\(videoURL.absoluteString)") {
-            // Prefer remote thumb — opening every R2 MP4 for frame-0 crushed Masquerade.
-            if remotePosterURL != nil, !remoteFailed { return }
-            for _ in 0..<8 {
-                if !ScrollBudget.isFlinging { break }
-                try? await Task.sleep(nanoseconds: 120_000_000)
+        .overlay(alignment: .bottomTrailing) {
+            Button {
+                onExpand?()
+            } label: {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .frame(width: 32, height: 32)
+                    .background(Color.black.opacity(0.45), in: Circle())
+                    .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 0.5))
             }
-            guard !Task.isCancelled else { return }
-            // Settle briefly so fling past cards never starts AV extract.
-            try? await Task.sleep(nanoseconds: 280_000_000)
-            guard !Task.isCancelled, !ScrollBudget.isFlinging else { return }
-            if let image = await VideoFrameCache.shared.image(
-                for: postID,
-                videoURL: videoURL,
-                atFirstFrame: true
-            ) {
-                firstFrame = image
-            }
+            .buttonStyle(.plain)
+            .padding(10)
+            .accessibilityLabel("Expand Masquerade video")
         }
     }
 }
 
-/// Full-screen Masquerade video — same archive player chrome as Hubs, signed R2 MP4.
+/// Full-screen Masquerade theater — veil chrome + signed media (no Hubs post id).
 private struct MasqueradeVideoPlayerCover: View {
     let url: URL
     var posterURL: URL? = nil
@@ -916,8 +971,7 @@ private struct MasqueradeVideoPlayerCover: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.black.ignoresSafeArea()
-            // Keep player inside the safe area so top chrome + timeline are not
-            // cropped by the notch / home indicator (ignoresSafeArea was clipping both).
+
             FeedPinchZoomContainer {
                 MatteryaHubPlayerView(
                     url: url,
@@ -936,8 +990,11 @@ private struct MasqueradeVideoPlayerCover: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.top, 4)
             .padding(.bottom, 4)
+            .overlay {
+                MasqueradeVeilChrome(compact: false)
+                    .allowsHitTesting(false)
+            }
             .onAppear {
-                // User tapped play — always start with sound (never inherit a stale mute).
                 muted = false
                 MediaPlaybackCoordinator.shared.ensurePlaybackAudioSession()
                 Task { @MainActor in
@@ -950,16 +1007,24 @@ private struct MasqueradeVideoPlayerCover: View {
             Button {
                 dismiss()
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(Theme.ink.opacity(0.55), in: Circle())
+                HStack(spacing: 8) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .bold))
+                    Image(systemName: "theatermasks.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .frame(height: 36)
+                .background(Color.black.opacity(0.55), in: Capsule())
+                .overlay(
+                    Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.5)
+                )
             }
             .buttonStyle(.plain)
             .padding(.leading, 16)
             .safeAreaPadding(.top, 12)
-            .accessibilityLabel("Close")
+            .accessibilityLabel("Close Masquerade video")
         }
         .statusBarHidden(true)
         .onDisappear {

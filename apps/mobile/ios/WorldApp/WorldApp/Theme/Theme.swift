@@ -55,6 +55,8 @@ enum Theme {
     static let matte = Color(red: 0.965, green: 0.953, blue: 0.937)
     /// Soft matte fill for chips / selected controls (flat paper, no sheen).
     static let matteDeep = Color(red: 0.941, green: 0.929, blue: 0.910)
+    /// True void under video — never use matteDeep/paper here (that looked like a white flash).
+    static let videoVoid = Color.black
     /// Verified seal fill — warm bronze `#96713F`.
     static let verifiedMark = Color(red: 150 / 255, green: 113 / 255, blue: 63 / 255)
     /// Warm ink accent for text/icons on paper (flat — not gold).
