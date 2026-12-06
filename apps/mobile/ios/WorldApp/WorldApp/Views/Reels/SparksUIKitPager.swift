@@ -722,10 +722,17 @@ final class SparksPagerViewController: UIViewController, UICollectionViewDataSou
                 self?.coordinator?.openComments(post.id)
             }
         )
-        // Mid-fling: skip warm — DidEndDecelerating / WillEndDragging refill the window.
-        // Calling prepare on every willDisplay during a fling still ran eviction + MainActor work.
-        if !ScrollBudget.isFlinging {
-            SparkWarmPool.shared.preparePlayerWindow(posts: posts, around: activeIndex)
+        // Always keep the next pages first-frame ready — mid-fling uses flingProtect
+        // (deep next N); settled uses full ahead. Also deep-warm the cell about to show.
+        SparkWarmPool.shared.preparePlayerWindow(
+            posts: posts,
+            around: activeIndex,
+            policy: ScrollBudget.isFlinging ? .flingProtect : .settled
+        )
+        if !SparkWarmPool.shared.isReadyAtStart(postID: post.id),
+           let url = post.playableVideoURL
+            ?? MediaURLResolver.videoURL(for: post) {
+            SparkWarmPool.shared.warmSingle(postID: post.id, url: url, deep: true)
         }
         // Queue catalog bulk early — endless scroll must never hit a hard wall.
         // Skip mid-fling so load-more + array mutation don't hitch the pager.

@@ -207,9 +207,10 @@ final class FeedMediaPlane {
                 feedIndex: idx,
                 feed: feed
             ) ?? 0
+        // Ahead window is deep-prerolled before cards enter — never light-only for next.
         let videoAhead = fling
-            ? max(1, SparkWarmPool.MediaBudget.flingAhead)
-            : (tight ? 2 : SparkWarmPool.MediaBudget.playerAheadFeed)
+            ? max(2, SparkWarmPool.MediaBudget.flingAhead)
+            : (tight ? max(2, SparkWarmPool.MediaBudget.playerAheadFeed) : SparkWarmPool.MediaBudget.playerAheadFeed)
         let videoBehind = fling ? 0 : 1
         SparkWarmPool.shared.prepareFeedWindow(
             posts: videos,

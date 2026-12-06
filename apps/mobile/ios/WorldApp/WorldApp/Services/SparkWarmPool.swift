@@ -24,7 +24,7 @@ final class SparkWarmPool {
         static var isConstrained: Bool { physicalGB < 3.6 }
         static var isMid: Bool { physicalGB < 5.6 }
 
-        /// Instagram-class balanced — ready film ahead of the finger without Max-5 storms.
+        /// Ahead window is first-frame ready *before* enter — Feed and Sparks share depth.
         static var playerAhead: Int { playerAheadSparks }
         private static var coldOpen: Bool { ColdOpenGate.isActive }
         /// Feed matches Sparks ahead window — same instant-land feel on scroll.
@@ -42,28 +42,24 @@ final class SparkWarmPool {
         static var thumbAhead: Int { isConstrained ? 6 : 12 }
         /// Feed Instagram stills: decode thumbs/Frame0 this far ahead of the finger.
         static var thumbAheadFeed: Int { isConstrained ? 8 : 16 }
-        /// Feed deep preroll matches Sparks (decoded frame 0 before focus).
+        /// Deep preroll = full ahead window so next clips are frame-0 ready before enter.
         static var deepPrerollFeed: Int { deepPrerollSparks }
-        static var deepPrerollSparks: Int {
-            if isConstrained { return 1 }
-            if isMid { return 2 }
-            return 3
-        }
+        static var deepPrerollSparks: Int { playerAheadSparks }
         static var deepPrerollHubs: Int {
             if coldOpen || isConstrained { return 1 }
-            return 2
+            return playerAheadHubs
         }
-        /// Focus + ahead slots (parked + claimed).
+        /// Focus + full ahead deep window (parked + claimed).
         static var maxSlots: Int {
-            if coldOpen { return 2 }
-            if isConstrained { return 3 }
-            if isMid { return 4 }
-            return 5
+            if coldOpen { return 3 }
+            if isConstrained { return 4 }
+            if isMid { return 5 }
+            return 6
         }
         static var playerBehind: Int { 0 }
-        /// Three parallel warms fill Feed/Sparks ahead without waiting on a single slot.
+        /// Parallel warms fill the ahead window before the next card enters frame.
         static var maxConcurrentWarms: Int {
-            if coldOpen { return 1 }
+            if coldOpen { return 2 }
             if isConstrained { return 2 }
             return 3
         }
@@ -72,7 +68,8 @@ final class SparkWarmPool {
         static var forwardBufferLight: Double { isConstrained ? 1 : 1.75 }
         static var peakBitRateDeep: Double { isConstrained ? 2_500_000 : 4_000_000 }
         static var peakBitRateLight: Double { isConstrained ? 1_500_000 : 2_800_000 }
-        static var flingAhead: Int { isConstrained ? 1 : 2 }
+        /// Mid-fling still deep-warms the next clips (not light-only).
+        static var flingAhead: Int { isConstrained ? 2 : 3 }
     }
 
     /// How aggressively to warm the Sparks sliding window.
@@ -200,15 +197,17 @@ final class SparkWarmPool {
                 force: true
             )
         case .flingProtect:
-            // Keep next 1–2 decoding during drag — no thumbs / far-ahead storm.
+            // Next clips must be frame-0 ready before they enter — deep, forced, no thumbs.
+            let ahead = max(2, MediaBudget.flingAhead)
             prepare(
                 posts: posts,
                 around: index,
-                ahead: MediaBudget.flingAhead,
+                ahead: ahead,
                 behind: 0,
-                deepPrerollLimit: MediaBudget.flingAhead,
+                deepPrerollLimit: ahead,
                 skipThumbWarm: true,
-                allowNewWarms: true
+                allowNewWarms: true,
+                force: true
             )
         case .landing:
             // Snap target: force deep warm even if fling coalesce window is open.
@@ -243,8 +242,8 @@ final class SparkWarmPool {
                 : MediaBudget.playerAheadFeed
         )
         let behindN = behind ?? (ScrollBudget.isFlinging ? 0 : 1)
-        // Always deep-preroll the next card(s) so enter-frame is film, not black void.
-        let deep = max(1, min(aheadN, MediaBudget.deepPrerollFeed))
+        // Entire ahead window gets silentBufferFill (frame 0) before cards enter view.
+        let deep = max(1, aheadN)
         prepare(
             posts: posts,
             around: index,
@@ -437,8 +436,8 @@ final class SparkWarmPool {
             }
             let postIndex = posts.firstIndex(where: { $0.id == post.id }) ?? index
             let distanceAhead = postIndex - index
-            // Deep preroll for ahead clips; behind stays light (rare reverse swipe).
-            let deep = distanceAhead >= 0 && distanceAhead <= deepLimit
+            // Ahead (and current): always deep first-frame. Behind: light only.
+            let deep = distanceAhead >= 0 && distanceAhead <= max(deepLimit, ahead)
             Task { await warm(postID: post.id, sourceURL: url, deepPreroll: deep) }
         }
     }

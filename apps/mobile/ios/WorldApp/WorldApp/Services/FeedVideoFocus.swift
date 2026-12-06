@@ -86,8 +86,9 @@ final class FeedVideoFocus {
     static let playThreshold: CGFloat = 0.25
     /// Keep current winner until it drops below this (hysteresis under playThreshold).
     static let keepThreshold: CGFloat = 0.15
-    /// Peek ratio: warm + silent first-frame mount (still paused).
-    static let preloadThreshold: CGFloat = 0.02
+    /// Peek ratio: silent first-frame mount. Ahead deep-warm is owned by
+    /// `prepareFeedWindow` / Sparks prepare — must finish *before* this fires.
+    static let preloadThreshold: CGFloat = 0.01
     private var minVisibleToPlay: CGFloat { Self.playThreshold }
     private var minVisibleToKeep: CGFloat { Self.keepThreshold }
     /// Challenger must beat winner by this many points of visible height to steal.

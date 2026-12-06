@@ -79,15 +79,12 @@ struct ReelsVerticalFeed: View {
             DispatchQueue.main.async {
                 recordView(at: idx)
             }
-            // Mid-fling: settle handlers refill the deep ahead window.
-            // Settled path forces prepare so coalesce cannot skip neighbor decode.
-            if !ScrollBudget.isFlinging {
-                SparkWarmPool.shared.preparePlayerWindow(
-                    posts: posts,
-                    around: idx,
-                    policy: .settled
-                )
-            }
+            // Always refill ahead — mid-fling deep-warms next clips so enter is frame 0.
+            SparkWarmPool.shared.preparePlayerWindow(
+                posts: posts,
+                around: idx,
+                policy: ScrollBudget.isFlinging ? .flingProtect : .settled
+            )
             // Request next catalog bulk early — waiting until -16 left the player
             // stalled on load-more / rotate at the tail.
             if !ScrollBudget.isFlinging, idx >= max(0, posts.count - 24) {
@@ -578,8 +575,9 @@ struct ReelsPagerCard: View {
             if !gravityLocked {
                 useFill = prefersFillUntilMeasured
             }
+            // Adjacent pages deep-warm too — first frame ready before they become active.
             if let url = sparkPlayURL, !feedHandoffSticky {
-                SparkWarmPool.shared.warmSingle(postID: post.id, url: url, deep: isActive)
+                SparkWarmPool.shared.warmSingle(postID: post.id, url: url, deep: true)
             }
         }
         .onChange(of: post.id) { _, _ in
@@ -595,7 +593,7 @@ struct ReelsPagerCard: View {
             hidePauseGlyph(animated: false)
             resetGravityForCurrentPost()
             if let url = sparkPlayURL, !feedHandoffSticky {
-                SparkWarmPool.shared.warmSingle(postID: post.id, url: url, deep: isActive)
+                SparkWarmPool.shared.warmSingle(postID: post.id, url: url, deep: true)
             }
         }
         .onDisappear {
