@@ -48,6 +48,8 @@ struct FacebookPostCard: View {
     /// Tap photo → fullscreen pinch/pan lightbox (Instagram).
     @State private var showPhotoLightbox = false
     @State private var lightboxStartIndex = 0
+    /// Tap like count → who liked (Feed / Profile / Globe — not Masquerade/Hubs).
+    @State private var showLikers = false
 
     private var isOwnPost: Bool {
         guard let userID = appState.currentProfile?.userID else { return false }
@@ -1062,9 +1064,19 @@ struct FacebookPostCard: View {
     private var meta: some View {
         VStack(alignment: .leading, spacing: 6) {
             if post.likeCount > 0 {
-                Text("\(post.likeCount) \(post.likeCount == 1 ? "like" : "likes")")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.ink)
+                Button {
+                    showLikers = true
+                } label: {
+                    Text("\(post.likeCount) \(post.likeCount == 1 ? "like" : "likes")")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.ink)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("View who liked")
+                .sheet(isPresented: $showLikers) {
+                    PostLikersSheet(postID: post.id, likeCountHint: post.likeCount)
+                        .environment(appState)
+                }
             }
 
             // Always show the expand row when there is a thread (local or origin).

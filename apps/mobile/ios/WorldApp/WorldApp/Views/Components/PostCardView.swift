@@ -16,6 +16,7 @@ struct PostCardView: View {
     @State private var commentsExpanded = false
     @State private var inlineComments: [PostComment] = []
     @State private var commentError: String?
+    @State private var showLikers = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -162,9 +163,19 @@ struct PostCardView: View {
     private var meta: some View {
         VStack(alignment: .leading, spacing: 6) {
             if post.likeCount > 0 {
-                Text("\(post.likeCount) likes")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.ink)
+                Button {
+                    showLikers = true
+                } label: {
+                    Text("\(post.likeCount) likes")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.ink)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("View who liked")
+                .sheet(isPresented: $showLikers) {
+                    PostLikersSheet(postID: post.id, likeCountHint: post.likeCount)
+                        .environment(appState)
+                }
             }
 
             if post.displayCommentCount > 0, !commentsExpanded {

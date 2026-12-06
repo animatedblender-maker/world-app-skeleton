@@ -317,6 +317,7 @@ struct ReelsPagerCard: View {
     @State private var pauseGlyphTask: Task<Void, Never>?
     @State private var showLikeBurst = false
     @State private var likeButtonScale: CGFloat = 1
+    @State private var showLikers = false
     @State private var pendingSingleTap: DispatchWorkItem?
     /// Sparks timeline (YouTube Shorts–style bottom scrubber).
     @State private var progressSeconds: Double
@@ -842,14 +843,61 @@ struct ReelsPagerCard: View {
     /// Like / Chat / Keep / Send — flexible chips inside a known max width (see GeometryReader).
     private var sparkActionsRow: some View {
         HStack(spacing: 6) {
-            sparkAction(
-                icon: post.likedByMe ? "heart.fill" : "heart",
-                label: post.likeCount > 0 ? Self.compactCount(post.likeCount) : "Like",
-                accent: post.likedByMe ? Theme.like : Theme.paper,
-                scale: likeButtonScale
-            ) {
-                keepPlayingThroughUIAction()
-                triggerLike(fromButton: true)
+            // Heart toggles like; count opens who liked (identity Sparks only).
+            HStack(spacing: 3) {
+                Button {
+                    keepPlayingThroughUIAction()
+                    triggerLike(fromButton: true)
+                } label: {
+                    Image(systemName: post.likedByMe ? "heart.fill" : "heart")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(post.likedByMe ? Theme.like : Theme.paper)
+                        .scaleEffect(likeButtonScale)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(post.likedByMe ? "Unlike" : "Like")
+
+                if post.likeCount > 0 {
+                    Button {
+                        keepPlayingThroughUIAction()
+                        showLikers = true
+                        reassertPlayback()
+                    } label: {
+                        Text(Self.compactCount(post.likeCount))
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(Theme.paper)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("View who liked")
+                } else {
+                    Text("Like")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(Theme.paper)
+                        .allowsHitTesting(false)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background {
+                Capsule(style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .environment(\.colorScheme, .dark)
+                    .opacity(0.35)
+            }
+            .background {
+                Capsule(style: .continuous)
+                    .fill(Theme.ink.opacity(0.22))
+            }
+            .overlay(
+                Capsule(style: .continuous)
+                    .stroke(Theme.paper.opacity(0.14), lineWidth: 0.5)
+            )
+            .sheet(isPresented: $showLikers) {
+                PostLikersSheet(postID: post.id, likeCountHint: post.likeCount)
+                    .environment(appState)
             }
             sparkAction(
                 icon: "bubble.right",

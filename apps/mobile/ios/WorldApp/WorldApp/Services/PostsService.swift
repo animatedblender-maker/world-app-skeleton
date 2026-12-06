@@ -2371,6 +2371,43 @@ final class PostsService {
         )
     }
 
+    /// Who liked a post (identity surfaces only — not Masquerade / Hubs theater).
+    func listLikes(postID: String, limit: Int = 40) async throws -> [PostLike] {
+        struct Response: Decodable {
+            let postLikes: [GraphQLPostLike]
+        }
+        struct GraphQLPostLike: Decodable {
+            let userID: String
+            let createdAt: String?
+            let user: PostAuthor?
+
+            enum CodingKeys: String, CodingKey {
+                case userID = "user_id"
+                case createdAt = "created_at"
+                case user
+            }
+        }
+        let query = """
+        query PostLikes($postId: ID!, $limit: Int) {
+          postLikes(post_id: $postId, limit: $limit) {
+            user_id
+            created_at
+            user {
+              user_id display_name username avatar_url country_name country_code is_verified
+            }
+          }
+        }
+        """
+        let safeLimit = max(1, min(100, limit))
+        let response: Response = try await gql.authenticatedRequest(
+            query: query,
+            variables: ["postId": postID, "limit": safeLimit]
+        )
+        return response.postLikes.map {
+            PostLike(userID: $0.userID, createdAt: $0.createdAt, user: $0.user)
+        }
+    }
+
     private static let localBookmarksOnlyKey = "posts.bookmarks.local_only"
 
     static var usesLocalBookmarksOnly: Bool {
