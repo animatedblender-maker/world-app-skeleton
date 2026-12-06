@@ -866,16 +866,11 @@ private struct MasqueradeVeilChrome: View {
 
             VStack {
                 HStack {
-                    // Same wordmark as Masquerade header (no mask glyph).
-                    (
-                        Text(AppConfig.appName)
-                            .font(.system(size: compact ? 13 : 15, weight: .regular, design: .serif))
-                            .tracking(0.35)
-                        + Text("\u{00A0}Masquerade")
-                            .font(compact ? .subheadline.weight(.bold) : .headline.weight(.bold))
-                    )
-                    .foregroundStyle(.white.opacity(0.92))
-                    .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
+                    // Only the “Masquerade” half of the header wordmark (never Matterya).
+                    Text("Masquerade")
+                        .font(compact ? .subheadline.weight(.bold) : .headline.weight(.bold))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
                     Spacer(minLength: 0)
                 }
                 .padding(.leading, compact ? 12 : 16)
