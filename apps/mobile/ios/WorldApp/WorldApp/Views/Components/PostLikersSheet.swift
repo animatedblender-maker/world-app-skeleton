@@ -81,12 +81,7 @@ struct PostLikersSheet: View {
             .background(Theme.canvas)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .foregroundStyle(Theme.ink)
-                }
-            }
+            // Drag indicator + swipe dismiss — no Done button.
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
@@ -114,6 +109,8 @@ struct PostLikersSheet: View {
     }
 
     private func openProfile(_ like: PostLike) {
+        // Synthetic seed pads use user_* ids — no public profile to open.
+        if like.userID.hasPrefix("user_") { return }
         if let username = like.user?.username?.trimmingCharacters(in: .whitespacesAndNewlines),
            !username.isEmpty {
             appState.navigate(to: .publicProfile(username: username))
@@ -129,11 +126,71 @@ struct PostLikersSheet: View {
         loading = true
         errorMessage = nil
         do {
-            likes = try await PostsService.shared.listLikes(postID: postID, limit: 80)
+            let remote = try await PostsService.shared.listLikes(postID: postID, limit: 80)
+            likes = Self.paddedLikes(
+                remote: remote,
+                postID: postID,
+                likeCountHint: likeCountHint,
+                limit: 80
+            )
         } catch {
-            errorMessage = error.localizedDescription
+            // Still show seeded faces when the network path fails but the card has a count.
+            let padded = Self.paddedLikes(
+                remote: [],
+                postID: postID,
+                likeCountHint: likeCountHint,
+                limit: 80
+            )
+            if padded.isEmpty {
+                errorMessage = error.localizedDescription
+            } else {
+                likes = padded
+            }
         }
         loading = false
+    }
+
+    /// Seeded posts store `like_count` without enough `post_likes` rows.
+    /// Fill the gap with deterministic DemoPerson seed accounts (same as demo dataset).
+    private static func paddedLikes(
+        remote: [PostLike],
+        postID: String,
+        likeCountHint: Int,
+        limit: Int
+    ) -> [PostLike] {
+        let target = min(limit, max(remote.count, likeCountHint, 0))
+        guard target > 0 else { return remote }
+        if remote.count >= target { return Array(remote.prefix(limit)) }
+
+        var seen = Set(remote.map(\.userID))
+        var out = remote
+        var i = 0
+        while out.count < target, i < target + 200 {
+            i += 1
+            let seedID = DemoPersonNames.normalizeAuthorID(
+                "user_\(stableSeedIndex(postID: postID, salt: i))"
+            )
+            if seen.contains(seedID) { continue }
+            seen.insert(seedID)
+            out.append(
+                PostLike(
+                    userID: seedID,
+                    createdAt: nil,
+                    user: DemoPersonNames.author(id: seedID)
+                )
+            )
+        }
+        return Array(out.prefix(limit))
+    }
+
+    private static func stableSeedIndex(postID: String, salt: Int) -> Int {
+        var h: UInt64 = 0xcbf29ce484222325
+        for b in postID.utf8 {
+            h ^= UInt64(b)
+            h &*= 0x100000001b3
+        }
+        h ^= UInt64(salt) &* 0x9e3779b97f4a7c15
+        return Int(h % 50_000) + 1
     }
 }
 

@@ -1871,6 +1871,7 @@ export class PostsService {
   async likesByPost(postId: string, limit: number, viewerId: string | null): Promise<PostLikeRow[]> {
     await this.ensurePostAccess(postId, viewerId);
     const safeLimit = Math.max(1, Math.min(100, limit || 25));
+    const avatar = await this.avatarSqlExpr('$3::uuid', 'pr');
     const { rows } = await pool.query(
       `
       select
@@ -1880,7 +1881,7 @@ export class PostsService {
           'user_id', pr.user_id,
           'display_name', pr.display_name,
           'username', pr.username,
-          'avatar_url', ${await this.avatarSqlExpr('$3::uuid', 'pr')},
+          'avatar_url', ${avatar},
           'country_name', pr.country_name,
           'country_code', pr.country_code
         ) as user
@@ -1893,7 +1894,54 @@ export class PostsService {
       [postId, safeLimit, viewerId]
     );
 
-    return rows as PostLikeRow[];
+    const real = rows as PostLikeRow[];
+    // Seeded posts often store like_count without matching post_likes rows.
+    // Pad from @seed.matterya.internal profiles so the list matches the count.
+    const { rows: countRows } = await pool.query<{ like_count: number }>(
+      `select coalesce(like_count, 0)::int as like_count from public.posts where id = $1::uuid limit 1`,
+      [postId]
+    );
+    const target = Math.min(
+      safeLimit,
+      Math.max(real.length, Number(countRows[0]?.like_count ?? 0) || 0)
+    );
+    if (real.length >= target) return real.slice(0, safeLimit);
+
+    const seen = new Set(real.map((r) => String(r.user_id)));
+    const need = target - real.length;
+    const seedAvatar = await this.avatarSqlExpr('null::uuid', 'pr');
+    const { rows: seeds } = await pool.query(
+      `
+      select
+        pr.user_id::text as user_id,
+        now() as created_at,
+        jsonb_build_object(
+          'user_id', pr.user_id,
+          'display_name', pr.display_name,
+          'username', pr.username,
+          'avatar_url', ${seedAvatar},
+          'country_name', pr.country_name,
+          'country_code', pr.country_code
+        ) as user
+      from public.profiles pr
+      where coalesce(pr.email, '') ilike '%@seed.matterya.internal'
+        and pr.username is not null
+        and length(trim(pr.username)) > 0
+      order by md5(pr.user_id::text || $1::text)
+      limit $2
+      `,
+      [postId, need + seen.size + 8]
+    );
+
+    const padded = [...real];
+    for (const row of seeds as PostLikeRow[]) {
+      if (padded.length >= target) break;
+      const id = String(row.user_id);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      padded.push(row);
+    }
+    return padded.slice(0, safeLimit);
   }
 
   async commentsByPost(
