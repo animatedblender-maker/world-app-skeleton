@@ -2666,6 +2666,9 @@ final class ArchiveVideoPlayerController: UIViewController {
         if autoplay {
             noteForegroundWatchProtection(claimed)
             configureAudioSession()
+        } else {
+            // Silent preload: paint frozen first frame after layer attach (else black until play).
+            SparkWarmPool.forcePausedLayerPaint(claimed)
         }
         spinner.stopAnimating()
         errorLabel.isHidden = true
@@ -2929,6 +2932,8 @@ final class ArchiveVideoPlayerController: UIViewController {
         }
         if userWantsPlayback {
             noteForegroundWatchProtection(claimed)
+        } else {
+            SparkWarmPool.forcePausedLayerPaint(claimed)
         }
         // Sparks / warm-pool: soft-seek to 0 only when not already there (avoids black flash).
         // Continue watching: seek to saved playhead before first play.

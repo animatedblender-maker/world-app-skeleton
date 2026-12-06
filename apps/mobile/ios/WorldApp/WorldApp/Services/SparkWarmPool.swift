@@ -239,21 +239,23 @@ final class SparkWarmPool {
         guard FeedVideoFocus.shared.allowsFeedAVWarm else { return }
         let aheadN = ahead ?? (
             ScrollBudget.isFlinging
-                ? max(1, MediaBudget.flingAhead)
+                ? max(2, MediaBudget.flingAhead)
                 : MediaBudget.playerAheadFeed
         )
         let behindN = behind ?? (ScrollBudget.isFlinging ? 0 : 1)
-        let deep = min(aheadN, MediaBudget.deepPrerollFeed)
+        // Always deep-preroll the next card(s) so enter-frame is film, not black void.
+        let deep = max(1, min(aheadN, MediaBudget.deepPrerollFeed))
         prepare(
             posts: posts,
             around: index,
             ahead: aheadN,
             behind: behindN,
-            deepPrerollLimit: max(1, deep),
+            deepPrerollLimit: deep,
             // Photos handled by FeedMediaPreloadManager — AV path stays video-only.
             skipThumbWarm: true,
             allowNewWarms: true,
-            force: !ScrollBudget.isFlinging
+            // Coalesce used to skip mid-fling refills → next card cold until settle/play.
+            force: true
         )
     }
 
@@ -814,6 +816,29 @@ final class SparkWarmPool {
         guard itemOK else { return false }
         // Prefer head-of-clip warms; mid-clip parks still count as ready for handoff claim.
         return true
+    }
+
+    /// After attaching a paused warm player to `AVPlayerLayer`, re-preroll so the
+    /// layer shows frame 0 while still paused. Pool preroll happens *before* layer
+    /// attach; without this, Feed stays black until the user stops and `play()` runs.
+    static func forcePausedLayerPaint(_ player: AVPlayer) {
+        guard player.rate < 0.01 else { return }
+        guard player.currentItem?.status == .readyToPlay || player.status == .readyToPlay else {
+            return
+        }
+        player.isMuted = true
+        player.volume = 0
+        player.preroll(atRate: 1.0) { finished in
+            DispatchQueue.main.async {
+                // Keep frozen — do not start audible play from a layer-paint pass.
+                guard player.rate < 0.05 else { return }
+                player.pause()
+                player.rate = 0
+                player.isMuted = true
+                player.volume = 0
+                _ = finished
+            }
+        }
     }
 
     /// Block until the first few Sparks are warm at t=0 (or timeout).

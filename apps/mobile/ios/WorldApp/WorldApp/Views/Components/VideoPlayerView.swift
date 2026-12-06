@@ -1441,6 +1441,9 @@ struct VideoPlayerView: View {
         if alreadyAtStart || !needsExactStart {
             if liveGate.isActive, !liveGate.userWantsPause {
                 kickAudiblePlayback(on: claimed)
+            } else {
+                // Silent preload: layer just attached — force first-frame paint while paused.
+                SparkWarmPool.forcePausedLayerPaint(claimed)
             }
             return
         }
@@ -2263,6 +2266,10 @@ private final class MatteryaPlayerUIView: UIView {
             playerLayer.contents = nil
             playerLayer.player = pendingPlayer
             CATransaction.commit()
+            // Warm pool prerolls before layer attach; a paused attach leaves the
+            // layer black until play(). Re-preroll after attach so scroll shows
+            // the frozen first frame before the user stops.
+            SparkWarmPool.forcePausedLayerPaint(pendingPlayer)
         }
     }
 
@@ -2583,6 +2590,8 @@ struct InFrameVideoPlayer: View {
     @State private var preloadGate = false
     /// Instagram/YT: keep poster until AV is producing frames (never flash black).
     @State private var framesReady = false
+    /// Warm pool holds a decoded t≈0 frame for this post — safe to mount instant film.
+    @State private var warmFirstFrameReady = false
     @State private var deactivateTask: Task<Void, Never>?
     @State private var lastReportedRatio: CGFloat = -1
 
@@ -2673,7 +2682,15 @@ struct InFrameVideoPlayer: View {
         if autoplaySurface == .home || autoplaySurface == .masquerade {
             guard FeedVideoFocus.shared.allowsFeedAVWarm else { return false }
         }
-        return playGate || preloadGate
+        if playGate { return true }
+        guard preloadGate else { return false }
+        // Instant film: never mount a cold empty AVPlayerLayer while scrolling —
+        // that paints black until settle/play. Wait for warm first-frame (or mount
+        // when playGate opens even if still cold).
+        if !showsPosterUnderlay {
+            return warmFirstFrameReady
+        }
+        return true
     }
 
     /// First-frame stand-in under AV.
@@ -2891,10 +2908,12 @@ struct InFrameVideoPlayer: View {
                let postID,
                SparkWarmPool.shared.isReadyAtStart(postID: postID) {
                 preloadGate = true
+                warmFirstFrameReady = true
                 framesReady = true
                 instantReady = true
             } else {
                 framesReady = false
+                warmFirstFrameReady = false
             }
             // Deep AV after autoplay unlock — every-cell prefetch on cold open froze UI.
             // Instant-film Feed skips Frame0 mint (no poster underlay).
@@ -2920,12 +2939,13 @@ struct InFrameVideoPlayer: View {
             syncPlayGate(immediate: true)
         }
         .task(id: "\(postID ?? url.absoluteString)-instant") {
-            // 657: poll warm readiness so enter-frame is video, not empty void.
+            // Poll warm readiness so enter-frame mounts a decoded first frame, not a black layer.
             guard !showsPosterUnderlay else { return }
-            for _ in 0..<50 {
-                if framesReady { return }
+            for _ in 0..<80 {
+                if warmFirstFrameReady, framesReady { return }
                 if let postID, SparkWarmPool.shared.isReadyAtStart(postID: postID) {
                     preloadGate = true
+                    warmFirstFrameReady = true
                     framesReady = true
                     return
                 }
@@ -2957,14 +2977,17 @@ struct InFrameVideoPlayer: View {
             playGate = false
             preloadGate = false
             framesReady = false
+            warmFirstFrameReady = false
         }
         .onChange(of: url) { oldURL, newURL in
             // Signed URL refresh must not blank the Feed Hubs card mid-play.
             if MediaURLResolver.isSamePlaybackAsset(oldURL, newURL) { return }
             framesReady = false
+            warmFirstFrameReady = false
         }
         .onChange(of: postID) { _, _ in
             framesReady = false
+            warmFirstFrameReady = false
         }
         .onChange(of: appState.hubPlaybackPost?.id) { _, _ in
             // Continuous hubs owns media — hard-stop feed autoplay (mini or expanded).
@@ -3070,6 +3093,7 @@ struct InFrameVideoPlayer: View {
                 if let postID {
                     if SparkWarmPool.shared.isReadyAtStart(postID: postID) {
                         preloadGate = true
+                        warmFirstFrameReady = true
                         if !showsPosterUnderlay {
                             framesReady = true
                         }
@@ -3095,6 +3119,7 @@ struct InFrameVideoPlayer: View {
             playGate = false
             preloadGate = false
             framesReady = false
+            warmFirstFrameReady = false
             return
         }
         // Focus lost — short hold, then pause (keep preloadGate + first frame if approaching).
@@ -3161,8 +3186,15 @@ struct InFrameVideoPlayer: View {
             (lastReportedRatio < playT && ratio >= playT)
             || (lastReportedRatio >= playT && ratio < keepT)
         if ratio >= preloadT, FeedVideoFocus.shared.autoplayUnlocked {
-            if let postID, !SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
-                SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+            if let postID {
+                if SparkWarmPool.shared.isReadyAtStart(postID: postID) {
+                    warmFirstFrameReady = true
+                    if !showsPosterUnderlay {
+                        framesReady = true
+                    }
+                } else if !SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
+                    SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                }
             }
             if usesArchivePath {
                 ArchiveVideoPlayback.warmResolve(url)
