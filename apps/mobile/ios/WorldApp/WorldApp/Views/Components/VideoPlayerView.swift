@@ -3132,7 +3132,8 @@ struct InFrameVideoPlayer: View {
             return
         }
 
-        let ratio = FeedVideoFocus.visibleRatio(for: frame)
+        let metrics = FeedVideoFocus.visibilityMetrics(for: frame)
+        let ratio = metrics.ratio
         let flinging = ScrollBudget.isFlinging
         // Mid-fling: GeometryReader only updates election at play-threshold crossings.
         // No warmSingle / preloadGate / Archive resolve — that is the scroll hitch.
@@ -3148,7 +3149,12 @@ struct InFrameVideoPlayer: View {
             }
             lastReportedRatio = ratio
             if crossedPlay {
-                FeedVideoFocus.shared.report(id: focusID, visibleRatio: ratio)
+                FeedVideoFocus.shared.report(
+                    id: focusID,
+                    visibleRatio: ratio,
+                    visibleHeight: metrics.height,
+                    midY: metrics.midY
+                )
                 refreshFocusWinner()
             }
             return
@@ -3168,11 +3174,23 @@ struct InFrameVideoPlayer: View {
             preloadGate = false
         }
         if !crossedPlay, abs(ratio - lastReportedRatio) < 0.03, lastReportedRatio >= 0 {
+            // Still push absolute height/midY so equal-ratio Hubs re-elect by height/center.
+            FeedVideoFocus.shared.report(
+                id: focusID,
+                visibleRatio: ratio,
+                visibleHeight: metrics.height,
+                midY: metrics.midY
+            )
             refreshFocusWinner()
             return
         }
         lastReportedRatio = ratio
-        FeedVideoFocus.shared.report(id: focusID, visibleRatio: ratio)
+        FeedVideoFocus.shared.report(
+            id: focusID,
+            visibleRatio: ratio,
+            visibleHeight: metrics.height,
+            midY: metrics.midY
+        )
         refreshFocusWinner()
     }
 

@@ -45,13 +45,20 @@ enum FeedAutoplaySurface: String, Equatable, Sendable {
     }
 }
 
-/// Exactly **one** feed video plays at a time — the most visible eligible card.
-///
-/// Instagram-style: elect as soon as the card peeks in (~6%); warm/preload already
-/// running from ~2–4% so play is buffered the same tick as election.
+/// Exactly **one** feed video plays at a time — the card with the most height
+/// inside the viewport. Two Hubs equally "fully visible" (ratio≈1) must still
+/// resolve to a single winner (more absolute px, then closer to screen center).
 @MainActor
 final class FeedVideoFocus {
     static let shared = FeedVideoFocus()
+
+    private struct Candidate {
+        var ratio: CGFloat
+        /// Absolute intersection height in points — primary election score.
+        var visibleHeight: CGFloat
+        /// Global midY — tie-break toward viewport center.
+        var midY: CGFloat
+    }
 
     /// Currently elected autoplay post id (or stable fallback key).
     private(set) var activeID: String?
@@ -62,9 +69,9 @@ final class FeedVideoFocus {
     private(set) var autoplayUnlocked = false
     private var unlockTask: Task<Void, Never>?
 
-    private var ratios: [String: CGFloat] = [:]
-    /// Last non-zero ratio per id — used to ignore single-frame 0 glitches from GeometryReader.
-    private var stickyRatios: [String: CGFloat] = [:]
+    private var candidates: [String: Candidate] = [:]
+    /// Last non-zero candidate — ignore single-frame 0 glitches from GeometryReader.
+    private var sticky: [String: Candidate] = [:]
     private var zeroStreak: [String: Int] = [:]
     /// Debounced silence when no winner — layout flaps used to kill in-frame hubs audio.
     private var silenceWhenEmptyTask: Task<Void, Never>?
@@ -75,8 +82,10 @@ final class FeedVideoFocus {
     static let keepThreshold: CGFloat = 0.04
     private var minVisibleToPlay: CGFloat { Self.playThreshold }
     private var minVisibleToKeep: CGFloat { Self.keepThreshold }
-    /// Challenger must beat the current winner by this much to steal focus.
-    private let stealEpsilon: CGFloat = 0.01
+    /// Challenger must beat winner by this many points of visible height to steal.
+    private let stealHeightEpsilon: CGFloat = 8
+    /// When heights are within epsilon, steal if clearly closer to viewport center.
+    private let stealCenterEpsilon: CGFloat = 28
     /// Ignore this many consecutive near-zero layout reports before clearing a candidate.
     private let zeroGlitchTolerance = 4
 
@@ -94,20 +103,16 @@ final class FeedVideoFocus {
     }
 
     /// After splash dismissed + Feed painted: allow election after a short layout settle.
-    /// Prefer this over a fixed timer from splash start — unlock must not race a frozen MainActor.
-    /// Longer settle after splash — 658 mounted AV too early and crashed at launch.
-    func unlockAutoplayAfterFirstPaint(delayMs: UInt64 = 450) {
+    func unlockAutoplayAfterFirstPaint(delayMs: UInt64 = 100) {
         unlockTask?.cancel()
         unlockTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: delayMs * 1_000_000)
             guard !Task.isCancelled else { return }
             autoplayUnlocked = true
-            // Short AV-only settle — never throttle posts/thumbs/Frame0 (653 over-starved media).
-            ColdOpenGate.begin(seconds: 5)
+            ColdOpenGate.begin(seconds: 2.5)
             PerformanceTelemetry.milestoneFromLaunch("feed_autoplay_unlock", surface: "app")
             scheduleRecompute()
-            // One more yield so splash teardown finishes before first Stream warm.
-            try? await Task.sleep(nanoseconds: 120_000_000)
+            try? await Task.sleep(nanoseconds: 40_000_000)
             guard !Task.isCancelled else { return }
             HomeFeedStore.shared.warmVideosAfterAutoplayUnlock()
         }
@@ -119,48 +124,65 @@ final class FeedVideoFocus {
     /// True for the soft launch window after first unlock (AV + network must stay light).
     var isColdOpenSettle: Bool { ColdOpenGate.isActive }
 
-    /// Report geometry for a candidate. `ratio` is 0…1 (share of the player height on screen).
     private var recomputeScheduled = false
 
+    /// Legacy ratio-only report — prefers the frame-based API below.
     func report(id: String, visibleRatio: CGFloat) {
         let clamped = max(0, min(1, visibleRatio))
+        // Approximate height from ratio × a typical hubs feed stage when frame unknown.
+        let approxHeight = clamped * FacebookMediaLayout.hubFeedVideoHeight()
+        let midY = Self.viewportMidY()
+        report(
+            id: id,
+            visibleRatio: clamped,
+            visibleHeight: approxHeight,
+            midY: midY
+        )
+    }
 
-        // GeometryReader often reports 0 for a frame during LazyVStack recycle —
-        // that used to pause fully visible videos. Stick to last good ratio briefly.
-        if clamped < 0.02 {
+    /// Primary report: absolute visible height elects the single winner.
+    func report(id: String, visibleRatio: CGFloat, visibleHeight: CGFloat, midY: CGFloat) {
+        let clamped = max(0, min(1, visibleRatio))
+        let height = max(0, visibleHeight)
+
+        if clamped < 0.02 || height < 2 {
             let streak = (zeroStreak[id] ?? 0) + 1
             zeroStreak[id] = streak
-            if streak < zeroGlitchTolerance, let sticky = stickyRatios[id], sticky >= minVisibleToKeep {
-                if abs((ratios[id] ?? -1) - sticky) > 0.02 {
-                    ratios[id] = sticky
+            if streak < zeroGlitchTolerance,
+               let held = sticky[id],
+               held.ratio >= minVisibleToKeep {
+                if candidates[id]?.visibleHeight != held.visibleHeight {
+                    candidates[id] = held
                     scheduleRecompute()
                 }
                 return
             }
-            ratios.removeValue(forKey: id)
-            stickyRatios.removeValue(forKey: id)
+            candidates.removeValue(forKey: id)
+            sticky.removeValue(forKey: id)
             zeroStreak.removeValue(forKey: id)
             scheduleRecompute()
             return
         }
 
         zeroStreak[id] = 0
-        let prev = ratios[id]
-        // Always recompute when crossing the play threshold — same-frame election.
+        let next = Candidate(ratio: clamped, visibleHeight: height, midY: midY)
+        let prev = candidates[id]
         let crossedPlay =
-            (prev == nil || prev! < minVisibleToPlay) && clamped >= minVisibleToPlay
-            || (prev != nil && prev! >= minVisibleToPlay && clamped < minVisibleToKeep)
-        if let prev, !crossedPlay, abs(prev - clamped) < 0.02 {
-            stickyRatios[id] = clamped
+            (prev == nil || prev!.ratio < minVisibleToPlay) && clamped >= minVisibleToPlay
+            || (prev != nil && prev!.ratio >= minVisibleToPlay && clamped < minVisibleToKeep)
+        if let prev, !crossedPlay,
+           abs(prev.ratio - clamped) < 0.02,
+           abs(prev.visibleHeight - height) < 4,
+           abs(prev.midY - midY) < 8 {
+            sticky[id] = next
             return
         }
-        ratios[id] = clamped
-        stickyRatios[id] = clamped
+        candidates[id] = next
+        sticky[id] = next
         scheduleRecompute(immediate: crossedPlay)
     }
 
-    /// Coalesce GeometryReader storms, but never defer a play-threshold crossing —
-    /// Instagram elects the same frame the card peeks in.
+    /// Coalesce GeometryReader storms, but never defer a play-threshold crossing.
     private func scheduleRecompute(immediate: Bool = false) {
         if immediate {
             recomputeScheduled = false
@@ -176,28 +198,25 @@ final class FeedVideoFocus {
     }
 
     func clear(id: String) {
-        ratios.removeValue(forKey: id)
-        stickyRatios.removeValue(forKey: id)
+        candidates.removeValue(forKey: id)
+        sticky.removeValue(forKey: id)
         zeroStreak.removeValue(forKey: id)
         scheduleRecompute()
     }
 
     /// Drop every candidate (tab switch / push). Cards re-report when their surface is live.
-    /// Always hard-silences AV — even when the map was already empty. Feed stays mounted
-    /// under Masquerade/Profile (opacity 0); an early return here left feed audio playing.
     func resetAll() {
         clearElectionOnly()
         MediaPlaybackCoordinator.shared.silenceAllOffScreenAudio()
     }
 
     /// Clear the elected feed card without touching AV (continuous Hubs mini stays untouched).
-    /// Use on tab hops while hubs film is playing — `resetAll` was the hitch storm.
     func clearElectionOnly() {
         silenceWhenEmptyTask?.cancel()
         silenceWhenEmptyTask = nil
         let previous = activeID
-        ratios.removeAll(keepingCapacity: true)
-        stickyRatios.removeAll(keepingCapacity: true)
+        candidates.removeAll(keepingCapacity: true)
+        sticky.removeAll(keepingCapacity: true)
         zeroStreak.removeAll(keepingCapacity: true)
         if previous != nil {
             activeID = nil
@@ -215,7 +234,6 @@ final class FeedVideoFocus {
     private func recompute() {
         let previous = activeID
 
-        // Cold open / splash: never elect — audio would run while UI is still settling.
         guard autoplayUnlocked else {
             if previous != nil {
                 publish(winner: nil, previous: previous, silenceImmediately: true)
@@ -223,21 +241,32 @@ final class FeedVideoFocus {
             return
         }
 
-        // Current winner holds while still ≥ keep band; yield when a challenger
-        // has a quarter+ on screen and is clearly more visible.
+        let centerY = Self.viewportMidY()
+
+        // Sticky hold only while still clearly on-screen AND still the best by height.
         if let current = activeID,
-           let currentRatio = ratios[current],
-           currentRatio >= minVisibleToKeep {
-            if let best = bestCandidate(minRatio: minVisibleToPlay),
+           let cur = candidates[current],
+           cur.ratio >= minVisibleToKeep {
+            if let best = bestCandidate(minRatio: minVisibleToPlay, centerY: centerY),
                best.key != current,
-               best.value >= currentRatio + stealEpsilon {
+               shouldSteal(from: cur, to: best.value, centerY: centerY) {
                 publish(winner: best.key, previous: previous)
+            }
+            // Even with no steal, if a peer is equally tall and closer to center, take it —
+            // two fully-visible Hubs must never both "feel" elected.
+            else if let best = bestCandidate(minRatio: minVisibleToPlay, centerY: centerY),
+                    best.key != current {
+                let heightTie = abs(best.value.visibleHeight - cur.visibleHeight) < stealHeightEpsilon
+                let closer =
+                    abs(best.value.midY - centerY) + stealCenterEpsilon < abs(cur.midY - centerY)
+                if heightTie, closer {
+                    publish(winner: best.key, previous: previous)
+                }
             }
             return
         }
 
-        // No sticky winner (or it fell below keep threshold) — elect most visible.
-        if let best = bestCandidate(minRatio: minVisibleToPlay) {
+        if let best = bestCandidate(minRatio: minVisibleToPlay, centerY: centerY) {
             publish(winner: best.key, previous: previous)
             return
         }
@@ -245,13 +274,34 @@ final class FeedVideoFocus {
         publish(winner: nil, previous: previous)
     }
 
-    private func bestCandidate(minRatio: CGFloat) -> (key: String, value: CGFloat)? {
-        let eligible = ratios.filter { $0.value >= minRatio }
-        guard let winner = eligible.max(by: { a, b in
-            if a.value != b.value { return a.value < b.value }
-            // Stable tie-break so we don't flip-flop on equal ratios.
+    private func shouldSteal(from current: Candidate, to challenger: Candidate, centerY: CGFloat) -> Bool {
+        if challenger.visibleHeight >= current.visibleHeight + stealHeightEpsilon {
+            return true
+        }
+        let heightNearlyEqual = abs(challenger.visibleHeight - current.visibleHeight) < stealHeightEpsilon
+        guard heightNearlyEqual else { return false }
+        let curDist = abs(current.midY - centerY)
+        let chalDist = abs(challenger.midY - centerY)
+        return chalDist + stealCenterEpsilon < curDist
+    }
+
+    private func bestCandidate(minRatio: CGFloat, centerY: CGFloat) -> (key: String, value: Candidate)? {
+        let eligible = candidates.filter { $0.value.ratio >= minRatio }
+        guard !eligible.isEmpty else { return nil }
+        let winner = eligible.max { a, b in
+            // 1) Most absolute height in the viewport.
+            if abs(a.value.visibleHeight - b.value.visibleHeight) >= 1 {
+                return a.value.visibleHeight < b.value.visibleHeight
+            }
+            // 2) Closer to vertical center of the screen.
+            let da = abs(a.value.midY - centerY)
+            let db = abs(b.value.midY - centerY)
+            if abs(da - db) >= 1 {
+                return da > db
+            }
+            // 3) Stable key — never flip-flop.
             return a.key > b.key
-        }) else { return nil }
+        }!
         return (winner.key, winner.value)
     }
 
@@ -264,10 +314,6 @@ final class FeedVideoFocus {
             silenceWhenEmptyTask = nil
             _ = winner
         } else {
-            // Debounce silence — LazyVStack recycle used to clear winner for one frame and
-            // hard-pause a fully visible Hubs card (felt random).
-            // Feed stays mounted under Masquerade/Hubs: empty-election silence must not
-            // walk every AVPlayer on those tabs (tab-hop freeze).
             silenceWhenEmptyTask?.cancel()
             if silenceImmediately {
                 MediaPlaybackCoordinator.shared.silenceAllOffScreenAudio()
@@ -275,8 +321,6 @@ final class FeedVideoFocus {
                 silenceWhenEmptyTask = Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 450_000_000)
                     guard !Task.isCancelled, self.activeID == nil else { return }
-                    // Always silence feed/Sparks ghosts — continuous Hubs is spared inside
-                    // silenceAllOffScreenAudio (never skip the call or feed audio leaks).
                     MediaPlaybackCoordinator.shared.silenceAllOffScreenAudio()
                 }
             }
@@ -287,10 +331,11 @@ final class FeedVideoFocus {
     private static var cachedViewport: CGRect = .zero
     private static var cachedViewportAt: TimeInterval = 0
 
-    /// Visible height of `frame` inside the usable viewport / frame height.
-    static func visibleRatio(for frame: CGRect, in screen: CGRect? = nil) -> CGFloat {
-        guard frame.height > 1, frame.width > 1 else { return 0 }
+    static func viewportMidY() -> CGFloat {
+        usableViewport().midY
+    }
 
+    static func usableViewport(screen: CGRect? = nil) -> CGRect {
         let now = Date().timeIntervalSinceReferenceDate
         var viewport = cachedViewport
         if screen != nil || viewport.width < 1 || now - cachedViewportAt > 0.5 {
@@ -315,12 +360,26 @@ final class FeedVideoFocus {
                 cachedViewportAt = now
             }
         }
-
-        let intersection = frame.intersection(viewport)
-        guard !intersection.isNull, intersection.height > 0 else { return 0 }
-        return min(1, max(0, intersection.height / frame.height))
+        return viewport
     }
 
+    /// Visible height of `frame` inside the usable viewport / frame height.
+    static func visibleRatio(for frame: CGRect, in screen: CGRect? = nil) -> CGFloat {
+        let metrics = visibilityMetrics(for: frame, in: screen)
+        return metrics.ratio
+    }
+
+    /// Ratio + absolute visible height + midY for single-winner election.
+    static func visibilityMetrics(for frame: CGRect, in screen: CGRect? = nil) -> (ratio: CGFloat, height: CGFloat, midY: CGFloat) {
+        guard frame.height > 1, frame.width > 1 else { return (0, 0, frame.midY) }
+        let viewport = usableViewport(screen: screen)
+        let intersection = frame.intersection(viewport)
+        guard !intersection.isNull, intersection.height > 0 else {
+            return (0, 0, frame.midY)
+        }
+        let ratio = min(1, max(0, intersection.height / frame.height))
+        return (ratio, intersection.height, frame.midY)
+    }
 }
 
 extension Notification.Name {
