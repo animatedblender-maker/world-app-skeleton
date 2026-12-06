@@ -180,9 +180,15 @@ struct VideoPlayerView: View {
                     Task { await ensurePlayer(forceRebuild: true) }
                 }
             }
-            .onChange(of: url) { _, _ in
+            .onChange(of: url) { oldURL, newURL in
+                // Same LongForm/Sparks asset with a new signed query or Bunny↔R2 host —
+                // keep the live buffer. Remount mid-play was the Feed Hubs white stall.
+                if MediaURLResolver.isSamePlaybackAsset(oldURL, newURL) {
+                    configuredURL = newURL
+                    return
+                }
                 // Poster/black FIRST — never leave previous AVPlayer pixels on screen.
-                showPosterCover = true
+                showPosterCover = feedInstantFilm ? false : true
                 isRestartSeeking = false
                 isPlaying = false
                 teardownPlayer(park: false)
@@ -1471,8 +1477,14 @@ struct VideoPlayerView: View {
     @MainActor
     private func installPlayer(using configuration: MediaPlaybackConfiguration) {
         let item = makePlayerItem(for: configuration)
-        // Sparks short clips: tight forward buffer + soft peak. Other surfaces keep deeper.
-        if sparksSnapReveal {
+        // Sparks short clips: tight forward buffer + soft peak.
+        // Feed Hubs / LongForm: much deeper buffer — short preroll rebuffered mid-clip
+        // and blanked the layer (white card flash) while bytes caught up.
+        if MediaURLResolver.isLongFormPlaybackURL(configuration.url)
+            || (sharesFeedMute && loops && !fillsFrame) {
+            item.preferredForwardBufferDuration = SparkWarmPool.MediaBudget.isConstrained ? 8 : 14
+            item.preferredPeakBitRate = SparkWarmPool.MediaBudget.peakBitRateDeep
+        } else if sparksSnapReveal {
             item.preferredForwardBufferDuration = SparkWarmPool.MediaBudget.forwardBufferDeep + 1
             item.preferredPeakBitRate = SparkWarmPool.MediaBudget.peakBitRateDeep
         } else {
@@ -2933,7 +2945,9 @@ struct InFrameVideoPlayer: View {
             preloadGate = false
             framesReady = false
         }
-        .onChange(of: url) { _, _ in
+        .onChange(of: url) { oldURL, newURL in
+            // Signed URL refresh must not blank the Feed Hubs card mid-play.
+            if MediaURLResolver.isSamePlaybackAsset(oldURL, newURL) { return }
             framesReady = false
         }
         .onChange(of: postID) { _, _ in

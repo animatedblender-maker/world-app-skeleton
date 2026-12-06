@@ -1638,7 +1638,17 @@ struct ArchiveVideoPlayerView: UIViewControllerRepresentable {
     func updateUIViewController(_ vc: ArchiveVideoPlayerController, context: Context) {
         // Only touch AV when something actually changed — tab leave used to hit
         // applyVideoGravity + setMuted on every SwiftUI redraw (main leave hitch).
-        let urlChanged = context.coordinator.lastURL != url
+        // Treat signed-R2 refresh / Bunny↔R2 host swap as the SAME asset — remounting
+        // LongForm mid-play blanked the layer (white/cream card flash) then stalled reload.
+        let urlChanged: Bool = {
+            guard let prev = context.coordinator.lastURL else { return true }
+            if prev == url { return false }
+            if MediaURLResolver.isSamePlaybackAsset(prev, url) {
+                context.coordinator.lastURL = url
+                return false
+            }
+            return true
+        }()
         let activeChanged = context.coordinator.lastActive != isActive
         let mutedChanged = context.coordinator.lastMuted != muted
         let restartChanged = context.coordinator.lastRestartToken != restartFromBeginningToken
@@ -3088,13 +3098,21 @@ final class ArchiveVideoPlayerController: UIViewController {
         guard !Task.isCancelled else { return }
 
         let item = AVPlayerItem(asset: asset)
-        item.preferredForwardBufferDuration = 4
+        // LongForm hubs on Feed need a deep buffer — 4s rebuffered mid-clip and
+        // blanked the layer while the next Range chunk loaded.
+        if MediaURLResolver.isLongFormPlaybackURL(url) {
+            item.preferredForwardBufferDuration = SparkWarmPool.MediaBudget.isConstrained ? 8 : 14
+            item.preferredPeakBitRate = SparkWarmPool.MediaBudget.peakBitRateDeep
+        } else {
+            item.preferredForwardBufferDuration = 4
+        }
         item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
 
         let newPlayer = AVPlayer(playerItem: item)
         newPlayer.isMuted = muted
         // false = kick playback as soon as enough is buffered (snappier Sparks).
-        newPlayer.automaticallyWaitsToMinimizeStalling = false
+        // LongForm: allow brief stall wait so AV keeps the last frame instead of blanking.
+        newPlayer.automaticallyWaitsToMinimizeStalling = MediaURLResolver.isLongFormPlaybackURL(url)
         newPlayer.actionAtItemEnd = loops ? .none : .pause
 
         let layer = AVPlayerLayer(player: newPlayer)

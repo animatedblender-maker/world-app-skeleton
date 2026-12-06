@@ -855,6 +855,12 @@ final class SparkWarmPool {
             item.preferredForwardBufferDuration = deepPreroll ? 2.0 : 1.25
             // Start on a low rung so first paint is immediate; AVPlayer upshifts.
             item.preferredPeakBitRate = deepPreroll ? 2_000_000 : 1_200_000
+        } else if MediaURLResolver.isLongFormPlaybackURL(playURL) {
+            // Hubs LongForm on Feed — deep warm so enter-frame is not a cold Range wait.
+            item.preferredForwardBufferDuration = deepPreroll
+                ? (MediaBudget.isConstrained ? 8 : 14)
+                : (MediaBudget.isConstrained ? 5 : 9)
+            item.preferredPeakBitRate = MediaBudget.peakBitRateDeep
         } else {
             item.preferredForwardBufferDuration = deepPreroll
                 ? MediaBudget.forwardBufferDeep

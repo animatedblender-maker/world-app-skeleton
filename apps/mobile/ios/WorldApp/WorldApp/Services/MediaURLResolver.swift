@@ -378,14 +378,10 @@ enum MediaURLResolver {
             return MediaPlaybackConfiguration(url: url, headers: nil)
         }
 
-        // Bunny CDN: feed may return media.matterya.com before the object is synced (~70%
-        // ShortForm still on R2-only). Live /v1/playback probes Bunny and falls back to
-        // signed R2 — never hand a 404 CDN URL straight to AVPlayer (black forever).
-        if looksLikeBunnyCDNURL(url), let postID, !postID.isEmpty {
-            if let live = await R2PlaybackResolver.shared.playURL(postID: postID, fallback: url),
-               !isBlockedR2PublicURL(live) {
-                return MediaPlaybackConfiguration(url: live, headers: nil)
-            }
+        // Bunny CDN: play direct (Sparks-smooth). Proactive /v1/playback on every warm
+        // added a round-trip and made Feed lag behind Sparks. Unsynced 404s recover via
+        // SparkWarmPool retry + VideoPlayerView handlePlaybackFailure → signed R2.
+        if looksLikeBunnyCDNURL(url) {
             return MediaPlaybackConfiguration(url: url, headers: nil)
         }
 
@@ -438,13 +434,38 @@ enum MediaURLResolver {
     }
 
     /// Bunny progressive CDN (`media.matterya.com` / `*.b-cdn.net`).
-    /// Feed may hand these out optimistically before R2→Bunny sync finishes — live-resolve.
+    /// Play direct; fall back to R2 only after AV failure (keep Feed warm latency low).
     static func looksLikeBunnyCDNURL(_ url: URL) -> Bool {
         let host = (url.host ?? "").lowercased()
         if host.isEmpty { return false }
         if host == "media.matterya.com" { return true }
         if host.hasSuffix(".b-cdn.net") || host == "b-cdn.net" { return true }
         return false
+    }
+
+    /// Stable object identity for remount decisions — ignore query (signed R2 refresh)
+    /// and host swaps (Bunny ↔ R2 same key). Remounting LongForm on every freshen
+    /// was the Feed Hubs white stall (tear down mid-play → empty floor → reload).
+    static func playbackAssetIdentity(for url: URL) -> String {
+        var path = url.path.lowercased()
+        if path.hasPrefix("/") { path = String(path.dropFirst()) }
+        if let range = path.range(of: "matterya-sparks/") {
+            path = String(path[range.upperBound...])
+        }
+        path = path.split(separator: "?").first.map(String.init) ?? path
+        return path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    }
+
+    static func isSamePlaybackAsset(_ a: URL, _ b: URL) -> Bool {
+        let ka = playbackAssetIdentity(for: a)
+        let kb = playbackAssetIdentity(for: b)
+        guard !ka.isEmpty, !kb.isEmpty else { return false }
+        return ka == kb
+    }
+
+    /// LongForm hubs packs — large progressive files need a deeper AV buffer on Feed.
+    static func isLongFormPlaybackURL(_ url: URL) -> Bool {
+        playbackAssetIdentity(for: url).hasPrefix("longform/")
     }
 
     /// `pub-*.r2.dev` is CF 1010 / 403 for matterya-sparks — never hand to AVPlayer/ImageCache.
