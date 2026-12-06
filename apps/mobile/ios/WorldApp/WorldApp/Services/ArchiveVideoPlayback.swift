@@ -2592,6 +2592,27 @@ final class ArchiveVideoPlayerController: UIViewController {
                     SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
                     return
                 }
+                // Autoplay still missing warm: one more deep wait before cold.
+                // Feed Hubs instant film cold-mounts as black until settle/play.
+                SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                if let retry = await SparkWarmPool.shared.claimWhenReady(
+                    postID: postID,
+                    sourceURL: url,
+                    timeout: 2.5
+                ) {
+                    guard !Task.isCancelled else {
+                        SparkWarmPool.shared.park(postID: postID, player: retry)
+                        return
+                    }
+                    self.installClaimedPlayerSync(
+                        retry,
+                        original: url,
+                        muted: muted,
+                        startTime: startTime,
+                        autoplay: autoplay
+                    )
+                    return
+                }
                 SparkWarmPool.shared.markInUse(postID: postID)
             }
             // Hubs long-form: resolve via /v1/playback (Bunny CDN probe → signed R2 on miss).

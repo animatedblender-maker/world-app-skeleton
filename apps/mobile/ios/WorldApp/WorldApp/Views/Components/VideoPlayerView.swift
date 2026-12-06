@@ -233,10 +233,11 @@ struct VideoPlayerView: View {
                 await loadLightPathTranscriptIfNeeded()
             }
             .task(id: "\(postID ?? url.absoluteString)-warm-claim") {
-                // Inactive Sparks/Feed: keep trying claim until preroll lands —
-                // ensurePlayer bails without cold-start so we must retry.
-                guard preloadsWhenInactive, let postID else { return }
-                for _ in 0..<60 {
+                // Feed instant film + inactive Sparks: never cold-start — retry claim
+                // until preroll lands (ensurePlayer returns early without a player).
+                guard let postID else { return }
+                guard preloadsWhenInactive || feedInstantFilm else { return }
+                for _ in 0..<80 {
                     if player != nil { return }
                     if SparkWarmPool.shared.isReadyAtStart(postID: postID)
                         || SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
@@ -1252,6 +1253,14 @@ struct VideoPlayerView: View {
             if !installedClaim {
                 // Inactive preload: never cold-start — wait for warm next tick.
                 if !liveGate.isActive, preloadsWhenInactive {
+                    if let postID {
+                        SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                    }
+                    return
+                }
+                // Home Feed instant film: never cold-mount an empty AVPlayerLayer
+                // (opacity 1 over videoVoid = black until settle/play). Keep warming.
+                if feedInstantFilm {
                     if let postID {
                         SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
                     }
@@ -3131,7 +3140,8 @@ struct InFrameVideoPlayer: View {
             deactivateTask = nil
             let wasOff = !playGate
             playGate = true
-            // Enter-frame: await warm claim before allowing cold mount (black-until-stop fix).
+            // Enter-frame: mount only a prerolled warm player. Cold mount on
+            // instant-film Feed = black layer until settle/play — never allow it.
             if wasOff, FeedVideoFocus.shared.allowsFeedAVWarm {
                 preloadGate = true
                 playGateAllowCold = false
@@ -3144,18 +3154,31 @@ struct InFrameVideoPlayer: View {
                     } else {
                         SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
                         Task { @MainActor in
-                            await SparkWarmPool.shared.awaitReady(postIDs: [postID], timeout: 1.8)
+                            // Poll until warm lands — do not flip playGateAllowCold on Feed.
+                            let timeout: TimeInterval = showsPosterUnderlay ? 1.8 : 4.0
+                            await SparkWarmPool.shared.awaitReady(postIDs: [postID], timeout: timeout)
                             guard playGate else { return }
                             if SparkWarmPool.shared.isReadyAtStart(postID: postID) {
                                 warmFirstFrameReady = true
                                 framesReady = true
-                            } else {
-                                // Must show something — cold only after wait.
+                            } else if showsPosterUnderlay {
                                 playGateAllowCold = true
+                            } else {
+                                // Instant film: keep polling; never cold-black.
+                                for _ in 0..<40 {
+                                    guard playGate else { return }
+                                    if SparkWarmPool.shared.isReadyAtStart(postID: postID) {
+                                        warmFirstFrameReady = true
+                                        framesReady = true
+                                        return
+                                    }
+                                    SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                                    try? await Task.sleep(nanoseconds: 50_000_000)
+                                }
                             }
                         }
                     }
-                } else if !showsPosterUnderlay {
+                } else if showsPosterUnderlay {
                     playGateAllowCold = true
                 }
                 if !isMuted {

@@ -852,9 +852,10 @@ final class SparkWarmPool {
         return item.status == .readyToPlay || player.status == .readyToPlay
     }
 
-    /// After attaching a paused warm player to `AVPlayerLayer`, re-preroll so the
-    /// layer shows frame 0 while still paused. Pool preroll happens *before* layer
-    /// attach; without this, Feed stays black until the user stops and `play()` runs.
+    /// After attaching a paused warm player to `AVPlayerLayer`, force frame 0 onto
+    /// the layer while staying muted. Pool preroll runs *before* layer attach;
+    /// `preroll` alone often leaves Feed black until settle/`play()`. A one-frame
+    /// muted play pulse is what actually paints AVPlayerLayer on current iOS.
     static func forcePausedLayerPaint(_ player: AVPlayer) {
         guard player.rate < 0.01 else { return }
         guard player.currentItem?.status == .readyToPlay || player.status == .readyToPlay else {
@@ -862,15 +863,20 @@ final class SparkWarmPool {
         }
         player.isMuted = true
         player.volume = 0
-        player.preroll(atRate: 1.0) { finished in
+        player.preroll(atRate: 1.0) { _ in
             DispatchQueue.main.async {
-                // Keep frozen — do not start audible play from a layer-paint pass.
                 guard player.rate < 0.05 else { return }
-                player.pause()
-                player.rate = 0
                 player.isMuted = true
                 player.volume = 0
-                _ = finished
+                // One-frame pulse — preroll buffers decode; play commits pixels to the layer.
+                player.play()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.032) {
+                    guard player.rate < 1.05 else { return }
+                    player.pause()
+                    player.rate = 0
+                    player.isMuted = true
+                    player.volume = 0
+                }
             }
         }
     }
