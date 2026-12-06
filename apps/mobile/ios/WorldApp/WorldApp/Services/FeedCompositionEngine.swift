@@ -290,14 +290,21 @@ enum FeedCompositionEngine {
             let writtenStreak = recent.filter {
                 PlayPlatformBridge.isWrittenHomePost($0.post)
             }.count
+            let imageStreak = recent.filter { PlayPlatformBridge.isHomeImageCard($0.post) }.count
             let mediaStreak = sparkStreak + hubStreak
             let isHub = PlayPlatformBridge.isHubFeedCardVideo(c.post)
                 || PlayPlatformBridge.isHubOriginShare(c.post)
             let isSpark = PlayPlatformBridge.isSparkFeedCard(c.post) || c.post.isReel
             let isWritten = PlayPlatformBridge.isWrittenHomePost(c.post)
+            let isImage = PlayPlatformBridge.isHomeImageCard(c.post)
             if isHub, sparkStreak >= 3 { s += 2.8 }
             if isSpark, hubStreak >= 2 { s += 1.2 }
             if isSpark, sparkStreak >= 3 { s -= 1.4 }
+            // Break photo piles — consecutive / head image streaks lose hard.
+            if isImage, imageStreak >= 1 { s -= 4.5 }
+            if isImage, imageStreak >= 2 { s -= 6.0 }
+            if isImage, selected.count < 8, imageStreak >= 1 { s -= 3.0 }
+            if (isSpark || isHub), imageStreak >= 2 { s += 2.4 }
             // Rare pull after a long media streak (~50) — never a written pile at the head.
             if isWritten, mediaStreak >= 50, writtenStreak == 0 { s += 1.0 }
             if isWritten, writtenStreak >= 1 { s -= 3.0 }

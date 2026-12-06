@@ -914,8 +914,9 @@ final class HomeFeedStore {
         }
     }
 
-    /// Variety weave: ShortForm Sparks appear often between hubs/images/TikTok —
+    /// Variety weave: ShortForm / Hubs / TikTok / image / text —
     /// never stack the same family back-to-back when alternatives exist.
+    /// Images are spaced hard at the head so login/cache paint never opens on a photo pile.
     private static func weaveWrittenAmongMedia(_ posts: [CountryPost]) -> [CountryPost] {
         guard posts.count > 1 else { return posts }
         var shortform: [CountryPost] = []
@@ -933,10 +934,13 @@ final class HomeFeedStore {
             }
         }
 
-        // Prefer ShortForm twice as often as TikTok in the rotation.
-        let rotation: [HomeFeedKind] = [
-            .shortform, .hub, .image, .shortform, .tiktok, .hub, .image,
-        ]
+        let hasNonImage =
+            !shortform.isEmpty || !tiktok.isEmpty || !hub.isEmpty || !text.isEmpty
+        // Video-first rotation; image at most every 4th slot when other kinds exist.
+        let rotation: [HomeFeedKind] = hasNonImage
+            ? [.shortform, .hub, .tiktok, .image, .shortform, .hub, .tiktok, .text]
+            : [.image, .text]
+
         var queues: [HomeFeedKind: [CountryPost]] = [
             .shortform: shortform,
             .tiktok: tiktok,
@@ -949,6 +953,10 @@ final class HomeFeedStore {
         var rot = 0
         var guardCount = 0
         var prev: HomeFeedKind?
+        var imagesInHead = 0
+        let headCap = 12
+        /// At most 2 photos in the first 12 cards when video/hub inventory exists.
+        let maxImagesInHead = hasNonImage ? 2 : headCap
 
         func take(_ kind: HomeFeedKind) -> CountryPost? {
             guard var q = queues[kind], !q.isEmpty else { return nil }
@@ -957,34 +965,45 @@ final class HomeFeedStore {
             return post
         }
 
-        while out.count < posts.count, guardCount < posts.count * 8 {
+        func canTakeImage() -> Bool {
+            if out.count < headCap, imagesInHead >= maxImagesInHead { return false }
+            if prev == .image, hasNonImage { return false }
+            return true
+        }
+
+        while out.count < posts.count, guardCount < posts.count * 10 {
             guardCount += 1
             let prefer = rotation[rot % rotation.count]
             rot += 1
             var picked: CountryPost?
-            if prefer != prev {
+            if prefer != prev, prefer != .image || canTakeImage() {
                 picked = take(prefer)
             }
             if picked == nil {
-                for kind in [HomeFeedKind.shortform, .hub, .image, .tiktok, .text] where kind != prev {
+                let order: [HomeFeedKind] = [.shortform, .hub, .tiktok, .text, .image]
+                for kind in order where kind != prev {
+                    if kind == .image, !canTakeImage() { continue }
                     if let p = take(kind) {
                         picked = p
-                        prev = kind
                         break
                     }
                 }
             }
             if picked == nil {
-                for kind in [HomeFeedKind.shortform, .hub, .image, .tiktok, .text] {
+                // Exhaustion: allow same-kind / image overflow only when nothing else left.
+                for kind in [HomeFeedKind.shortform, .hub, .tiktok, .text, .image] {
                     if let p = take(kind) {
                         picked = p
-                        prev = kind
                         break
                     }
                 }
             }
             guard let post = picked else { break }
-            prev = HomeFeedKind.classify(post)
+            let kind = HomeFeedKind.classify(post)
+            if kind == .image, out.count < headCap {
+                imagesInHead += 1
+            }
+            prev = kind
             out.append(post)
         }
         return out.isEmpty ? posts : out
@@ -1030,7 +1049,9 @@ final class HomeFeedStore {
                     clean.excludingMoments().forHomeFeed()
                 )
                 let ranked = await rankForSessionAsync(filtered)
-                applyPosts(ranked, replace: true, sessionId: feedSessionId, alreadyRanked: true)
+                // Always variety-weave — raw cache/rank stacks image posts at the head after login.
+                let woven = Self.weaveWrittenAmongMedia(ranked)
+                applyPosts(woven, replace: true, sessionId: feedSessionId, alreadyRanked: true)
                 isBootstrapping = false
                 didPaint = true
                 // Thumbs only until autoplay unlock — AV/Frame0 under splash freezes + ghost audio.
@@ -1769,7 +1790,9 @@ final class HomeFeedStore {
         let ranked = alreadyRanked ? next : rankForSessionSync(next)
         // Stable unique by id — duplicate keys crash Dictionary(uniqueKeysWithValues) on rank/open.
         var seen = Set<String>()
-        let ordered = ranked.filter { seen.insert($0.id).inserted }
+        let unique = ranked.filter { seen.insert($0.id).inserted }
+        // Always interleave media kinds — never leave a scored image pile at the head.
+        let ordered = Self.weaveWrittenAmongMedia(unique)
         let pinned = withOfficialWelcomePinned(ordered)
         var t = Transaction()
         t.disablesAnimations = true
