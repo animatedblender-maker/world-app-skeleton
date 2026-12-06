@@ -455,6 +455,10 @@ async function main() {
     while (idx < keys.length) {
       const i = idx++;
       const key = keys[i];
+      // LongForm hubs are large — log start so the UI does not look "stuck at 0".
+      if (i < 8 || i % 25 === 0) {
+        console.log(`[bunny] start ${i + 1}/${keys.length} ${key}`);
+      }
       const result = await syncWithRetries(key);
       if (result.ok && result.skipped) {
         skip += 1;

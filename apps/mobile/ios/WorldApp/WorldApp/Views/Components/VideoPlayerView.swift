@@ -318,8 +318,9 @@ struct VideoPlayerView: View {
             )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
-                // Fully hide AV until paint proof — 0.01 still peeked as a black blink on enter-frame.
-                .opacity(shouldShowPosterCover ? 0 : 1)
+                // Feed instant film: always show the layer (warm claim already has pixels).
+                // Poster surfaces still hide AV until paint proof.
+                .opacity(feedInstantFilm ? 1 : (shouldShowPosterCover ? 0 : 1))
                 .contentShape(Rectangle())
                 .onTapGesture {
                     guard showsControls else { return }
@@ -559,6 +560,12 @@ struct VideoPlayerView: View {
         loops && !sharesFeedMute
     }
 
+    /// Home Feed instant film (657): no poster URL + feed mute share — never opacity-0
+    /// the AV layer over `Theme.videoVoid` (that was the black flash before first frame).
+    private var feedInstantFilm: Bool {
+        sharesFeedMute && loops && posterURL == nil
+    }
+
     /// Home Feed embeds: void under film — snap reveal like the old R2/slug path once warm.
     /// The long 0.12s + 64ms guard made every enter-frame wait on black even after preroll.
     private var feedSnapReveal: Bool {
@@ -580,9 +587,9 @@ struct VideoPlayerView: View {
     private func warmClaimIsPrerolled(_ player: AVPlayer, alreadyAtStart: Bool) -> Bool {
         guard alreadyAtStart else { return false }
         guard let item = player.currentItem, item.status == .readyToPlay else { return false }
-        // Sparks fullscreen: readyToPlay at t≈0 is enough — presentationSize often
-        // arrives a beat later and used to leave a black cover on an already-decoded claim.
-        if sparksSnapReveal { return true }
+        // Sparks + Feed instant film: readyToPlay at t≈0 is enough — waiting on
+        // presentationSize left a black void on already-decoded warm claims.
+        if sparksSnapReveal || feedInstantFilm { return true }
         let size = item.presentationSize
         if size.width > 2, size.height > 2 { return true }
         return item.isPlaybackLikelyToKeepUp
@@ -824,7 +831,13 @@ struct VideoPlayerView: View {
             SparkWarmPool.shared.shouldContinueFromCurrentTime(postID: $0)
                 || appState.shouldContinuePlayback(for: $0)
         } ?? false)
-        showPosterCover = !handoffContinue
+        // Feed instant film: never start covered — opacity gate was the black flash.
+        let warmReady = postID.map { SparkWarmPool.shared.isReadyAtStart(postID: $0) } ?? false
+        showPosterCover = feedInstantFilm ? false : !handoffContinue
+        if feedInstantFilm, !warmReady {
+            // Cold feed cell: cover stays down (opacity 1 on layer); InFrame spinner owns wait.
+            showPosterCover = false
+        }
         // Inactive mount with an existing painted player: keep the frozen frame, never Frame-0 poster.
         if !isActive, let player, playerHasPaintedFrames(player) {
             showPosterCover = false
@@ -2799,13 +2812,8 @@ struct InFrameVideoPlayer: View {
                     posterFloor
                         .allowsHitTesting(false)
                 }
-                // Instant-film cold miss: intentional spinner on void (not empty broken black).
-                if !showsPosterUnderlay, !framesReady, playGate {
-                    ProgressView()
-                        .tint(.white.opacity(0.55))
-                        .scaleEffect(0.95)
-                        .allowsHitTesting(false)
-                }
+                // Instant-film cold miss: no spinner-on-void (read as "broken black").
+                // Warm path paints film; cold path keeps the matte floor only.
             } else if showsPosterUnderlay {
                 posterFloor
             }
