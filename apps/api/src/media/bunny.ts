@@ -174,13 +174,57 @@ export async function bunnyObjectExists(key: string): Promise<boolean> {
 }
 
 /**
+ * Authoritative check for what AVPlayer will hit: HTTP HEAD on the public CDN URL.
+ * S3 HeadObject / presentCache can disagree with pull-zone 404s (stale markBunnyPresent),
+ * which made `/v1/playback` return dead `media.matterya.com` URLs → Hubs "Can't play".
+ */
+export async function bunnyCdnReachable(key: string): Promise<boolean> {
+  const clean = key.replace(/^\/+/, '').trim();
+  const url = bunnyPublicUrl(clean);
+  if (!clean || !url) return false;
+  try {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 900);
+    const res = await fetch(url, {
+      method: 'HEAD',
+      redirect: 'follow',
+      signal: ac.signal,
+    });
+    clearTimeout(timer);
+    if (res.status === 200 || res.status === 206) {
+      cacheSet(clean, true);
+      return true;
+    }
+    // Missing / forbidden on the edge — never hand this URL to clients.
+    if (res.status === 404 || res.status === 403 || res.status === 410) {
+      cacheSet(clean, false);
+      return false;
+    }
+    // HEAD not allowed / odd status — fall back to S3 HeadObject.
+    return bunnyObjectExists(clean);
+  } catch {
+    cacheSet(clean, false);
+    return false;
+  }
+}
+
+/**
  * Prefer Bunny CDN when the object is already synced; else null (caller falls back to R2).
  * Does not upload — sync is a separate CLI / hot path.
+ * @param verifyCdn When true (playback path), HTTP-HEAD the public CDN URL so stale
+ *   S3 presentCache cannot return a 404 URL to Hubs/AVPlayer.
  */
-export async function resolveBunnyPlayUrlForKey(key: string): Promise<string | null> {
+export async function resolveBunnyPlayUrlForKey(
+  key: string,
+  opts?: { verifyCdn?: boolean }
+): Promise<string | null> {
   const clean = key.replace(/^\/+/, '').trim();
   if (!clean || !bunnyMediaBase()) return null;
-  if (!(await bunnyObjectExists(clean))) return null;
+  if (opts?.verifyCdn) {
+    if (!(await bunnyCdnReachable(clean))) return null;
+  } else if (!(await bunnyObjectExists(clean))) {
+    return null;
+  }
   return bunnyPublicUrl(clean);
 }
 

@@ -135,12 +135,15 @@ export async function resolvePlayUrlForKey(
     if (bunnyMediaBase() && prefersBunnyHotPath(clean)) {
       if (opts?.probeBunny) {
         const { resolveBunnyPlayUrlForKey } = await import('./bunny.js');
-        const bunnyUrl = await resolveBunnyPlayUrlForKey(clean);
+        // verifyCdn: pull-zone HEAD — S3 presentCache alone returned dead LongForm URLs.
+        const bunnyUrl = await resolveBunnyPlayUrlForKey(clean, { verifyCdn: true });
         if (bunnyUrl) {
           const now = Date.now();
           urlCache.set(clean, { url: bunnyUrl, staleAt: now + 30 * 60 * 1000 });
           return bunnyUrl;
         }
+        // Drop any optimistic Bunny entry so the next resolve does not reuse a 404 host.
+        urlCache.delete(clean);
         // Miss / timeout → fall through to signed R2 (do not return 404 CDN).
       } else {
         const bunnyUrl = bunnyPublicUrl(clean);

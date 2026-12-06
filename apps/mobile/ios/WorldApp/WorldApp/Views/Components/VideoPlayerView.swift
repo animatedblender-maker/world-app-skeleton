@@ -1696,13 +1696,14 @@ struct VideoPlayerView: View {
         player = nil
         loadFailed = false
 
-        // Pass 1: invalidate cache + force API playbackMedia (permanent object, new link).
+        // Pass 1: invalidate cache + force API playbackMedia (Bunny miss → signed R2).
         if playbackRecoveryPasses == 1 {
             didRetryWithPublicURL = true
             if let postID {
                 await R2PlaybackResolver.shared.invalidate(postID: postID)
                 if let live = await R2PlaybackResolver.shared.playURL(postID: postID, fallback: nil),
-                   !MediaURLResolver.isBlockedR2PublicURL(live) {
+                   !MediaURLResolver.isBlockedR2PublicURL(live),
+                   live.absoluteString != failedURL.absoluteString {
                     configuredURL = live
                     installPlayer(using: MediaPlaybackConfiguration(url: live, headers: nil))
                     return

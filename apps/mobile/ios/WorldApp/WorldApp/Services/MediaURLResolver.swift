@@ -378,10 +378,21 @@ enum MediaURLResolver {
             return MediaPlaybackConfiguration(url: url, headers: nil)
         }
 
-        // Bunny CDN: play direct (Sparks-smooth). Proactive /v1/playback on every warm
-        // added a round-trip and made Feed lag behind Sparks. Unsynced 404s recover via
-        // SparkWarmPool retry + VideoPlayerView handlePlaybackFailure → signed R2.
+        // Bunny CDN: ShortForm/TikTok play direct (Sparks-smooth). LongForm/Hubs often
+        // still missing on Bunny after opt-in — live-resolve so /v1/playback can fall
+        // back to signed R2 instead of AV "Can't play this video".
         if looksLikeBunnyCDNURL(url) {
+            let hubsPlaybackID =
+                postID.map { id -> String? in
+                    if id.hasPrefix("masq:") || id.hasPrefix("anon:") { return nil }
+                    return id
+                } ?? nil
+            if isLongFormPlaybackURL(url), let hubsPlaybackID, !hubsPlaybackID.isEmpty {
+                if let live = await R2PlaybackResolver.shared.playURL(postID: hubsPlaybackID, fallback: nil),
+                   !isBlockedR2PublicURL(live) {
+                    return MediaPlaybackConfiguration(url: live, headers: nil)
+                }
+            }
             return MediaPlaybackConfiguration(url: url, headers: nil)
         }
 

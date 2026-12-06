@@ -2570,12 +2570,22 @@ final class ArchiveVideoPlayerController: UIViewController {
         spinner.stopAnimating()
         loadTask = Task { [weak self] in
             guard let self else { return }
-            // Hubs R2 long-form: resolve via /v1/playback (fresh signed). Raw shelf URLs are
-            // often pub-*.r2.dev (CF 1010) or expired embeds — that yields AVPlayer permission errors.
+            // Hubs long-form: resolve via /v1/playback (Bunny CDN probe → signed R2 on miss).
+            // Optimistic media.matterya.com URLs 404 when LongForm is not synced yet —
+            // playing them direct caused "Can't play this video / permission…".
             var playURL: URL
-            if MediaURLResolver.looksLikeR2HostedURL(url), let postID = self.postID, !postID.isEmpty {
-                let config = await MediaURLResolver.playbackConfiguration(for: url, postID: postID)
-                playURL = config.url
+            let needsLiveResolve =
+                MediaURLResolver.looksLikeR2HostedURL(url)
+                || MediaURLResolver.looksLikeBunnyCDNURL(url)
+            if needsLiveResolve, let postID = self.postID, !postID.isEmpty {
+                await R2PlaybackResolver.shared.invalidate(postID: postID)
+                if let live = await R2PlaybackResolver.shared.playURL(postID: postID, fallback: nil),
+                   !MediaURLResolver.isBlockedR2PublicURL(live) {
+                    playURL = live
+                } else {
+                    let config = await MediaURLResolver.playbackConfiguration(for: url, postID: postID)
+                    playURL = config.url
+                }
                 // Never hand banned pub-*.r2.dev to AVPlayer — force another live resolve.
                 if MediaURLResolver.isBlockedR2PublicURL(playURL) {
                     await R2PlaybackResolver.shared.invalidate(postID: postID)
@@ -3259,20 +3269,25 @@ final class ArchiveVideoPlayerController: UIViewController {
         muted: Bool,
         startTime: Double
     ) async {
-        // One retry: R2 → /v1/playback; archive → CDN flip.
+        // One retry: Bunny/R2 → /v1/playback (CDN miss → signed R2); archive → CDN flip.
         if !didRetry {
             didRetry = true
             let looksR2 = MediaURLResolver.looksLikeR2HostedURL(original)
                 || MediaURLResolver.looksLikeR2HostedURL(attempted)
                 || MediaURLResolver.isBlockedR2PublicURL(attempted)
+            let looksBunny = MediaURLResolver.looksLikeBunnyCDNURL(original)
+                || MediaURLResolver.looksLikeBunnyCDNURL(attempted)
             let permissionDenied = message.localizedCaseInsensitiveContains("permission")
-            if (looksR2 || permissionDenied), let postID, !postID.isEmpty {
+                || message.localizedCaseInsensitiveContains("not found")
+                || message.localizedCaseInsensitiveContains("404")
+                || message.localizedCaseInsensitiveContains("unavailable")
+            if (looksR2 || looksBunny || permissionDenied), let postID, !postID.isEmpty {
                 await R2PlaybackResolver.shared.invalidate(postID: postID)
                 if let live = await R2PlaybackResolver.shared.playURL(postID: postID, fallback: nil),
                    !MediaURLResolver.isBlockedR2PublicURL(live),
                    live.absoluteString != attempted.absoluteString {
                     #if DEBUG
-                    print("[ArchiveVideo] R2 playback retry \(attempted.host ?? "") → \(live.host ?? "")")
+                    print("[ArchiveVideo] playback retry \(attempted.host ?? "") → \(live.host ?? "")")
                     #endif
                     await installPlayer(url: live, original: original, muted: muted, startTime: startTime)
                     return
