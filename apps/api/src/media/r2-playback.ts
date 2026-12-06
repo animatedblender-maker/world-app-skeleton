@@ -97,14 +97,16 @@ export function bunnyHotPathEnabled(): boolean {
 }
 
 /**
- * Hot Bunny paths: ShortForm/* and country-root TikTok `<Country>/<id>/video.mp4`.
- * LongForm + Posts stay on signed R2 until their waves finish / API opts in.
+ * Hot Bunny paths: ShortForm/*, LongForm/* (Hubs), and country-root TikTok
+ * `<Country>/<id>/video.mp4`. Posts stay on signed R2 until that wave opts in.
+ * Feed is optimistic (no Bunny HEAD). `/v1/playback` probes → signed R2 on miss.
  */
 export function prefersBunnyHotPath(key: string): boolean {
   if (!bunnyHotPathEnabled()) return false;
   const clean = key.replace(/^\/+/, '').trim();
   if (!clean) return false;
   if (/^ShortForm\//i.test(clean)) return true;
+  if (/^LongForm\//i.test(clean)) return true;
   const parts = clean.split('/');
   if (parts.length !== 3) return false;
   if (!/^video\.mp4$/i.test(parts[2] || '')) return false;
@@ -127,9 +129,8 @@ export async function resolvePlayUrlForKey(
   const clean = key.replace(/^\/+/, '').trim();
   if (!clean) return null;
 
-  // Hot delivery: Bunny for ShortForm + country-root TikTok.
+  // Hot delivery: Bunny for ShortForm + LongForm (Hubs) + country-root TikTok.
   // Feed stays optimistic (no HEAD). /v1/playback probes → R2 on miss.
-  // LongForm stays on signed R2 until the overnight LongForm sync finishes.
   try {
     if (bunnyMediaBase() && prefersBunnyHotPath(clean)) {
       if (opts?.probeBunny) {
