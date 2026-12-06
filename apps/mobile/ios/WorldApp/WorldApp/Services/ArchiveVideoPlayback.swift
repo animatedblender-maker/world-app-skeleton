@@ -2562,14 +2562,38 @@ final class ArchiveVideoPlayerController: UIViewController {
             installClaimedPlayerSync(claimed, original: url, muted: muted, startTime: startTime, autoplay: autoplay)
             return
         }
-        if let postID {
-            SparkWarmPool.shared.markInUse(postID: postID)
-        }
 
         // Never spin on Sparks swipe — poster stays until first frame.
         spinner.stopAnimating()
         loadTask = Task { [weak self] in
             guard let self else { return }
+            // Await warm claim before cold resolve — markInUse-first raced preroll off.
+            if let postID = self.postID, !postID.isEmpty {
+                if let ready = await SparkWarmPool.shared.claimWhenReady(
+                    postID: postID,
+                    sourceURL: url,
+                    timeout: autoplay ? 1.6 : 2.2
+                ) {
+                    guard !Task.isCancelled else {
+                        SparkWarmPool.shared.park(postID: postID, player: ready)
+                        return
+                    }
+                    self.installClaimedPlayerSync(
+                        ready,
+                        original: url,
+                        muted: muted,
+                        startTime: startTime,
+                        autoplay: autoplay
+                    )
+                    return
+                }
+                // Inactive preload: keep waiting for warm — do not cold-black the layer.
+                if !autoplay {
+                    SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                    return
+                }
+                SparkWarmPool.shared.markInUse(postID: postID)
+            }
             // Hubs long-form: resolve via /v1/playback (Bunny CDN probe → signed R2 on miss).
             // Optimistic media.matterya.com URLs 404 when LongForm is not synced yet —
             // playing them direct caused "Can't play this video / permission…".

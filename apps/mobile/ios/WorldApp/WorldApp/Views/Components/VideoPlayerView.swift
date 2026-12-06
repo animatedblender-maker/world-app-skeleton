@@ -232,6 +232,22 @@ struct VideoPlayerView: View {
                 guard captionsAvailable else { return }
                 await loadLightPathTranscriptIfNeeded()
             }
+            .task(id: "\(postID ?? url.absoluteString)-warm-claim") {
+                // Inactive Sparks/Feed: keep trying claim until preroll lands —
+                // ensurePlayer bails without cold-start so we must retry.
+                guard preloadsWhenInactive, let postID else { return }
+                for _ in 0..<60 {
+                    if player != nil { return }
+                    if SparkWarmPool.shared.isReadyAtStart(postID: postID)
+                        || SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
+                        await ensurePlayer(forceRebuild: false)
+                        if player != nil { return }
+                    } else if FeedVideoFocus.shared.allowsFeedAVWarm || !sharesFeedMute {
+                        SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                    }
+                    try? await Task.sleep(nanoseconds: 50_000_000)
+                }
+            }
             .onChange(of: currentSeconds) { _, seconds in
                 refreshLightPathCaption(at: seconds)
             }
@@ -1211,13 +1227,36 @@ struct VideoPlayerView: View {
 
         if player == nil {
             loadFailed = false
-            // Instagram-speed: claim warm-pool by postID (or any continuing handoff id).
+            // Always prefer a prerolled warm claim. Cold install used to markInUse
+            // first and block the warm → black void until the user stopped / play().
             var installedClaim = false
             if let claimed = claimHandoffPlayer() {
                 installClaimedPlayer(claimed)
                 installedClaim = true
             }
+            if !installedClaim, let postID {
+                if let claimed = await SparkWarmPool.shared.claimWhenReady(
+                    postID: postID,
+                    sourceURL: url,
+                    timeout: liveGate.isActive ? 1.6 : 2.2
+                ) {
+                    // Still on this page after await?
+                    guard liveGate.isActive || preloadsWhenInactive else {
+                        SparkWarmPool.shared.park(postID: postID, player: claimed)
+                        return
+                    }
+                    installClaimedPlayer(claimed)
+                    installedClaim = true
+                }
+            }
             if !installedClaim {
+                // Inactive preload: never cold-start — wait for warm next tick.
+                if !liveGate.isActive, preloadsWhenInactive {
+                    if let postID {
+                        SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                    }
+                    return
+                }
                 if let postID { SparkWarmPool.shared.markInUse(postID: postID) }
                 // Play direct when URL is still valid. API re-sign only if near/past expiry.
                 let configuration = await MediaURLResolver.playbackConfiguration(
@@ -2593,6 +2632,8 @@ struct InFrameVideoPlayer: View {
     @State private var framesReady = false
     /// Warm pool holds a decoded t≈0 frame for this post — safe to mount instant film.
     @State private var warmFirstFrameReady = false
+    /// After a short await, allow cold mount so focus is never stuck forever.
+    @State private var playGateAllowCold = false
     @State private var deactivateTask: Task<Void, Never>?
     @State private var lastReportedRatio: CGFloat = -1
 
@@ -2683,13 +2724,11 @@ struct InFrameVideoPlayer: View {
         if autoplaySurface == .home || autoplaySurface == .masquerade {
             guard FeedVideoFocus.shared.allowsFeedAVWarm else { return false }
         }
-        if playGate { return true }
-        guard preloadGate else { return false }
-        // Instant film: never mount a cold empty AVPlayerLayer while scrolling —
-        // that paints black until settle/play. Wait for warm first-frame (or mount
-        // when playGate opens even if still cold).
+        guard preloadGate || playGate else { return false }
+        // Instant film: mount only with a prerolled first frame. playGateAllowCold
+        // is a last resort after awaitReady timed out — never the default enter path.
         if !showsPosterUnderlay {
-            return warmFirstFrameReady
+            return warmFirstFrameReady || playGateAllowCold
         }
         return true
     }
@@ -2979,16 +3018,19 @@ struct InFrameVideoPlayer: View {
             preloadGate = false
             framesReady = false
             warmFirstFrameReady = false
+            playGateAllowCold = false
         }
         .onChange(of: url) { oldURL, newURL in
             // Signed URL refresh must not blank the Feed Hubs card mid-play.
             if MediaURLResolver.isSamePlaybackAsset(oldURL, newURL) { return }
             framesReady = false
             warmFirstFrameReady = false
+            playGateAllowCold = false
         }
         .onChange(of: postID) { _, _ in
             framesReady = false
             warmFirstFrameReady = false
+            playGateAllowCold = false
         }
         .onChange(of: appState.hubPlaybackPost?.id) { _, _ in
             // Continuous hubs owns media — hard-stop feed autoplay (mini or expanded).
@@ -3089,19 +3131,32 @@ struct InFrameVideoPlayer: View {
             deactivateTask = nil
             let wasOff = !playGate
             playGate = true
-            // 657: enter-frame warm + instant-film ready when pool already holds t≈0.
+            // Enter-frame: await warm claim before allowing cold mount (black-until-stop fix).
             if wasOff, FeedVideoFocus.shared.allowsFeedAVWarm {
+                preloadGate = true
+                playGateAllowCold = false
                 if let postID {
                     if SparkWarmPool.shared.isReadyAtStart(postID: postID) {
-                        preloadGate = true
                         warmFirstFrameReady = true
                         if !showsPosterUnderlay {
                             framesReady = true
                         }
-                    } else if SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
-                        preloadGate = true
+                    } else {
+                        SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                        Task { @MainActor in
+                            await SparkWarmPool.shared.awaitReady(postIDs: [postID], timeout: 1.8)
+                            guard playGate else { return }
+                            if SparkWarmPool.shared.isReadyAtStart(postID: postID) {
+                                warmFirstFrameReady = true
+                                framesReady = true
+                            } else {
+                                // Must show something — cold only after wait.
+                                playGateAllowCold = true
+                            }
+                        }
                     }
-                    SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                } else if !showsPosterUnderlay {
+                    playGateAllowCold = true
                 }
                 if !isMuted {
                     activatePlaybackAudioIfNeeded(unmuted: true)
@@ -3121,6 +3176,7 @@ struct InFrameVideoPlayer: View {
             preloadGate = false
             framesReady = false
             warmFirstFrameReady = false
+            playGateAllowCold = false
             return
         }
         // Focus lost — short hold, then pause (keep preloadGate + first frame if approaching).

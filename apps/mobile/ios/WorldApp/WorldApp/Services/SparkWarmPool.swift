@@ -1,16 +1,25 @@
 import AVFoundation
 import Foundation
 
-/// Keeps **nearby Sparks / feed / hubs videos** buffered so play is instant on focus.
+/// Shared Media Engine name — Feed + Sparks/Reels + Hubs all use one player pool.
+/// Do not invent a second preload system; handoff reuses the same `AVPlayer`.
+typealias ReelsPlayerManager = SparkWarmPool
+typealias SharedMediaEngine = SparkWarmPool
+
+/// # Shared Media Engine (Feed + Reels + Hubs)
 ///
-/// ## Sliding window (Instagram-class balanced)
-/// Focus + **~3 ahead** deep-prerolled; 2 concurrent warms; no behind buffer.
-/// On advance: overlap kept, new edge warmed, trailing edge evicted.
+/// One pool for Home Feed cards and Sparks/Reels. A video warmed on Feed is the same
+/// `AVPlayer` claimed when the user opens Reels (`parkLiveExportCandidates` → claim).
 ///
-/// Same policy for home-feed Sparks/Hubs cards and Hubs For you / Watch.
+/// Pipeline (Instagram-class):
+/// 1. Resolve Bunny CDN URL (R2 fallback via `/v1/playback` on miss)
+/// 2. Sliding-window warm **before** viewport (`prepareFeedWindow` / `preparePlayerWindow`)
+/// 3. Decode first frame via `preroll` — paused at t≈0 (no separate Frame0 image)
+/// 4. Mount / claim the **existing** player — never remount a ready buffer
+/// 5. On focus: `safePlayImmediately` — resume, do not recreate
 ///
-/// Cards **claim** a player when visible, and **park** it back (item intact) when they
-/// scroll away — scrolling back reclaims the same buffered player instead of cold-start.
+/// Cards **claim** when visible and **park** (item intact) when they leave — scroll-back
+/// and Feed→Reels reuse the same buffer.
 @MainActor
 final class SparkWarmPool {
     static let shared = SparkWarmPool()
@@ -517,6 +526,30 @@ final class SparkWarmPool {
     ///
     /// Important: only mark `inUse` on a **successful** claim. Marking it when the slot
     /// is missing blocked re-warm forever → “Video unavailable” for clips that worked before.
+    /// Wait for a deep warm to finish, then claim. Never mark in-use first —
+    /// that raced cold installs and blocked preroll (black until settle/play).
+    func claimWhenReady(
+        postID: String,
+        sourceURL: URL?,
+        timeout: TimeInterval = 1.8
+    ) async -> AVPlayer? {
+        if let hit = claim(postID: postID) { return hit }
+        guard !postID.isEmpty else { return nil }
+        // Do not start/await if another cell already owns this id.
+        if inUse.contains(postID), slots[postID] == nil { return nil }
+        if let sourceURL, !hasWarmOrInflight(postID: postID) {
+            await warm(postID: postID, sourceURL: sourceURL, deepPreroll: true)
+        } else if hasWarmOrInflight(postID: postID) {
+            await awaitReady(postIDs: [postID], timeout: timeout)
+        } else if let sourceURL {
+            await warm(postID: postID, sourceURL: sourceURL, deepPreroll: true)
+        }
+        if let hit = claim(postID: postID) { return hit }
+        // Last short wait — warm may still be in acquireWarmSlot queue.
+        await awaitReady(postIDs: [postID], timeout: min(0.6, timeout))
+        return claim(postID: postID)
+    }
+
     func claim(postID: String) -> AVPlayer? {
         guard let slot = slots.removeValue(forKey: postID) else {
             lastClaimWasContinuing = false
@@ -801,20 +834,22 @@ final class SparkWarmPool {
         slots[postID] != nil || warming.contains(postID)
     }
 
-    /// True when a parked (or in-use) player is asset-ready near t=0.
-    /// This is **not** paint proof — callers must still wait for rate + advanced time
-    /// before dropping a cover / unmuting (readyToPlay alone → audio on black).
+    /// True when a parked or claimed player is asset-ready (decoded / readyToPlay).
+    /// Never treat bare `inUse` as ready — cold installs used to markInUse with an empty
+    /// AVPlayer, which lied to Feed mount gates and painted black until settle/play.
+    /// This is **not** layer-paint proof — callers still forcePausedLayerPaint after attach.
     func isReadyAtStart(postID: String) -> Bool {
-        if inUse.contains(postID) { return true }
-        guard let slot = slots[postID] else { return false }
-        if slot.player.status == .failed || slot.player.currentItem?.status == .failed {
+        let player: AVPlayer?
+        if let claimed = claimedPlayers[postID] {
+            player = claimed
+        } else if let slot = slots[postID] {
+            player = slot.player
+        } else {
             return false
         }
-        let itemOK = slot.player.currentItem?.status == .readyToPlay
-            || slot.player.status == .readyToPlay
-        guard itemOK else { return false }
-        // Prefer head-of-clip warms; mid-clip parks still count as ready for handoff claim.
-        return true
+        guard let player, let item = player.currentItem else { return false }
+        if player.status == .failed || item.status == .failed { return false }
+        return item.status == .readyToPlay || player.status == .readyToPlay
     }
 
     /// After attaching a paused warm player to `AVPlayerLayer`, re-preroll so the
@@ -840,15 +875,16 @@ final class SparkWarmPool {
         }
     }
 
-    /// Block until the first few Sparks are warm at t=0 (or timeout).
-    /// Cuts the cold-start blink on the first swipes after open.
+    /// Block until parked/claimed players are asset-ready (or timeout).
+    /// Does not treat bare `inUse` as success — that raced cold black mounts.
     func awaitReady(postIDs: [String], timeout: TimeInterval = 1.8) async {
         guard !postIDs.isEmpty else { return }
         let deadline = Date().addingTimeInterval(timeout)
         for id in postIDs {
             while Date() < deadline {
                 if isReadyAtStart(postID: id) { break }
-                if inUse.contains(id) { break }
+                // Owned by another cell with no ready player yet — stop waiting this id.
+                if inUse.contains(id), claimedPlayers[id] == nil, slots[id] == nil { break }
                 try? await Task.sleep(nanoseconds: 40_000_000)
             }
         }
