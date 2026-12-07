@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import SwiftUI
 import UIKit
 
 /// Compatibility façade — Feed Media Plane owns the real sliding window.
@@ -50,6 +51,11 @@ final class FeedMediaPlane {
         monitor.start(queue: monitorQueue)
     }
 
+    /// UIScrollView velocity → warm direction (forward = later posts).
+    func setScrollDirectionForward(_ forward: Bool) {
+        lastDirection = forward ? .forward : .backward
+    }
+
     func seedHead(feed: [CountryPost]) {
         guard !feed.isEmpty else { return }
         lastFeedIDs = feed.map(\.id)
@@ -58,6 +64,13 @@ final class FeedMediaPlane {
         lastDirection = .forward
         Task { await FeedImageScheduler.shared.bumpGeneration() }
         runWindow(around: 0, feed: feed, fling: false)
+        // Hard-prime the first Instagram-sized band so open is never cold.
+        warmVideoBand(
+            feed: feed,
+            tipIndex: 0,
+            fling: false,
+            destinationFeedIndex: min(feed.count - 1, SparkWarmPool.MediaBudget.playerAheadFeed)
+        )
     }
 
     func noteVisible(
@@ -201,12 +214,26 @@ final class FeedMediaPlane {
             }
         }
 
-        // Video window — Instagram-class: background player pool ahead of the finger.
-        // Fast fling skips LazyVStack onAppear for intermediate cells, so warm must
-        // jump toward a predicted destination, not only the last appeared tip.
+        // Video window — ONE continuous keep-set from tip → destination.
+        // A second prepareFeedWindow used to EVICTthe tip pool (black until scroll-back).
         guard FeedVideoFocus.shared.allowsFeedAVWarm else { return }
+        warmVideoBand(feed: feed, tipIndex: idx, fling: fling, tight: tight)
+    }
+
+    /// Instagram-class: background AVPlayer pool with first-frame preroll ahead of finger.
+    /// `destinationFeedIndex` comes from UIScrollView willEndDragging when available.
+    func warmVideoBand(
+        feed: [CountryPost],
+        tipIndex: Int,
+        fling: Bool,
+        tight: Bool? = nil,
+        destinationFeedIndex: Int? = nil
+    ) {
+        guard FeedVideoFocus.shared.allowsFeedAVWarm else { return }
+        guard !feed.isEmpty else { return }
         let videos = HomeFeedStore.feedWarmVideoQueue(from: feed)
         guard !videos.isEmpty else { return }
+        let idx = min(max(0, tipIndex), feed.count - 1)
         let tip = feed[idx]
         let warmIdx =
             HomeFeedStore.feedWarmIndex(
@@ -215,55 +242,67 @@ final class FeedMediaPlane {
                 feedIndex: idx,
                 feed: feed
             ) ?? 0
+        let isTight = tight ?? (constrained || expensive)
         let dirForward = lastDirection == .forward
         let videoAhead = fling
             ? max(5, SparkWarmPool.MediaBudget.flingAhead)
-            : (tight ? max(3, SparkWarmPool.MediaBudget.playerAheadFeed) : SparkWarmPool.MediaBudget.playerAheadFeed)
+            : (isTight ? max(3, SparkWarmPool.MediaBudget.playerAheadFeed) : SparkWarmPool.MediaBudget.playerAheadFeed)
         let videoBehind = max(1, SparkWarmPool.MediaBudget.playerBehind)
 
-        // Destination predict: fling → warm around tip+jump (cells never appeared still get AV).
-        let jump = fling ? max(4, SparkWarmPool.MediaBudget.flingAhead) : 0
-        let predictedWarmIdx: Int = {
-            guard jump > 0 else { return warmIdx }
-            let dest = dirForward ? warmIdx + jump : warmIdx - jump
-            return min(max(0, dest), videos.count - 1)
-        }()
+        // Map optional feed-index destination → video-queue index.
+        var destWarm = warmIdx
+        if let destFeed = destinationFeedIndex, feed.indices.contains(destFeed) {
+            destWarm = HomeFeedStore.feedWarmIndex(
+                for: feed[destFeed],
+                in: videos,
+                feedIndex: destFeed,
+                feed: feed
+            ) ?? warmIdx
+        } else if fling {
+            let jump = max(4, SparkWarmPool.MediaBudget.flingAhead)
+            destWarm = dirForward
+                ? min(videos.count - 1, warmIdx + jump)
+                : max(0, warmIdx - jump)
+        }
+
+        // Single window anchored at tip, stretched to cover destination + ahead.
+        // Never call prepare twice — eviction would wipe the other half of the pool.
+        let spanAhead: Int
+        if destWarm >= warmIdx {
+            spanAhead = max(videoAhead, (destWarm - warmIdx) + videoAhead)
+        } else {
+            spanAhead = videoAhead
+        }
+        let spanBehind: Int
+        if destWarm < warmIdx {
+            spanBehind = max(videoBehind, (warmIdx - destWarm) + videoBehind)
+        } else {
+            spanBehind = videoBehind
+        }
 
         SparkWarmPool.shared.prepareFeedWindow(
             posts: videos,
             around: warmIdx,
-            ahead: videoAhead,
-            behind: videoBehind
+            ahead: spanAhead,
+            behind: spanBehind
         )
-        if predictedWarmIdx != warmIdx {
-            // Second window at the fling destination — same Shared Media Engine.
-            SparkWarmPool.shared.prepareFeedWindow(
-                posts: videos,
-                around: predictedWarmIdx,
-                ahead: max(3, videoAhead / 2),
-                behind: 1
-            )
-        }
 
-        // Deep-warm every clip from tip → destination (and a few past) so extreme
-        // flings still land on a decoded first frame.
-        let predictLo: Int
-        let predictHi: Int
-        if dirForward {
-            predictLo = warmIdx
-            predictHi = min(videos.count - 1, max(predictedWarmIdx, warmIdx) + videoAhead)
-        } else {
-            predictLo = max(0, min(predictedWarmIdx, warmIdx) - videoAhead)
-            predictHi = warmIdx
+        // Priority deep-warm: destination first, then neighbors toward the finger.
+        var priority: [Int] = [destWarm]
+        for step in 1...max(spanAhead, spanBehind) {
+            let a = destWarm + step
+            let b = destWarm - step
+            if videos.indices.contains(a) { priority.append(a) }
+            if videos.indices.contains(b) { priority.append(b) }
         }
-        if predictLo <= predictHi {
-            for vi in predictLo...predictHi {
-                let post = videos[vi]
-                guard !SparkWarmPool.shared.isReadyAtStart(postID: post.id),
-                      let url = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post)
-                else { continue }
-                SparkWarmPool.shared.warmSingle(postID: post.id, url: url, deep: true)
-            }
+        if !priority.contains(warmIdx) { priority.insert(warmIdx, at: 0) }
+
+        for vi in priority {
+            let post = videos[vi]
+            guard !SparkWarmPool.shared.isReadyAtStart(postID: post.id),
+                  let url = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post)
+            else { continue }
+            SparkWarmPool.shared.warmSingle(postID: post.id, url: url, deep: true)
         }
     }
 
@@ -294,5 +333,153 @@ final class FeedMediaPlane {
         if gallery.isEmpty { return [] }
         if fullGallery { return gallery }
         return gallery.first.map { [$0] } ?? []
+    }
+}
+
+// MARK: - UIScrollView warm bridge (Instagram willEndDragging for SwiftUI Feed)
+
+/// Finds the hosting `UIScrollView` and drives Shared Media Engine from real
+/// contentOffset + velocity + projected target — not LazyVStack onAppear.
+struct FeedScrollWarmBridge: UIViewRepresentable {
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView(frame: .zero)
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        DispatchQueue.main.async {
+            context.coordinator.attach(from: view)
+        }
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        if context.coordinator.scrollView == nil {
+            DispatchQueue.main.async {
+                context.coordinator.attach(from: uiView)
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, UIScrollViewDelegate {
+        weak var scrollView: UIScrollView?
+        private weak var forwarding: UIScrollViewDelegate?
+        private var attached = false
+
+        func attach(from anchor: UIView) {
+            guard !attached else { return }
+            guard let sv = Self.findScrollView(from: anchor) else {
+                // Hierarchy may not be ready — retry once.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                    self?.attach(from: anchor)
+                }
+                return
+            }
+            attached = true
+            scrollView = sv
+            forwarding = sv.delegate
+            sv.delegate = self
+        }
+
+        private static func findScrollView(from view: UIView) -> UIScrollView? {
+            var parent: UIView? = view.superview
+            while let p = parent {
+                if let sv = p as? UIScrollView { return sv }
+                for sub in p.subviews {
+                    if let sv = sub as? UIScrollView, sv.bounds.height > 120 {
+                        return sv
+                    }
+                }
+                parent = p.superview
+            }
+            // Walk up to window and search.
+            var root: UIView? = view
+            while let s = root?.superview { root = s }
+            return root.flatMap { deepestScrollView(in: $0) }
+        }
+
+        private static func deepestScrollView(in root: UIView) -> UIScrollView? {
+            var best: UIScrollView?
+            var stack: [UIView] = [root]
+            while let v = stack.popLast() {
+                if let sv = v as? UIScrollView,
+                   sv.bounds.height > 200,
+                   sv.contentSize.height > sv.bounds.height + 40 {
+                    if best == nil || sv.bounds.height > best!.bounds.height {
+                        best = sv
+                    }
+                }
+                stack.append(contentsOf: v.subviews)
+            }
+            return best
+        }
+
+        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+            ScrollBudget.noteScrollActivity(dragging: true)
+            forwarding?.scrollViewWillBeginDragging?(scrollView)
+        }
+
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            let vy = scrollView.panGestureRecognizer.velocity(in: scrollView).y
+            if scrollView.isDragging || scrollView.isDecelerating {
+                ScrollBudget.noteScrollActivity(velocityY: vy / 1000, dragging: scrollView.isDragging)
+                HomeFeedStore.shared.noteScrollWarm(
+                    offsetY: scrollView.contentOffset.y,
+                    velocityY: vy,
+                    targetY: nil
+                )
+            }
+            forwarding?.scrollViewDidScroll?(scrollView)
+        }
+
+        func scrollViewWillEndDragging(
+            _ scrollView: UIScrollView,
+            withVelocity velocity: CGPoint,
+            targetContentOffset: UnsafeMutablePointer<CGPoint>
+        ) {
+            // Same signal Sparks uses — warm the *landing* index before decelerate ends.
+            ScrollBudget.noteScrollActivity(velocityY: velocity.y, dragging: false)
+            let targetY = targetContentOffset.pointee.y
+            HomeFeedStore.shared.noteScrollWarm(
+                offsetY: scrollView.contentOffset.y,
+                velocityY: velocity.y,
+                targetY: targetY
+            )
+            forwarding?.scrollViewWillEndDragging?(
+                scrollView,
+                withVelocity: velocity,
+                targetContentOffset: targetContentOffset
+            )
+        }
+
+        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+            if !decelerate {
+                ScrollBudget.noteSettled()
+            }
+            forwarding?.scrollViewDidEndDragging?(scrollView, willDecelerate: decelerate)
+        }
+
+        func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+            ScrollBudget.noteSettled()
+            HomeFeedStore.shared.noteScrollWarm(
+                offsetY: scrollView.contentOffset.y,
+                velocityY: 0,
+                targetY: scrollView.contentOffset.y
+            )
+            forwarding?.scrollViewDidEndDecelerating?(scrollView)
+        }
+
+        // Forward remaining optional methods SwiftUI may rely on.
+        func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+            forwarding?.scrollViewDidEndScrollingAnimation?(scrollView)
+        }
+
+        func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+            forwarding?.scrollViewShouldScrollToTop?(scrollView) ?? true
+        }
+
+        func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
+            forwarding?.scrollViewDidScrollToTop?(scrollView)
+        }
     }
 }

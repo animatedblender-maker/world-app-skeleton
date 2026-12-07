@@ -93,6 +93,9 @@ final class HomeFeedStore {
     /// Most recent on-screen row — soft-merge must pin through here so the watched card never vanishes.
     private var lastVisiblePostID: String?
     private var lastVisibleIndex: Int = 0
+    /// EWMA card height — maps UIScrollView contentOffset → feed index (Instagram-style).
+    private var estimatedRowHeight: CGFloat = 520
+    private var lastScrollWarmAt: Date = .distantPast
     /// Last open's head IDs — demoted on the next fresh session so Feed isn't identical every launch.
     private static let lastHeadDefaultsKey = "home.feed.lastHeadIDs.v2"
     /// Canonical @matterya welcome post — pin once at top until the user has seen it.
@@ -1254,6 +1257,56 @@ final class HomeFeedStore {
         )
     }
 
+    /// UIScrollView-driven warm (real Instagram path) — independent of LazyVStack onAppear.
+    /// - Parameters:
+    ///   - offsetY: current contentOffset.y
+    ///   - velocityY: pan velocity (points/sec); negative = scrolling down/forward
+    ///   - targetY: projected end offset from willEndDragging (nil while dragging)
+    func noteScrollWarm(offsetY: CGFloat, velocityY: CGFloat, targetY: CGFloat?) {
+        let feed = displayedPosts
+        guard !feed.isEmpty else { return }
+        let rowH = max(220, estimatedRowHeight)
+        let tipFromOffset = min(feed.count - 1, max(0, Int(offsetY / rowH)))
+        // Prefer live tip from offset during fling — onAppear lags far behind.
+        if abs(tipFromOffset - lastVisibleIndex) >= 1 {
+            lastVisibleIndex = tipFromOffset
+            lastVisiblePostID = feed[tipFromOffset].id
+        }
+        let fling = abs(velocityY) > 250 || ScrollBudget.isFlinging
+        if velocityY < -80 {
+            // Finger flinging toward later posts.
+            FeedMediaPlane.shared.setScrollDirectionForward(true)
+        } else if velocityY > 80 {
+            FeedMediaPlane.shared.setScrollDirectionForward(false)
+        }
+
+        var destIndex: Int? = nil
+        if let targetY {
+            destIndex = min(feed.count - 1, max(0, Int(targetY / rowH)))
+        } else if fling {
+            // Project ~0.35s of travel while decelerating.
+            let projected = offsetY - velocityY * 0.35
+            destIndex = min(feed.count - 1, max(0, Int(projected / rowH)))
+        }
+
+        // Coalesce scroll-driven storms — still fire on big index jumps.
+        let now = Date()
+        let jumped = destIndex.map { abs($0 - lastVisibleIndex) >= 2 } ?? false
+        if !jumped, now.timeIntervalSince(lastScrollWarmAt) < 0.08 { return }
+        lastScrollWarmAt = now
+
+        FeedMediaPlane.shared.warmVideoBand(
+            feed: feed,
+            tipIndex: lastVisibleIndex,
+            fling: fling,
+            destinationFeedIndex: destIndex
+        )
+        if fling || (destIndex ?? 0) + 4 >= feed.count - 1 {
+            let tip = min(feed.count - 1, (destIndex ?? lastVisibleIndex) + 1)
+            FeedMediaPlane.shared.prepareNearTail(feed: feed, fromIndex: tip)
+        }
+    }
+
     func onRowAppear(post: CountryPost) {
         ScrollBudget.noteCellAppear()
         // Any row appear counts as engagement — late network must not remount the head.
@@ -1261,6 +1314,14 @@ final class HomeFeedStore {
         guard let index = displayedPosts.firstIndex(where: { $0.id == post.id }) else { return }
         lastVisiblePostID = post.id
         lastVisibleIndex = index
+        // Keep row-height estimate fresh so scroll→index mapping stays accurate.
+        let sparkLike = post.isReel || post.isSpark || PlayPlatformBridge.isSparkFeedCard(post)
+        let sampleH: CGFloat = sparkLike
+            ? FacebookMediaLayout.sparkFeedCardHeight()
+            : (PlayPlatformBridge.isHubFeedCardVideo(post)
+                ? FacebookMediaLayout.hubFeedVideoHeight()
+                : FacebookMediaLayout.dominantFeedVideoHeight())
+        estimatedRowHeight = estimatedRowHeight * 0.85 + (sampleH + 120) * 0.15
         // Once they scroll past the @matterya welcome, stop pinning it on later opens.
         if index > 0 {
             markOfficialWelcomeSeenIfNeeded(visiblePostID: post.id)

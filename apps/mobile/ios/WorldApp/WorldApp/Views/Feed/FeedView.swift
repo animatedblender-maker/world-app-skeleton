@@ -162,6 +162,12 @@ struct FeedView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
+                    // UIScrollView → Shared Media Engine (willEndDragging destination warm).
+                    FeedScrollWarmBridge()
+                        .frame(width: 0, height: 0)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+
                     Color.clear.frame(height: 1).id("feed-top")
 
                     // No poster rails on Feed (Sparks / Continue / New) — vertical film only.
