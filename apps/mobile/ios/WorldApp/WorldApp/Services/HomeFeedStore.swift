@@ -1241,6 +1241,19 @@ final class HomeFeedStore {
         rememberDisplayedHead()
     }
 
+    /// Settled scroll refill — Sparks DidEndDecelerating equivalent for SwiftUI Feed.
+    func refillMediaWindowAfterSettle() {
+        let feed = displayedPosts
+        guard !feed.isEmpty else { return }
+        let tip = min(max(0, lastVisibleIndex), feed.count - 1)
+        FeedMediaPlane.shared.noteVisible(
+            post: feed[tip],
+            index: tip,
+            feed: feed,
+            fling: false
+        )
+    }
+
     func onRowAppear(post: CountryPost) {
         ScrollBudget.noteCellAppear()
         // Any row appear counts as engagement — late network must not remount the head.

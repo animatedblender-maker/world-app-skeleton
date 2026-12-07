@@ -1,4 +1,3 @@
-import QuartzCore
 import SwiftUI
 import UIKit
 
@@ -160,7 +159,10 @@ final class SparksPagerViewController: UIViewController, UICollectionViewDataSou
     }()
 
     /// ProMotion / frame-timing sampler — independent of AV playback lifecycle.
-    private let frameProfiler = SparksFrameProfiler()
+    private let frameProfiler = SurfaceFrameProfiler(
+        metricName: "sparks_scroll_frame_ms",
+        surface: "sparks"
+    )
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -1032,77 +1034,7 @@ private final class SparksPageCell: UICollectionViewCell {
     }
 }
 
-// MARK: - ProMotion frame profiler (scroll FPS ≠ AV decode)
 
-/// Samples display-link frame timing while Sparks is visible. Reports p95 frame ms
-/// and estimated FPS via PerformanceTelemetry — readiness/scroll driven, not timeouts.
-@MainActor
-private final class SparksFrameProfiler {
-    private var link: CADisplayLink?
-    private var lastTimestamp: CFTimeInterval = 0
-    private var samples: [Double] = []
-    private let maxSamples = 240
-
-    func start(in screen: UIScreen) {
-        stopAndReport(flush: false)
-        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
-        if #available(iOS 15.0, *) {
-            // Prefer native refresh (60 / 120 Hz) — gesture/render independent of AV.
-            link.preferredFrameRateRange = CAFrameRateRange(
-                minimum: 30,
-                maximum: Float(screen.maximumFramesPerSecond),
-                preferred: Float(screen.maximumFramesPerSecond)
-            )
-        } else {
-            link.preferredFramesPerSecond = screen.maximumFramesPerSecond
-        }
-        link.add(to: .main, forMode: .common)
-        self.link = link
-        lastTimestamp = 0
-        samples.removeAll(keepingCapacity: true)
-    }
-
-    func stopAndReport(flush: Bool = true) {
-        link?.invalidate()
-        link = nil
-        guard flush, samples.count >= 12 else {
-            samples.removeAll(keepingCapacity: true)
-            return
-        }
-        let sorted = samples.sorted()
-        let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
-        let avg = samples.reduce(0, +) / Double(samples.count)
-        let fps = avg > 0.000_1 ? (1.0 / avg) : 0
-        let p95Ms = Int((p95 * 1000).rounded())
-        // Frame interval as durationMs — Grafana p50/p95 on sparks_scroll_frame_ms.
-        PerformanceTelemetry.record(
-            name: "sparks_scroll_frame_ms",
-            surface: "sparks",
-            durationMs: p95Ms,
-            ok: p95 < 0.022,
-            meta: [
-                "avg_fps": String(format: "%.1f", fps),
-                "n": "\(samples.count)",
-            ]
-        )
-        PerformanceTelemetry.flushSoon(delaySec: 1.0)
-        samples.removeAll(keepingCapacity: true)
-    }
-
-    @objc private func tick(_ link: CADisplayLink) {
-        let t = link.timestamp
-        if lastTimestamp > 0 {
-            let dt = t - lastTimestamp
-            if dt > 0, dt < 0.25 {
-                samples.append(dt)
-                if samples.count > maxSamples {
-                    samples.removeFirst(samples.count - maxSamples)
-                }
-            }
-        }
-        lastTimestamp = t
-    }
-}
 
 // MARK: - Environment: Sparks film — fill by default (portrait); card may fit landscape.
 

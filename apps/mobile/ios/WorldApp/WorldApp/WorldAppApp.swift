@@ -128,8 +128,8 @@ struct WorldAppApp: App {
             ]
         )
 
-        // Unlock after splash teardown — never warm Stream under the dismiss animation.
-        FeedVideoFocus.shared.unlockAutoplayAfterFirstPaint(delayMs: 450)
+        // Unlock quickly after splash — Feed should warm like Sparks (not wait ~0.5s+).
+        FeedVideoFocus.shared.unlockAutoplayAfterFirstPaint(delayMs: 100)
         _ = boot
     }
 

@@ -252,7 +252,8 @@ final class SparkWarmPool {
                 ? max(2, MediaBudget.flingAhead)
                 : MediaBudget.playerAheadFeed
         )
-        let behindN = behind ?? (ScrollBudget.isFlinging ? 0 : 1)
+        // Bidirectional like Sparks — reverse scroll reclaims the just-watched buffer.
+        let behindN = behind ?? MediaBudget.playerBehind
         // Entire ahead window gets silentBufferFill (frame 0) before cards enter view.
         let deep = max(1, aheadN)
         prepare(

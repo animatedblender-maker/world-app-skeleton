@@ -1065,6 +1065,8 @@ enum ScrollBudget: Sendable {
     nonisolated(unsafe) private static var lastAppear = Date.distantPast
     nonisolated(unsafe) private static var burst = 0
     nonisolated(unsafe) private static var flingUntil = Date.distantPast
+    /// True after settle was posted for the current fling window (avoid spam).
+    nonisolated(unsafe) private static var settleArmed = false
 
     /// Call from feed/hubs row or image `onAppear`.
     nonisolated static func noteCellAppear() {
@@ -1080,6 +1082,7 @@ enum ScrollBudget: Sendable {
         // 3+ cells in quick succession ≈ finger fling / deceleration.
         if burst >= 3 {
             flingUntil = now.addingTimeInterval(0.45)
+            settleArmed = true
         }
     }
 
@@ -1092,6 +1095,7 @@ enum ScrollBudget: Sendable {
             // Hold through deceleration only — settle handlers call `noteSettled()` to clear.
             flingUntil = now.addingTimeInterval(0.55)
             burst = max(burst, 3)
+            settleArmed = true
         }
     }
 
@@ -1100,9 +1104,10 @@ enum ScrollBudget: Sendable {
     /// (Sparks never decays burst via noteCellAppear) → every next clip cold-started.
     nonisolated static func noteSettled() {
         lock.lock()
-        defer { lock.unlock() }
         flingUntil = .distantPast
         burst = 0
+        settleArmed = false
+        lock.unlock()
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: .scrollBudgetDidSettle, object: nil)
         }
@@ -1110,9 +1115,22 @@ enum ScrollBudget: Sendable {
 
     nonisolated static var isFlinging: Bool {
         lock.lock()
-        defer { lock.unlock() }
-        // Time-gated only. Burst alone must not stick after Sparks flings
-        // (feed decays burst via noteCellAppear; Sparks does not).
-        return Date() < flingUntil
+        let now = Date()
+        let flinging = now < flingUntil
+        // Feed has no DidEndDecelerating — when the fling window expires, fire settle
+        // once so AV/photo windows refill like Sparks.
+        var shouldPostSettle = false
+        if !flinging, settleArmed {
+            settleArmed = false
+            burst = 0
+            shouldPostSettle = true
+        }
+        lock.unlock()
+        if shouldPostSettle {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .scrollBudgetDidSettle, object: nil)
+            }
+        }
+        return flinging
     }
 }

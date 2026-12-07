@@ -1,4 +1,6 @@
 import Foundation
+import QuartzCore
+import UIKit
 
 /// User-perceived performance milestones.
 /// Fully off the hot path: never blocks UI, never refreshes tokens, never traps on bad floats.
@@ -363,5 +365,82 @@ private final class MetricsStore: @unchecked Sendable {
         if id.hasPrefix("iPhone12") || id.hasPrefix("iPhone11") { return "iphone11_class" }
         if id.hasPrefix("iPhone") { return "iphone" }
         return id.isEmpty ? "unknown" : String(id.prefix(32))
+    }
+}
+
+// MARK: - Shared scroll FPS profiler (Feed + Sparks)
+
+/// CADisplayLink sampler at native 60/120 Hz. Independent of AV playback lifecycle.
+/// Reports p95 frame interval via PerformanceTelemetry — readiness/scroll driven.
+@MainActor
+final class SurfaceFrameProfiler {
+    private var link: CADisplayLink?
+    private var lastTimestamp: CFTimeInterval = 0
+    private var samples: [Double] = []
+    private let maxSamples = 240
+    private let metricName: String
+    private let surface: String
+
+    init(metricName: String, surface: String) {
+        self.metricName = metricName
+        self.surface = surface
+    }
+
+    func start(in screen: UIScreen = .main) {
+        stopAndReport(flush: false)
+        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        if #available(iOS 15.0, *) {
+            link.preferredFrameRateRange = CAFrameRateRange(
+                minimum: 30,
+                maximum: Float(screen.maximumFramesPerSecond),
+                preferred: Float(screen.maximumFramesPerSecond)
+            )
+        } else {
+            link.preferredFramesPerSecond = screen.maximumFramesPerSecond
+        }
+        link.add(to: .main, forMode: .common)
+        self.link = link
+        lastTimestamp = 0
+        samples.removeAll(keepingCapacity: true)
+    }
+
+    func stopAndReport(flush: Bool = true) {
+        link?.invalidate()
+        link = nil
+        guard flush, samples.count >= 12 else {
+            samples.removeAll(keepingCapacity: true)
+            return
+        }
+        let sorted = samples.sorted()
+        let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
+        let avg = samples.reduce(0, +) / Double(samples.count)
+        let fps = avg > 0.000_1 ? (1.0 / avg) : 0
+        let p95Ms = Int((p95 * 1000).rounded())
+        PerformanceTelemetry.record(
+            name: metricName,
+            surface: surface,
+            durationMs: p95Ms,
+            ok: p95 < 0.022,
+            meta: [
+                "avg_fps": String(format: "%.1f", fps),
+                "n": "\(samples.count)",
+            ]
+        )
+        PerformanceTelemetry.flushSoon(delaySec: 1.0)
+        samples.removeAll(keepingCapacity: true)
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        let t = link.timestamp
+        if lastTimestamp > 0 {
+            let dt = t - lastTimestamp
+            if dt > 0, dt < 0.25 {
+                samples.append(dt)
+                if samples.count > maxSamples {
+                    samples.removeFirst(samples.count - maxSamples)
+                }
+            }
+        }
+        lastTimestamp = t
     }
 }

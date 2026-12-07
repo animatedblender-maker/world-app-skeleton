@@ -15,6 +15,11 @@ struct FeedView: View {
     @State private var stripsNetworkGeneration = 0
     /// Detect real feed-fresh bumps (open / 5m away / pull) vs share-only gen bumps.
     @State private var lastHandledFreshToken = -1
+    /// ProMotion scroll FPS — same sampler as Sparks (`sparks_scroll_frame_ms`).
+    @State private var feedFrameProfiler = SurfaceFrameProfiler(
+        metricName: "feed_scroll_frame_ms",
+        surface: "feed"
+    )
 
     /// Poster rails are disabled on Feed — skeleton only waits on posts.
     private var hasAnyStrip: Bool { false }
@@ -121,9 +126,15 @@ struct FeedView: View {
                 feed: store.displayedPosts,
                 paintedCount: min(16, store.displayedPosts.count)
             )
+            feedFrameProfiler.start()
+        }
+        .onDisappear {
+            feedFrameProfiler.stopAndReport()
         }
         .onReceive(NotificationCenter.default.publisher(for: .scrollBudgetDidSettle)) { _ in
             store.drainQueuedLoadMoreIfNeeded()
+            // Settled refill like Sparks DidEndDecelerating — force AV window around tip.
+            store.refillMediaWindowAfterSettle()
         }
         .onReceive(NotificationCenter.default.publisher(for: .userPostsDidChange)) { notification in
             guard let changed = notification.userInfo?["post"] as? CountryPost else { return }

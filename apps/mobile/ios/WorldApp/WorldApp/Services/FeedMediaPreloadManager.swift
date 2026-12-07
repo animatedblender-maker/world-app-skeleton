@@ -111,7 +111,8 @@ final class FeedMediaPlane {
         let visibleAhead = 1
         let nextAhead = tight ? 2 : 3
         let aheadBand = tight ? 5 : 10
-        let behind = fling ? 0 : (tight ? 1 : 2)
+        // Keep 1 behind even mid-fling (Sparks parity) so reverse scroll stays instant.
+        let behind = fling ? max(1, SparkWarmPool.MediaBudget.playerBehind) : (tight ? 1 : 2)
 
         // Keep-set identities so scheduler can drop far work.
         var keep = Set<String>()
@@ -211,13 +212,26 @@ final class FeedMediaPlane {
         let videoAhead = fling
             ? max(2, SparkWarmPool.MediaBudget.flingAhead)
             : (tight ? max(2, SparkWarmPool.MediaBudget.playerAheadFeed) : SparkWarmPool.MediaBudget.playerAheadFeed)
-        let videoBehind = fling ? 0 : 1
+        let videoBehind = max(1, SparkWarmPool.MediaBudget.playerBehind)
         SparkWarmPool.shared.prepareFeedWindow(
             posts: videos,
             around: warmIdx,
             ahead: videoAhead,
             behind: videoBehind
         )
+        // Predictive: deep-warm the next clips in scroll direction before they appear
+        // (same idea as Sparks willEndDragging destination warm — readiness, not a timer).
+        let dirForward = lastDirection == .forward
+        let predictCount = fling ? max(2, SparkWarmPool.MediaBudget.flingAhead) : min(3, videoAhead)
+        for step in 1...predictCount {
+            let vi = dirForward ? warmIdx + step : warmIdx - step
+            guard videos.indices.contains(vi) else { break }
+            let post = videos[vi]
+            guard !SparkWarmPool.shared.isReadyAtStart(postID: post.id),
+                  let url = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post)
+            else { continue }
+            SparkWarmPool.shared.warmSingle(postID: post.id, url: url, deep: true)
+        }
     }
 
     private func schedulePhotos(
