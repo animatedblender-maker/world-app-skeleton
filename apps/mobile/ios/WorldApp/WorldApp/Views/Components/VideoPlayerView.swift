@@ -1259,13 +1259,10 @@ struct VideoPlayerView: View {
                     }
                     return
                 }
-                // Home Feed instant film: never cold-mount an empty AVPlayerLayer
-                // (opacity 1 over videoVoid = black until settle/play). Keep warming.
-                if feedInstantFilm {
-                    if let postID {
-                        SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
-                    }
-                    return
+                // claimWhenReady already waited — if still miss (extreme fling), cold-install
+                // + forcePausedLayerPaint beats an endless black void on Feed.
+                if feedInstantFilm, let postID {
+                    SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
                 }
                 if let postID { SparkWarmPool.shared.markInUse(postID: postID) }
                 // Play direct when URL is still valid. API re-sign only if near/past expiry.
@@ -2990,9 +2987,9 @@ struct InFrameVideoPlayer: View {
             syncPlayGate(immediate: true)
         }
         .task(id: "\(postID ?? url.absoluteString)-instant") {
-            // Poll warm readiness so enter-frame mounts a decoded first frame, not a black layer.
+            // Poll warm readiness; after ~1.2s allow cold mount so fling never sticks black.
             guard !showsPosterUnderlay else { return }
-            for _ in 0..<80 {
+            for i in 0..<40 {
                 if warmFirstFrameReady, framesReady { return }
                 if let postID, SparkWarmPool.shared.isReadyAtStart(postID: postID) {
                     preloadGate = true
@@ -3006,6 +3003,14 @@ struct InFrameVideoPlayer: View {
                     SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
                 }
                 try? await Task.sleep(nanoseconds: 40_000_000)
+                if i == 24, playGate || preloadGate {
+                    playGateAllowCold = true
+                    framesReady = true
+                }
+            }
+            if playGate || preloadGate {
+                playGateAllowCold = true
+                framesReady = true
             }
         }
         .onChange(of: appState.feedVideosMuted) { _, globalMuted in
@@ -3156,8 +3161,10 @@ struct InFrameVideoPlayer: View {
                     } else {
                         SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
                         Task { @MainActor in
-                            // Poll until warm lands — do not flip playGateAllowCold on Feed.
-                            let timeout: TimeInterval = showsPosterUnderlay ? 1.8 : 4.0
+                            // Prefer warm first-frame. If fling outran the pool, allow a
+                            // short cold mount so Feed never sits on an endless black void
+                            // (Instagram still shows film; we paint then catch up).
+                            let timeout: TimeInterval = showsPosterUnderlay ? 1.2 : 1.5
                             await SparkWarmPool.shared.awaitReady(postIDs: [postID], timeout: timeout)
                             guard playGate else { return }
                             if SparkWarmPool.shared.isReadyAtStart(postID: postID) {
@@ -3166,8 +3173,8 @@ struct InFrameVideoPlayer: View {
                             } else if showsPosterUnderlay {
                                 playGateAllowCold = true
                             } else {
-                                // Instant film: keep polling; never cold-black.
-                                for _ in 0..<40 {
+                                // Brief extra poll, then cold-paint fallback.
+                                for _ in 0..<16 {
                                     guard playGate else { return }
                                     if SparkWarmPool.shared.isReadyAtStart(postID: postID) {
                                         warmFirstFrameReady = true
@@ -3175,7 +3182,15 @@ struct InFrameVideoPlayer: View {
                                         return
                                     }
                                     SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
-                                    try? await Task.sleep(nanoseconds: 50_000_000)
+                                    try? await Task.sleep(nanoseconds: 40_000_000)
+                                }
+                                guard playGate else { return }
+                                if SparkWarmPool.shared.isReadyAtStart(postID: postID) {
+                                    warmFirstFrameReady = true
+                                    framesReady = true
+                                } else {
+                                    playGateAllowCold = true
+                                    framesReady = true
                                 }
                             }
                         }

@@ -34,52 +34,53 @@ final class SparkWarmPool {
         static var isMid: Bool { physicalGB < 5.6 }
 
         /// Ahead window is first-frame ready *before* enter — Feed and Sparks share depth.
+        /// Instagram-class: deeper pool so fast fling never lands on a cold card.
         static var playerAhead: Int { playerAheadSparks }
         private static var coldOpen: Bool { ColdOpenGate.isActive }
         /// Feed matches Sparks ahead window — same instant-land feel on scroll.
         static var playerAheadFeed: Int { playerAheadSparks }
         static var playerAheadSparks: Int {
-            if isConstrained { return 2 }
-            if isMid { return 3 }
-            return 4
+            if isConstrained { return 4 }
+            if isMid { return 6 }
+            return 8
         }
         static var playerAheadHubs: Int {
-            if coldOpen { return 1 }
-            if isConstrained { return 2 }
-            return 3
+            if coldOpen { return 2 }
+            if isConstrained { return 3 }
+            return 4
         }
-        static var thumbAhead: Int { isConstrained ? 6 : 12 }
-        /// Feed Instagram stills: decode thumbs/Frame0 this far ahead of the finger.
-        static var thumbAheadFeed: Int { isConstrained ? 8 : 16 }
+        static var thumbAhead: Int { isConstrained ? 8 : 14 }
+        /// Feed Instagram stills: decode thumbs this far ahead of the finger.
+        static var thumbAheadFeed: Int { isConstrained ? 10 : 18 }
         /// Deep preroll = full ahead window so next clips are frame-0 ready before enter.
         static var deepPrerollFeed: Int { deepPrerollSparks }
         static var deepPrerollSparks: Int { playerAheadSparks }
         static var deepPrerollHubs: Int {
-            if coldOpen || isConstrained { return 1 }
+            if coldOpen || isConstrained { return 2 }
             return playerAheadHubs
         }
-        /// Focus + full ahead deep window (parked + claimed).
+        /// Focus + full ahead deep window (parked + claimed). Bigger pool = fling survivors.
         static var maxSlots: Int {
-            if coldOpen { return 3 }
-            if isConstrained { return 4 }
-            if isMid { return 5 }
-            return 6
+            if coldOpen { return 5 }
+            if isConstrained { return 6 }
+            if isMid { return 8 }
+            return 10
         }
         /// Bidirectional keep — previous reel stays claimable for instant reverse swipe.
-        static var playerBehind: Int { isConstrained ? 0 : 1 }
+        static var playerBehind: Int { isConstrained ? 1 : 2 }
         /// Parallel warms fill the ahead window before the next card enters frame.
         static var maxConcurrentWarms: Int {
-            if coldOpen { return 2 }
-            if isConstrained { return 2 }
-            return 3
+            if coldOpen { return 3 }
+            if isConstrained { return 3 }
+            return 5
         }
-        // 657 buffers — deeper forward buffer so enter-frame is already decoded.
-        static var forwardBufferDeep: Double { isConstrained ? 2 : 3.5 }
-        static var forwardBufferLight: Double { isConstrained ? 1 : 1.75 }
-        static var peakBitRateDeep: Double { isConstrained ? 2_500_000 : 4_000_000 }
-        static var peakBitRateLight: Double { isConstrained ? 1_500_000 : 2_800_000 }
-        /// Mid-fling still deep-warms the next clips (not light-only).
-        static var flingAhead: Int { isConstrained ? 2 : 3 }
+        // Short first-frame buffers — Instagram starts on ~1s then deepens on play.
+        static var forwardBufferDeep: Double { isConstrained ? 1.5 : 2.5 }
+        static var forwardBufferLight: Double { isConstrained ? 0.75 : 1.25 }
+        static var peakBitRateDeep: Double { isConstrained ? 2_000_000 : 3_500_000 }
+        static var peakBitRateLight: Double { isConstrained ? 1_200_000 : 2_200_000 }
+        /// Mid-fling destination band — LazyVStack skips cells; warm far ahead of tip.
+        static var flingAhead: Int { isConstrained ? 5 : 8 }
     }
 
     /// How aggressively to warm the Sparks sliding window.

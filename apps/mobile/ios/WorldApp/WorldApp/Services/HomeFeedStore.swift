@@ -1283,6 +1283,7 @@ final class HomeFeedStore {
         let aheadThin = remainingInPool < minAheadOfFinger
 
         // Feed Media Plane — decode-ahead photos + AV sliding window.
+        // Mid-fling still warms (Instagram background pool) — never skip AV on fling.
         FeedMediaPlane.shared.noteVisible(
             post: post,
             index: index,
@@ -1291,7 +1292,7 @@ final class HomeFeedStore {
         )
 
         // Near tail: warm media for the next page *before* loadMore returns.
-        if nearTail || aheadThin {
+        if nearTail || aheadThin || fling {
             let tip = min(posts.count - 1, index + 1)
             FeedMediaPlane.shared.prepareNearTail(feed: displayedPosts, fromIndex: tip)
         }
@@ -1299,7 +1300,7 @@ final class HomeFeedStore {
         if fling {
             if nearTail || aheadThin {
                 loadMoreQueuedNearTail = true
-                scheduleDrainQueuedLoadMore(afterMs: 220, forceNearTailRetry: true)
+                scheduleDrainQueuedLoadMore(afterMs: 120, forceNearTailRetry: true)
             }
             return
         }

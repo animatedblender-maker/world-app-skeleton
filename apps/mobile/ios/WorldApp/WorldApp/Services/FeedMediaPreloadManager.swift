@@ -98,9 +98,14 @@ final class FeedMediaPlane {
     func prepareNearTail(feed: [CountryPost], fromIndex: Int) {
         guard !feed.isEmpty else { return }
         let lo = max(0, fromIndex)
-        let hi = min(feed.count, fromIndex + (constrained ? 6 : 10))
+        let hi = min(feed.count, fromIndex + (constrained ? 10 : 16))
         guard lo < hi else { return }
-        runWindow(around: lo, feed: Array(feed[lo..<hi]), fling: false)
+        runWindow(around: lo, feed: feed, fling: false)
+        // Also force a window at the far edge of the near-tail band.
+        let edge = min(feed.count - 1, hi - 1)
+        if edge > lo {
+            runWindow(around: edge, feed: feed, fling: true)
+        }
     }
 
     private func runWindow(around index: Int, feed: [CountryPost], fling: Bool) {
@@ -196,7 +201,9 @@ final class FeedMediaPlane {
             }
         }
 
-        // Video window
+        // Video window — Instagram-class: background player pool ahead of the finger.
+        // Fast fling skips LazyVStack onAppear for intermediate cells, so warm must
+        // jump toward a predicted destination, not only the last appeared tip.
         guard FeedVideoFocus.shared.allowsFeedAVWarm else { return }
         let videos = HomeFeedStore.feedWarmVideoQueue(from: feed)
         guard !videos.isEmpty else { return }
@@ -208,29 +215,55 @@ final class FeedMediaPlane {
                 feedIndex: idx,
                 feed: feed
             ) ?? 0
-        // Ahead window is deep-prerolled before cards enter — never light-only for next.
+        let dirForward = lastDirection == .forward
         let videoAhead = fling
-            ? max(2, SparkWarmPool.MediaBudget.flingAhead)
-            : (tight ? max(2, SparkWarmPool.MediaBudget.playerAheadFeed) : SparkWarmPool.MediaBudget.playerAheadFeed)
+            ? max(5, SparkWarmPool.MediaBudget.flingAhead)
+            : (tight ? max(3, SparkWarmPool.MediaBudget.playerAheadFeed) : SparkWarmPool.MediaBudget.playerAheadFeed)
         let videoBehind = max(1, SparkWarmPool.MediaBudget.playerBehind)
+
+        // Destination predict: fling → warm around tip+jump (cells never appeared still get AV).
+        let jump = fling ? max(4, SparkWarmPool.MediaBudget.flingAhead) : 0
+        let predictedWarmIdx: Int = {
+            guard jump > 0 else { return warmIdx }
+            let dest = dirForward ? warmIdx + jump : warmIdx - jump
+            return min(max(0, dest), videos.count - 1)
+        }()
+
         SparkWarmPool.shared.prepareFeedWindow(
             posts: videos,
             around: warmIdx,
             ahead: videoAhead,
             behind: videoBehind
         )
-        // Predictive: deep-warm the next clips in scroll direction before they appear
-        // (same idea as Sparks willEndDragging destination warm — readiness, not a timer).
-        let dirForward = lastDirection == .forward
-        let predictCount = fling ? max(2, SparkWarmPool.MediaBudget.flingAhead) : min(3, videoAhead)
-        for step in 1...predictCount {
-            let vi = dirForward ? warmIdx + step : warmIdx - step
-            guard videos.indices.contains(vi) else { break }
-            let post = videos[vi]
-            guard !SparkWarmPool.shared.isReadyAtStart(postID: post.id),
-                  let url = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post)
-            else { continue }
-            SparkWarmPool.shared.warmSingle(postID: post.id, url: url, deep: true)
+        if predictedWarmIdx != warmIdx {
+            // Second window at the fling destination — same Shared Media Engine.
+            SparkWarmPool.shared.prepareFeedWindow(
+                posts: videos,
+                around: predictedWarmIdx,
+                ahead: max(3, videoAhead / 2),
+                behind: 1
+            )
+        }
+
+        // Deep-warm every clip from tip → destination (and a few past) so extreme
+        // flings still land on a decoded first frame.
+        let predictLo: Int
+        let predictHi: Int
+        if dirForward {
+            predictLo = warmIdx
+            predictHi = min(videos.count - 1, max(predictedWarmIdx, warmIdx) + videoAhead)
+        } else {
+            predictLo = max(0, min(predictedWarmIdx, warmIdx) - videoAhead)
+            predictHi = warmIdx
+        }
+        if predictLo <= predictHi {
+            for vi in predictLo...predictHi {
+                let post = videos[vi]
+                guard !SparkWarmPool.shared.isReadyAtStart(postID: post.id),
+                      let url = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post)
+                else { continue }
+                SparkWarmPool.shared.warmSingle(postID: post.id, url: url, deep: true)
+            }
         }
     }
 
