@@ -26,11 +26,6 @@ actor R2PlaybackResolver {
             // Drop banned pub-*.r2.dev cache entries (CF 1010) so we re-fetch a signed URL.
             if MediaURLResolver.isBlockedR2PublicURL(hit.url) {
                 cache.removeValue(forKey: key)
-            } else if MediaURLResolver.looksLikeBunnyCDNURL(hit.url),
-                      Date().timeIntervalSince(hit.cachedAt) > 120 {
-                // Bunny URLs from feed can be optimistic 404s until sync catches up.
-                // Re-probe via /v1/playback every 2 minutes so R2 fallback appears promptly.
-                cache.removeValue(forKey: key)
             } else {
                 return hit.url
             }
@@ -86,23 +81,9 @@ actor R2PlaybackResolver {
     }
 
     private func fetchPlaybackMedia(postID: String) async throws -> PlaybackMediaDTO {
-        struct Response: Decodable { let playbackMedia: PlaybackMediaDTO? }
-        let query = """
-        query($post_id: ID!) {
-          playbackMedia(post_id: $post_id) {
-            post_id url media_url r2_key
-          }
-        }
-        """
-        if let rest = try? await fetchPlaybackMediaREST(postID: postID) {
-            return rest
-        }
-        let result: Response = try await GraphQLService.shared.authenticatedRequest(
-            query: query,
-            variables: ["post_id": postID]
-        )
-        if let media = result.playbackMedia { return media }
-        throw URLError(.resourceUnavailable)
+        // REST only — GraphQL fallback used the default 25s timeout and blocked Feed
+        // warm for up to a minute when /v1/playback was slow or 404.
+        return try await fetchPlaybackMediaREST(postID: postID)
     }
 
     private func fetchPlaybackMediaREST(postID: String) async throws -> PlaybackMediaDTO {
@@ -112,7 +93,8 @@ actor R2PlaybackResolver {
         }
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
-        req.timeoutInterval = 5
+        // Hard cap — Feed first-frame must never wait on a long API hang.
+        req.timeoutInterval = 2.5
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         // Cached token only — ensureValidToken on every play made Hubs feel stuck.
         if let token = await MainActor.run(body: { AuthService.shared.accessToken() }) {

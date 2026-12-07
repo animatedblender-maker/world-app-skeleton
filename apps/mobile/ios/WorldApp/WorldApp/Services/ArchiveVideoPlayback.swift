@@ -86,7 +86,8 @@ enum ArchiveVideoPlayback {
         if range {
             request.setValue("bytes=0-2047", forHTTPHeaderField: "Range")
         }
-        request.timeoutInterval = 12
+        // Feed warm must fail fast — 12s Archive hangs blocked first frame for a minute.
+        request.timeoutInterval = 2.5
         do {
             let (_, response) = try await session.data(for: request)
             if let final = response.url, final.absoluteString != url.absoluteString || isCDNHost(final) {

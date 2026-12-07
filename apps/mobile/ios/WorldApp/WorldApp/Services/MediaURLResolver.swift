@@ -378,21 +378,10 @@ enum MediaURLResolver {
             return MediaPlaybackConfiguration(url: url, headers: nil)
         }
 
-        // Bunny CDN: ShortForm/TikTok play direct (Sparks-smooth). LongForm/Hubs often
-        // still missing on Bunny after opt-in — live-resolve so /v1/playback can fall
-        // back to signed R2 instead of AV "Can't play this video".
+        // Bunny CDN: always play direct. Never block warm/play on /v1/playback —
+        // that REST→GraphQL path was 5–25s+ and held the player pool (minute-long black).
+        // On AV failure, SparkWarmPool.warm already retries via R2PlaybackResolver.
         if looksLikeBunnyCDNURL(url) {
-            let hubsPlaybackID =
-                postID.map { id -> String? in
-                    if id.hasPrefix("masq:") || id.hasPrefix("anon:") { return nil }
-                    return id
-                } ?? nil
-            if isLongFormPlaybackURL(url), let hubsPlaybackID, !hubsPlaybackID.isEmpty {
-                if let live = await R2PlaybackResolver.shared.playURL(postID: hubsPlaybackID, fallback: nil),
-                   !isBlockedR2PublicURL(live) {
-                    return MediaPlaybackConfiguration(url: live, headers: nil)
-                }
-            }
             return MediaPlaybackConfiguration(url: url, headers: nil)
         }
 
@@ -419,11 +408,19 @@ enum MediaURLResolver {
             }
         }
 
-        // Internet Archive `/download/` URLs 302 to CDN hosts. AVPlayer often never leaves
-        // the poster if handed the redirect URL — same path used by hub long-form player.
+        // Internet Archive `/download/` URLs 302 to CDN hosts. Cap wait — never block Feed
+        // warm for 12s+; play the given URL if CDN chase is slow (AV follows redirects).
         if ArchiveVideoPlayback.isArchiveURL(url) {
-            // Resolve CDN first; do NOT attach custom headers to AVPlayer — Archive CDN hangs with them.
-            let resolved = await ArchiveVideoPlayback.resolvedPlaybackURL(for: url)
+            let resolved = await withTaskGroup(of: URL.self) { group in
+                group.addTask { await ArchiveVideoPlayback.resolvedPlaybackURL(for: url) }
+                group.addTask {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    return url
+                }
+                let first = await group.next() ?? url
+                group.cancelAll()
+                return first
+            }
             return MediaPlaybackConfiguration(url: resolved, headers: nil)
         }
 

@@ -535,22 +535,25 @@ final class SparkWarmPool {
     func claimWhenReady(
         postID: String,
         sourceURL: URL?,
-        timeout: TimeInterval = 1.8
+        timeout: TimeInterval = 0.9
     ) async -> AVPlayer? {
         if let hit = claim(postID: postID) { return hit }
         guard !postID.isEmpty else { return nil }
         // Do not start/await if another cell already owns this id.
         if inUse.contains(postID), slots[postID] == nil { return nil }
         if let sourceURL, !hasWarmOrInflight(postID: postID) {
-            await warm(postID: postID, sourceURL: sourceURL, deepPreroll: true)
+            // Fire warm without awaiting full preroll — claim as soon as asset is ready.
+            Task { await warm(postID: postID, sourceURL: sourceURL, deepPreroll: true) }
+            await awaitReady(postIDs: [postID], timeout: timeout)
         } else if hasWarmOrInflight(postID: postID) {
             await awaitReady(postIDs: [postID], timeout: timeout)
         } else if let sourceURL {
-            await warm(postID: postID, sourceURL: sourceURL, deepPreroll: true)
+            Task { await warm(postID: postID, sourceURL: sourceURL, deepPreroll: true) }
+            await awaitReady(postIDs: [postID], timeout: timeout)
         }
         if let hit = claim(postID: postID) { return hit }
-        // Last short wait — warm may still be in acquireWarmSlot queue.
-        await awaitReady(postIDs: [postID], timeout: min(0.6, timeout))
+        // Brief last wait — then caller cold-installs (better than minute black).
+        await awaitReady(postIDs: [postID], timeout: min(0.35, timeout))
         return claim(postID: postID)
     }
 
@@ -929,6 +932,22 @@ final class SparkWarmPool {
         if slots[postID] != nil || inUse.contains(postID) { return }
         guard !warming.contains(postID) else { return }
         warming.insert(postID)
+        // Resolve URL *before* taking a concurrent warm slot — /v1/playback must never
+        // serialize the AV pool (that was the minute-long black Feed stall).
+        let configuration = await MediaURLResolver.playbackConfiguration(
+            for: sourceURL,
+            postID: postID
+        )
+        let playURL = configuration.url
+        if slots[postID] != nil || inUse.contains(postID) {
+            warming.remove(postID)
+            return
+        }
+        if MediaURLResolver.isBlockedR2PublicURL(playURL) {
+            warming.remove(postID)
+            return
+        }
+
         await acquireWarmSlot()
         defer {
             warming.remove(postID)
@@ -936,17 +955,6 @@ final class SparkWarmPool {
         }
         // Re-check after waiting in the warm queue — another pass may have filled the slot.
         if slots[postID] != nil || inUse.contains(postID) { return }
-
-        // Always pass postID for R2 — playbackConfiguration still gates live /v1/playback
-        // on blocked/expired URLs only (no GraphQL storm on healthy signed GETs).
-        let configuration = await MediaURLResolver.playbackConfiguration(
-            for: sourceURL,
-            postID: postID
-        )
-        let playURL = configuration.url
-        if slots[postID] != nil || inUse.contains(postID) { return }
-        // Never warm banned pub-*.r2.dev (CF 1010) — leave slot empty for open-path resolve.
-        if MediaURLResolver.isBlockedR2PublicURL(playURL) { return }
 
         // AVPlayerItem loads playable/duration itself — avoid deprecated loadValuesAsynchronously.
         // GET-only R2 presigns need the matterya-r2:// proxy (HEAD is 403).
@@ -1081,7 +1089,7 @@ final class SparkWarmPool {
     /// Returns false when the item died (caller may one-shot /v1/playback retry).
     @discardableResult
     private func lightReady(postID: String, player: AVPlayer) async -> Bool {
-        for _ in 0..<50 {
+        for _ in 0..<25 {
             guard isParked(postID: postID, player: player) else { return true }
             if player.currentItem == nil || player.status == .failed
                 || player.currentItem?.status == .failed {
@@ -1139,7 +1147,9 @@ final class SparkWarmPool {
         stillOwned: @escaping () -> Bool,
         onDead: @escaping () -> Void
     ) async -> Bool {
-        for _ in 0..<80 {
+        // ~1.0s max — dead Bunny/404 must fail fast so R2 retry / next neighbor can run.
+        // Old 80×40ms (~3.2s) × N queued LongForms felt like a minute of black Feed.
+        for _ in 0..<25 {
             guard stillOwned() else { return true }
             if player.currentItem == nil {
                 onDead()
