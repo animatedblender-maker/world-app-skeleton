@@ -65,7 +65,8 @@ final class SparkWarmPool {
             if isMid { return 5 }
             return 6
         }
-        static var playerBehind: Int { 0 }
+        /// Bidirectional keep — previous reel stays claimable for instant reverse swipe.
+        static var playerBehind: Int { isConstrained ? 0 : 1 }
         /// Parallel warms fill the ahead window before the next card enters frame.
         static var maxConcurrentWarms: Int {
             if coldOpen { return 2 }
@@ -207,12 +208,13 @@ final class SparkWarmPool {
             )
         case .flingProtect:
             // Next clips must be frame-0 ready before they enter — deep, forced, no thumbs.
+            // Keep 1 behind so reverse flick reclaims the just-watched buffer.
             let ahead = max(2, MediaBudget.flingAhead)
             prepare(
                 posts: posts,
                 around: index,
                 ahead: ahead,
-                behind: 0,
+                behind: MediaBudget.playerBehind,
                 deepPrerollLimit: ahead,
                 skipThumbWarm: true,
                 allowNewWarms: true,

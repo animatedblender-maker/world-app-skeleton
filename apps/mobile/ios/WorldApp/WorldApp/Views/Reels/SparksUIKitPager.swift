@@ -1,3 +1,4 @@
+import QuartzCore
 import SwiftUI
 import UIKit
 
@@ -152,8 +153,14 @@ final class SparksPagerViewController: UIViewController, UICollectionViewDataSou
         cv.prefetchDataSource = self
         // Keep each page’s chrome inside the screen (dock was spilling L/R when false).
         cv.clipsToBounds = true
+        // GPU compositing — opaque black avoids offscreen blends during 120 Hz flings.
+        cv.isOpaque = true
+        cv.layer.drawsAsynchronously = true
         return cv
     }()
+
+    /// ProMotion / frame-timing sampler — independent of AV playback lifecycle.
+    private let frameProfiler = SparksFrameProfiler()
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -193,10 +200,12 @@ final class SparksPagerViewController: UIViewController, UICollectionViewDataSou
         super.viewDidAppear(animated)
         collectionView.transform = .identity
         view.backgroundColor = .black
+        frameProfiler.start(in: view.window?.screen ?? .main)
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        frameProfiler.stopAndReport()
         // Don't leave a half-dismiss transform for the next present.
         collectionView.layer.removeAllAnimations()
         collectionView.transform = .identity
@@ -830,7 +839,7 @@ final class SparksPagerViewController: UIViewController, UICollectionViewDataSou
         ScrollBudget.noteScrollActivity(velocityY: velocity.y, dragging: false)
         let h = max(pageSize.height, 1)
         let targetPage = Int(round(targetContentOffset.pointee.y / h))
-        // Fast fling: deep-warm landing while decelerating so claim is already ready.
+        // Predictive: warm the *destination* from velocity + target offset (not a timer).
         // Skip heavy early-commit on multi-page flicks — DidEndDecelerating commits once.
         if abs(velocity.y) > 0.35 || targetPage != activeIndex {
             if posts.indices.contains(targetPage) {
@@ -839,6 +848,11 @@ final class SparksPagerViewController: UIViewController, UICollectionViewDataSou
                     around: targetPage,
                     policy: .landing
                 )
+                let dest = posts[targetPage]
+                if !SparkWarmPool.shared.isReadyAtStart(postID: dest.id),
+                   let url = dest.playableVideoURL ?? MediaURLResolver.videoURL(for: dest) {
+                    SparkWarmPool.shared.warmSingle(postID: dest.id, url: url, deep: true)
+                }
             }
             // ±1 always early-commits. ±2 on a moderate flick claims before settle
             // so page+2 is already decoding when the finger lands.
@@ -1008,17 +1022,85 @@ private final class SparksPageCell: UICollectionViewCell {
         lastIdentitySignature = nil
         lastContinueFromFeed = false
         lastPost = nil
-        // Clear previous SwiftUI/AV tree — black is correct for Sparks chrome (not a film flash).
-        // Park runs from VideoPlayerView.onDisappear; rewind after so the player is in slots.
-        if let host {
-            host.rootView = AnyView(Color.black)
-            host.view.backgroundColor = .black
-        }
+        // Do NOT wipe the hosting tree to Color.black — that flashed void during rapid
+        // recycle. `configure` replaces rootView with the next card; park/rewind stays async.
         if let id {
             DispatchQueue.main.async {
                 SparkWarmPool.shared.rewindParkedForReuse(postID: id)
             }
         }
+    }
+}
+
+// MARK: - ProMotion frame profiler (scroll FPS ≠ AV decode)
+
+/// Samples display-link frame timing while Sparks is visible. Reports p95 frame ms
+/// and estimated FPS via PerformanceTelemetry — readiness/scroll driven, not timeouts.
+@MainActor
+private final class SparksFrameProfiler {
+    private var link: CADisplayLink?
+    private var lastTimestamp: CFTimeInterval = 0
+    private var samples: [Double] = []
+    private let maxSamples = 240
+
+    func start(in screen: UIScreen) {
+        stopAndReport(flush: false)
+        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        if #available(iOS 15.0, *) {
+            // Prefer native refresh (60 / 120 Hz) — gesture/render independent of AV.
+            link.preferredFrameRateRange = CAFrameRateRange(
+                minimum: 30,
+                maximum: Float(screen.maximumFramesPerSecond),
+                preferred: Float(screen.maximumFramesPerSecond)
+            )
+        } else {
+            link.preferredFramesPerSecond = screen.maximumFramesPerSecond
+        }
+        link.add(to: .main, forMode: .common)
+        self.link = link
+        lastTimestamp = 0
+        samples.removeAll(keepingCapacity: true)
+    }
+
+    func stopAndReport(flush: Bool = true) {
+        link?.invalidate()
+        link = nil
+        guard flush, samples.count >= 12 else {
+            samples.removeAll(keepingCapacity: true)
+            return
+        }
+        let sorted = samples.sorted()
+        let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
+        let avg = samples.reduce(0, +) / Double(samples.count)
+        let fps = avg > 0.000_1 ? (1.0 / avg) : 0
+        let p95Ms = Int((p95 * 1000).rounded())
+        // Frame interval as durationMs — Grafana p50/p95 on sparks_scroll_frame_ms.
+        PerformanceTelemetry.record(
+            name: "sparks_scroll_frame_ms",
+            surface: "sparks",
+            durationMs: p95Ms,
+            ok: p95 < 0.022,
+            meta: [
+                "avg_fps": String(format: "%.1f", fps),
+                "n": "\(samples.count)",
+            ]
+        )
+        PerformanceTelemetry.flushSoon(delaySec: 1.0)
+        samples.removeAll(keepingCapacity: true)
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        let t = link.timestamp
+        if lastTimestamp > 0 {
+            let dt = t - lastTimestamp
+            if dt > 0, dt < 0.25 {
+                samples.append(dt)
+                if samples.count > maxSamples {
+                    samples.removeFirst(samples.count - maxSamples)
+                }
+            }
+        }
+        lastTimestamp = t
     }
 }
 

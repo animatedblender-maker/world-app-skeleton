@@ -679,7 +679,7 @@ struct VideoPlayerView: View {
     }
 
     /// Restart from 0 for looping Sparks (full player + feed shares).
-    /// Always seek to beginning and play again when the clip finishes.
+    /// Keeps the last decoded frame on the layer during seek — never flash poster/void.
     @MainActor
     private func restartLoop(on player: AVPlayer) {
         guard loops else { return }
@@ -693,12 +693,13 @@ struct VideoPlayerView: View {
         lastLoopRestartAt = now
         currentSeconds = 0
         liveGate.onProgress?(0, durationSeconds)
+        player.actionAtItemEnd = .none
+        // Freeze last frame on layer (do not cover) while seeking to head.
         player.pause()
         player.rate = 0
-        player.actionAtItemEnd = .none
+        showPosterCover = false
         Task { @MainActor in
             defer { self.isLoopRestarting = false }
-            // Exact start — Sparks must never resume mid-clip after a loop.
             _ = await player.seek(
                 to: .zero,
                 toleranceBefore: .zero,
@@ -707,9 +708,9 @@ struct VideoPlayerView: View {
             guard self.player === player else { return }
             guard self.liveGate.isActive, !self.liveGate.userWantsPause, self.loops else { return }
             self.currentSeconds = 0
-            self.showPosterCover = true
+            // Same surface — never remount or poster-cover across the loop boundary.
+            self.showPosterCover = false
             self.kickAudiblePlayback(on: player)
-            // If solo gate flaked, force one more play attempt at t=0.
             if player.rate < 0.01, self.liveGate.isActive, !self.liveGate.userWantsPause {
                 player.isMuted = self.liveGate.isMuted
                 player.volume = self.liveGate.isMuted ? 0 : 1
@@ -1674,8 +1675,9 @@ struct VideoPlayerView: View {
         removeTimeObserver()
         // Keep liveGate.onProgress current so preloaded Sparks still tick the timeline.
         liveGate.onProgress = onProgress
-        // ~10 Hz — smooth enough for Sparks timeline without burning main-thread budget.
-        let interval = CMTime(seconds: 0.1, preferredTimescale: 600)
+        // Sparks: ~20 Hz scrubber (frame-aware). Feed cards stay lighter at ~10 Hz.
+        let hz = sparksSnapReveal ? 0.05 : 0.1
+        let interval = CMTime(seconds: hz, preferredTimescale: 600)
         let gate = liveGate
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { time in
             Task { @MainActor in
