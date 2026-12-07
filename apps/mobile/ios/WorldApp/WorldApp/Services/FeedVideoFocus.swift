@@ -284,11 +284,16 @@ final class FeedVideoFocus {
     }
 
     private func shouldSteal(from current: Candidate, to challenger: Candidate, centerY: CGFloat) -> Bool {
-        if challenger.visibleHeight >= current.visibleHeight + stealHeightEpsilon {
+        // Ratio first — short 16:9 Sparks must beat a tall neighbor that is only partly on-screen.
+        if challenger.ratio >= current.ratio + 0.08 {
             return true
         }
-        let heightNearlyEqual = abs(challenger.visibleHeight - current.visibleHeight) < stealHeightEpsilon
-        guard heightNearlyEqual else { return false }
+        if challenger.visibleHeight >= current.visibleHeight + stealHeightEpsilon,
+           challenger.ratio + 0.04 >= current.ratio {
+            return true
+        }
+        let ratioNearlyEqual = abs(challenger.ratio - current.ratio) < 0.08
+        guard ratioNearlyEqual else { return false }
         let curDist = abs(current.midY - centerY)
         let chalDist = abs(challenger.midY - centerY)
         return chalDist + stealCenterEpsilon < curDist
@@ -298,9 +303,9 @@ final class FeedVideoFocus {
         let eligible = candidates.filter { $0.value.ratio >= minRatio }
         guard !eligible.isEmpty else { return nil }
         let winner = eligible.max { a, b in
-            // 1) Most absolute height in the viewport.
-            if abs(a.value.visibleHeight - b.value.visibleHeight) >= 1 {
-                return a.value.visibleHeight < b.value.visibleHeight
+            // 1) Higher visible ratio — fair across tall Sparks vs short landscape cards.
+            if abs(a.value.ratio - b.value.ratio) >= 0.08 {
+                return a.value.ratio < b.value.ratio
             }
             // 2) Closer to vertical center of the screen.
             let da = abs(a.value.midY - centerY)
@@ -308,7 +313,11 @@ final class FeedVideoFocus {
             if abs(da - db) >= 1 {
                 return da > db
             }
-            // 3) Stable key — never flip-flop.
+            // 3) Absolute height tie-break (two equal-ratio Hubs).
+            if abs(a.value.visibleHeight - b.value.visibleHeight) >= 1 {
+                return a.value.visibleHeight < b.value.visibleHeight
+            }
+            // 4) Stable key — never flip-flop.
             return a.key > b.key
         }!
         return (winner.key, winner.value)

@@ -46,8 +46,41 @@ struct ToastBanner: View {
     }
 }
 
-/// In-feed Sparks surface: same full-width + dominant height as normal feed video cards,
-/// with Sparks badge + mute chip; tap opens the infinite Sparks player.
+/// Remembers Spark feed aspect (width÷height) so card height is correct on first paint.
+enum SparkFeedAspectCache {
+    private static let lock = NSLock()
+    private static var aspects: [String: CGFloat] = [:]
+
+    static func aspect(for postID: String) -> CGFloat? {
+        lock.lock()
+        defer { lock.unlock() }
+        return aspects[postID]
+    }
+
+    static func store(_ postID: String, aspect: CGFloat) {
+        guard aspect.isFinite, aspect > 0.05, aspect < 4 else { return }
+        lock.lock()
+        aspects[postID] = aspect
+        lock.unlock()
+    }
+
+    static func height(forAspect aspect: CGFloat?, width: CGFloat) -> CGFloat {
+        let w = max(200, width.isFinite ? width : UIScreen.main.bounds.width)
+        guard let a = aspect, a.isFinite, a > 0.05 else {
+            return FacebookMediaLayout.sparkFeedCardHeight(forWidth: w)
+        }
+        if a >= 1.0 {
+            // Landscape / square ShortForm → compact 16:9 (locked before paint).
+            return FacebookMediaLayout.hubFeedVideoHeight(forWidth: w)
+        }
+        let natural = w / a
+        let maxH = FacebookMediaLayout.sparkFeedCardHeight(forWidth: w)
+        return min(max(natural, FacebookMediaLayout.minFeedMediaHeight), maxH)
+    }
+}
+
+/// In-feed Sparks: tall 9:16 for portrait, short 16:9 for landscape — height locked
+/// before first paint (no mid-frame jump). Film uses warm first-frame path (no Frame0).
 struct SparkFeedCard: View {
     @Environment(AppState.self) private var appState
 
@@ -67,127 +100,125 @@ struct SparkFeedCard: View {
         return nil
     }
 
-    /// Live Frame 0 — feed/sparks thumb_url is often an expired Aug-signed webp (403).
-    @State private var livePosterURL: URL?
+    @State private var stageSize: CGSize = .zero
+    /// Locked once — never retarget card height while the cell is on screen.
+    @State private var lockedHeight: CGFloat?
+    @State private var mediaAspect: CGFloat?
+    /// Portrait Sparks default to fill; landscape decides via SparksStageLayout.
+    @State private var useFill = true
+    @State private var gravityLocked = false
+    /// Allow one early tall↔short correction only in the first ~150ms (warm/poster race).
+    @State private var heightLockAt: Date = .distantPast
 
-    private var posterURL: URL? {
+    init(
+        post: CountryPost,
+        edgeToEdge: Bool = false,
+        autoplaySurface: FeedAutoplaySurface = .home,
+        onOpen: (() -> Void)? = nil
+    ) {
+        self.post = post
+        self.edgeToEdge = edgeToEdge
+        self.autoplaySurface = autoplaySurface
+        self.onOpen = onOpen
+        let cached = SparkFeedAspectCache.aspect(for: post.id)
+        let w = UIScreen.main.bounds.width
+        _mediaAspect = State(initialValue: cached)
+        // Lock height in init when cache hit — first paint is already correct size.
+        if let cached {
+            _lockedHeight = State(initialValue: SparkFeedAspectCache.height(forAspect: cached, width: w))
+            _useFill = State(initialValue: cached < 1.0)
+        } else {
+            _lockedHeight = State(initialValue: nil)
+            _useFill = State(initialValue: true)
+        }
+    }
+
+    private var cardWidth: CGFloat {
+        stageSize.width > 2 ? stageSize.width : UIScreen.main.bounds.width
+    }
+
+    private var cardHeight: CGFloat {
+        if let lockedHeight { return lockedHeight }
+        return SparkFeedAspectCache.height(forAspect: mediaAspect, width: cardWidth)
+    }
+
+    private func commitHeight(aspect: CGFloat?) {
+        let h = SparkFeedAspectCache.height(forAspect: aspect, width: cardWidth)
+        if let cur = lockedHeight {
+            // One early correction only — warm/poster often lands just after first layout.
+            guard Date().timeIntervalSince(heightLockAt) < 0.15, abs(cur - h) > 12 else { return }
+        }
+        lockedHeight = h
+        heightLockAt = Date()
+    }
+
+    private func applyVideoSize(_ size: CGSize) {
+        guard size.width > 2, size.height > 2 else { return }
+        let aspect = size.width / size.height
+        guard aspect.isFinite, aspect > 0.05 else { return }
+        SparkFeedAspectCache.store(post.id, aspect: aspect)
+        mediaAspect = aspect
+        // Height: lock (or early-correct) from reliable aspect — no mid-scroll jump after 150ms.
+        commitHeight(aspect: aspect)
+        guard !gravityLocked else { return }
+        let stageH = lockedHeight ?? SparkFeedAspectCache.height(forAspect: aspect, width: cardWidth)
+        useFill = SparksStageLayout.shouldFillWithoutCrop(
+            videoSize: size,
+            stageSize: CGSize(width: cardWidth, height: stageH)
+        )
+        gravityLocked = true
+    }
+
+    /// Sync path — ImageCache / Frame0 memory only (no await) so first layout can lock short.
+    private func syncSeedAspectFromMemory() {
+        guard lockedHeight == nil, mediaAspect == nil else { return }
         let candidates: [URL?] = [
-            livePosterURL,
             Frame0PosterCache.url(for: post.id),
             MediaURLResolver.posterURL(for: post),
             post.sharedPost.flatMap { MediaURLResolver.posterURL(for: $0.asCountryPost) },
         ]
         for candidate in candidates {
             guard let url = candidate, MediaURLResolver.isUsablePosterURL(url) else { continue }
-            return url
+            guard let image = ImageCache.shared.imageIfCached(for: url, maxPixelSize: 540) else { continue }
+            let pixel = CGSize(
+                width: image.size.width * image.scale,
+                height: image.size.height * image.scale
+            )
+            applyVideoSize(pixel)
+            return
         }
-        return nil
-    }
-
-    /// width/height once known — drives card height so first frame isn't forced into wrong box.
-    @State private var stageSize: CGSize = .zero
-    @State private var mediaAspect: CGFloat? = nil
-    @State private var useFill = false
-    @State private var gravityLocked = false
-
-    private var cardWidth: CGFloat {
-        stageSize.width > 2 ? stageSize.width : UIScreen.main.bounds.width
-    }
-
-    /// Portrait → near 9:16; landscape → true 16:9. Unknown → 9:16 (Sparks default).
-    private var cardHeight: CGFloat {
-        let w = cardWidth
-        guard let a = mediaAspect, a.isFinite, a > 0.05 else {
-            return FacebookMediaLayout.sparkFeedCardHeight(forWidth: w)
-        }
-        if a >= 1.0 {
-            // Landscape / square ShortForm — never keep a tall 9:16 letterbox stage.
-            return FacebookMediaLayout.hubFeedVideoHeight(forWidth: w)
-        }
-        let natural = w / a
-        let maxH = FacebookMediaLayout.sparkFeedCardHeight(forWidth: w)
-        return min(max(natural, FacebookMediaLayout.minFeedMediaHeight), maxH)
-    }
-
-    private func applyVideoSize(_ size: CGSize) {
-        guard !gravityLocked else { return }
-        guard size.width > 2, size.height > 2 else { return }
-        let aspect = size.width / size.height
-        guard aspect.isFinite, aspect > 0.05 else { return }
-        mediaAspect = aspect
-        let w = cardWidth
-        let stageH: CGFloat
-        if aspect >= 1.0 {
-            stageH = FacebookMediaLayout.hubFeedVideoHeight(forWidth: w)
-        } else {
-            let natural = w / aspect
-            let maxH = FacebookMediaLayout.sparkFeedCardHeight(forWidth: w)
-            stageH = min(max(natural, FacebookMediaLayout.minFeedMediaHeight), maxH)
-        }
-        useFill = SparksStageLayout.shouldFillWithoutCrop(
-            videoSize: size,
-            stageSize: CGSize(width: w, height: stageH)
-        )
-        gravityLocked = true
     }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Color.black
+            Theme.videoVoid
 
-            // Film only — clipped. Badge + mute live ABOVE this layer so fill/fit
-            // never crops them off on landscape / ShortForm packs.
             Group {
                 if let url = playURL {
-                    ZStack {
-                        Color.black
-                        // Always show Frame 0 (or thumb) under the player — never leave black.
-                        if let posterURL {
-                            CachedAsyncImage(
-                                url: posterURL,
-                                // Feed scroll weight — 900px posters hitch Home; Sparks FS uses its own decode.
-                                maxPixelSize: 540,
-                                contentMode: useFill ? .fill : .fit,
-                                placeholder: AnyView(Color.black)
-                            )
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .clipped()
-                            .allowsHitTesting(false)
-                        } else {
-                            FrameZeroFallbackPoster(
-                                postID: post.id,
-                                videoURL: url,
-                                fillsFrame: useFill,
-                                allowClientExtract: false,
-                                seedPosterURL: livePosterURL ?? Frame0PosterCache.url(for: post.id)
-                            )
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .allowsHitTesting(false)
-                        }
-                        InFrameVideoPlayer(
-                            url: url,
-                            posterURL: posterURL,
-                            placement: "reel",
-                            countryCode: post.countryCode,
-                            contentCountryCode: post.countryCode,
-                            postID: post.id,
-                            muted: appState.feedVideosMuted,
-                            loops: true,
-                            preferArchivePlayer: ArchiveVideoPlayback.isArchiveURL(url),
-                            showsControls: false,
-                            // Chrome is drawn by SparkFeedCard overlays on top of the film —
-                            // never reserve a black strip (that was the top gap on feed Sparks).
-                            muteOnlyControls: false,
-                            fillsFrame: useFill,
-                            topChromeReserve: 0,
-                            sharesFeedMute: true,
-                            autoplaySurface: autoplaySurface,
-                            onViewed: { Task { await PostsService.shared.recordView(post) } },
-                            onVideoSize: { applyVideoSize($0) }
-                        )
-                    }
+                    // Instant film — same warm first-frame path as other Feed videos.
+                    // No Frame0 underlay (expired thumbs were black voids on short cards).
+                    InFrameVideoPlayer(
+                        url: url,
+                        posterURL: nil,
+                        placement: "reel",
+                        countryCode: post.countryCode,
+                        contentCountryCode: post.countryCode,
+                        postID: post.id,
+                        muted: appState.feedVideosMuted,
+                        loops: true,
+                        preferArchivePlayer: ArchiveVideoPlayback.isArchiveURL(url),
+                        showsControls: false,
+                        muteOnlyControls: false,
+                        fillsFrame: useFill,
+                        topChromeReserve: 0,
+                        sharesFeedMute: true,
+                        autoplaySurface: autoplaySurface,
+                        showsPosterUnderlay: false,
+                        onViewed: { Task { await PostsService.shared.recordView(post) } },
+                        onVideoSize: { applyVideoSize($0) }
+                    )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.black)
+                    .background(Theme.videoVoid)
                     .clipped()
                     .animation(nil, value: useFill)
                 } else {
@@ -212,7 +243,7 @@ struct SparkFeedCard: View {
                 }
             }
 
-            // Tap opens full Sparks; top strip reserved for badge + mute (not tappable-away).
+            // Tap opens full Sparks; top strip reserved for badge + mute.
             VStack(spacing: 0) {
                 Color.clear
                     .frame(height: 52)
@@ -224,7 +255,7 @@ struct SparkFeedCard: View {
         }
         .frame(minWidth: 0, maxWidth: .infinity)
         .frame(height: cardHeight)
-        .animation(nil, value: mediaAspect)
+        .animation(nil, value: lockedHeight)
         .background {
             GeometryReader { geo in
                 Color.clear
@@ -236,7 +267,6 @@ struct SparkFeedCard: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .overlay(alignment: .topLeading) {
-            // Moderator Mature mark only — never keyword heuristic (avoids double / false badges).
             if post.isModeratorAdultMarked {
                 Text("18+")
                     .font(.caption2.weight(.bold))
@@ -249,7 +279,6 @@ struct SparkFeedCard: View {
                     .accessibilityLabel("18 plus content")
             }
         }
-        // Mute only — no Sparks/Hubs origin badges on film.
         .overlay(alignment: .topTrailing) {
             SparkFeedMuteButton()
                 .padding(.horizontal, 12)
@@ -264,54 +293,74 @@ struct SparkFeedCard: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityHint("Opens \(MatteryaCopy.sparks) full-screen player")
-        .onChange(of: post.id) { _, _ in
-            mediaAspect = nil
-            useFill = false
+        .onAppear {
+            syncSeedAspectFromMemory()
+            // Warm this Spark immediately so short cards mount a decoded frame, not void.
+            if let url = playURL, FeedVideoFocus.shared.allowsFeedAVWarm {
+                SparkWarmPool.shared.warmSingle(postID: post.id, url: url, deep: true)
+            }
+        }
+        .onChange(of: post.id) { _, newID in
+            let cached = SparkFeedAspectCache.aspect(for: newID)
+            mediaAspect = cached
+            lockedHeight = cached.map { SparkFeedAspectCache.height(forAspect: $0, width: cardWidth) }
+            useFill = cached.map { $0 < 1.0 } ?? true
             gravityLocked = false
-            livePosterURL = nil
+            syncSeedAspectFromMemory()
         }
         .task(id: post.id) {
-            await seedPosterAndAspect()
-        }
-        .onReceive(
-            NotificationCenter.default.publisher(for: .frame0PostersDidUpdate)
-                .receive(on: DispatchQueue.main)
-        ) { note in
-            guard !ScrollBudget.isFlinging else { return }
-            let ids = note.userInfo?["postIDs"] as? [String]
-            if let ids, !ids.isEmpty, !ids.contains(post.id) { return }
-            guard let cached = Frame0PosterCache.url(for: post.id),
-                  MediaURLResolver.isUsablePosterURL(cached)
-            else { return }
-            livePosterURL = cached
-            Task { await seedAspectFromPoster(cached) }
+            // Aspect before height commit: cache → sync poster → async poster → warm pool.
+            if lockedHeight == nil {
+                syncSeedAspectFromMemory()
+            }
+            if lockedHeight == nil, mediaAspect == nil {
+                await seedAspectFromPosterAsync()
+            }
+            // Warm often finishes presentationSize before this cell is focused —
+            // wait briefly so landscape locks short *before* first stable paint.
+            if lockedHeight == nil, mediaAspect == nil {
+                for _ in 0..<30 {
+                    if let a = SparkFeedAspectCache.aspect(for: post.id) {
+                        mediaAspect = a
+                        useFill = a < 1.0
+                        break
+                    }
+                    try? await Task.sleep(nanoseconds: 20_000_000)
+                }
+            }
+            // Lock once — never tall→short (or reverse) while on frame after this.
+            commitHeight(aspect: mediaAspect)
         }
     }
 
-    /// Resolve fresh Frame 0 and lock stage from poster pixels before AV measures.
     @MainActor
-    private func seedPosterAndAspect() async {
-        if let existing = posterURL {
-            livePosterURL = existing
-            await seedAspectFromPoster(existing)
-            return
+    private func seedAspectFromPosterAsync() async {
+        guard lockedHeight == nil else { return }
+        let candidates: [URL?] = [
+            Frame0PosterCache.url(for: post.id),
+            MediaURLResolver.posterURL(for: post),
+            post.sharedPost.flatMap { MediaURLResolver.posterURL(for: $0.asCountryPost) },
+        ]
+        for candidate in candidates {
+            guard let url = candidate, MediaURLResolver.isUsablePosterURL(url) else { continue }
+            if let image = await ImageCache.shared.image(for: url, maxPixelSize: 540) {
+                let pixel = CGSize(
+                    width: image.size.width * image.scale,
+                    height: image.size.height * image.scale
+                )
+                applyVideoSize(pixel)
+                return
+            }
         }
         if let signed = await Frame0PosterResolver.shared.posterURL(postID: post.id),
-           MediaURLResolver.isUsablePosterURL(signed) {
-            livePosterURL = signed
-            await seedAspectFromPoster(signed)
+           MediaURLResolver.isUsablePosterURL(signed),
+           let image = await ImageCache.shared.image(for: signed, maxPixelSize: 540) {
+            let pixel = CGSize(
+                width: image.size.width * image.scale,
+                height: image.size.height * image.scale
+            )
+            applyVideoSize(pixel)
         }
-    }
-
-    @MainActor
-    private func seedAspectFromPoster(_ url: URL) async {
-        guard !gravityLocked else { return }
-        guard let image = await ImageCache.shared.image(for: url, maxPixelSize: 540) else { return }
-        let pixel = CGSize(
-            width: image.size.width * image.scale,
-            height: image.size.height * image.scale
-        )
-        applyVideoSize(pixel)
     }
 
     private func openFullPlayer() {
@@ -319,7 +368,6 @@ struct SparkFeedCard: View {
             onOpen()
             return
         }
-        // Pre-warm origin + share ids so full-screen claim is a hit (IG-style).
         let start = ReelsRankingEngine.resolvePlayerStart(post)
         if let url = start.playableVideoURL ?? playURL {
             SparkWarmPool.shared.warmSingle(postID: start.id, url: url, deep: true)

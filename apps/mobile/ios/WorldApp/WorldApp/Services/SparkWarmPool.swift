@@ -1198,6 +1198,13 @@ final class SparkWarmPool {
                     player.isMuted = true
                     player.volume = 0
                 }
+                // Seed Spark feed card height before the cell paints (landscape → 16:9).
+                if let item = player.currentItem {
+                    let size = item.presentationSize
+                    if size.width > 2, size.height > 2 {
+                        SparkFeedAspectCache.store(postID, aspect: size.width / size.height)
+                    }
+                }
                 return true
             }
             try? await Task.sleep(nanoseconds: 40_000_000)
