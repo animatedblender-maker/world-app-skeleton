@@ -378,23 +378,11 @@ enum MediaURLResolver {
             return MediaPlaybackConfiguration(url: url, headers: nil)
         }
 
-        // Bunny CDN: ShortForm/TikTok play direct (HEAD 200). LongForm often still 404 on
-        // Bunny until sync — prefer REST /v1/playback (2.5s, no GraphQL) which returns
-        // signed R2 for misses. ShortForm skips this (no longform path).
+        // Bunny CDN: ALWAYS play direct (ShortForm + LongForm). Never pre-resolve
+        // /v1/playback here — Instagram-class warm windows fired N parallel REST calls
+        // on cell and every one timed out (-1001), starving AV + feed. LongForm Bunny
+        // 404s are handled by SparkWarmPool's one-shot R2 retry after lightReady fails.
         if looksLikeBunnyCDNURL(url) {
-            let hubsPlaybackID =
-                postID.map { id -> String? in
-                    if id.hasPrefix("masq:") || id.hasPrefix("anon:") { return nil }
-                    return id
-                } ?? nil
-            if isLongFormPlaybackURL(url), let hubsPlaybackID, !hubsPlaybackID.isEmpty {
-                if let live = await R2PlaybackResolver.shared.playURL(
-                    postID: hubsPlaybackID,
-                    fallback: url
-                ), !isBlockedR2PublicURL(live) {
-                    return MediaPlaybackConfiguration(url: live, headers: nil)
-                }
-            }
             return MediaPlaybackConfiguration(url: url, headers: nil)
         }
 

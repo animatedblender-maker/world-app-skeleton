@@ -2,8 +2,9 @@ import Foundation
 
 /// Resolves a **currently playable** URL for R2 video posts **when needed**.
 ///
-/// Call only when a presign is expired/near-expiry or playback failed — not on every play.
-/// Actor isolation keeps cache access async-safe (no NSLock in async contexts).
+/// Call only when a Bunny URL failed / presign expired — not on every warm.
+/// Hard concurrency cap: cell cannot absorb N parallel `/v1/playback` (device logs:
+/// dozens of -1001 while Feed stays black).
 actor R2PlaybackResolver {
     static let shared = R2PlaybackResolver()
 
@@ -16,6 +17,11 @@ actor R2PlaybackResolver {
     private var cache: [String: CacheEntry] = [:]
     private var inflight: [String: Task<URL?, Never>] = [:]
     private let cacheTTL: TimeInterval = 20 * 3600
+
+    /// Max simultaneous REST resolves — focus + one neighbor. Queue the rest.
+    private let maxConcurrentFetches = 2
+    private var activeFetches = 0
+    private var fetchWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// Live play URL for a post. Prefer `fallback` path when API is slow/fails.
     func playURL(postID: String, fallback: URL? = nil) async -> URL? {
@@ -43,7 +49,27 @@ actor R2PlaybackResolver {
         return result
     }
 
+    private func acquireFetchSlot() async {
+        if activeFetches < maxConcurrentFetches {
+            activeFetches += 1
+            return
+        }
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            fetchWaiters.append(cont)
+        }
+        activeFetches += 1
+    }
+
+    private func releaseFetchSlot() {
+        activeFetches = max(0, activeFetches - 1)
+        if !fetchWaiters.isEmpty {
+            fetchWaiters.removeFirst().resume()
+        }
+    }
+
     private func fetchAndCache(postID: String, fallback: URL?) async -> URL? {
+        await acquireFetchSlot()
+        defer { releaseFetchSlot() }
         do {
             let media = try await fetchPlaybackMedia(postID: postID)
             if let url = URL(string: media.url), url.scheme != nil,
@@ -94,7 +120,8 @@ actor R2PlaybackResolver {
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
         // Hard cap — Feed first-frame must never wait on a long API hang.
-        req.timeoutInterval = 2.5
+        // Cell + stampede: 2.5s × N parallel was the black-screen root in device logs.
+        req.timeoutInterval = 1.8
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         // Cached token only — ensureValidToken on every play made Hubs feel stuck.
         if let token = await MainActor.run(body: { AuthService.shared.accessToken() }) {
