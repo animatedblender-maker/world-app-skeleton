@@ -2616,12 +2616,21 @@ final class ArchiveVideoPlayerController: UIViewController {
                 }
                 SparkWarmPool.shared.markInUse(postID: postID)
             }
-            // Hubs long-form: try Bunny/R2 direct first; `/v1/playback` only when needed
-            // (pub-r2 / expired). Always `.focus` — this is the active theater player.
-            // Optimistic media.matterya.com URLs 404 when LongForm is not synced yet —
-            // AV fail path below one-shots signed R2.
+            // Hubs / Masquerade theater: Bunny-only when enabled — rewrite R2 keys onto
+            // media.matterya.com; never /v1/playback. Legacy path keeps focus REST freshen.
             var playURL: URL
-            if let postID = self.postID, !postID.isEmpty,
+            if MediaURLResolver.bunnyOnlyNoR2Backup {
+                if let bunny = MediaURLResolver.bunnyCDNURL(rewriting: url) {
+                    playURL = bunny
+                } else if MediaURLResolver.looksLikeBunnyCDNURL(url) {
+                    playURL = url
+                } else if ArchiveVideoPlayback.isArchiveURL(url) {
+                    playURL = await ArchiveVideoPlayback.resolvedPlaybackURL(for: url)
+                } else {
+                    let config = await MediaURLResolver.playbackConfiguration(for: url, postID: self.postID)
+                    playURL = config.url
+                }
+            } else if let postID = self.postID, !postID.isEmpty,
                MediaURLResolver.looksLikeR2HostedURL(url)
                 || MediaURLResolver.isBlockedR2PublicURL(url) {
                 let needsLive =
@@ -2657,7 +2666,6 @@ final class ArchiveVideoPlayerController: UIViewController {
                     }
                 }
             } else if MediaURLResolver.looksLikeBunnyCDNURL(url) {
-                // Bunny direct — R2 retry only after AV failure (handleFailure).
                 playURL = url
             } else if ArchiveVideoPlayback.isArchiveURL(url) {
                 playURL = await ArchiveVideoPlayback.resolvedPlaybackURL(for: url)
@@ -3334,9 +3342,26 @@ final class ArchiveVideoPlayerController: UIViewController {
         muted: Bool,
         startTime: Double
     ) async {
-        // One retry: Bunny/R2 → /v1/playback (CDN miss → signed R2); archive → CDN flip.
+        // One retry: Bunny rewrite or same-CDN flake; never /v1/playback when bunny-only.
         if !didRetry {
             didRetry = true
+            if MediaURLResolver.bunnyOnlyNoR2Backup {
+                if let bunny = MediaURLResolver.bunnyCDNURL(rewriting: original)
+                    ?? MediaURLResolver.bunnyCDNURL(rewriting: attempted),
+                   bunny.absoluteString != attempted.absoluteString {
+                    #if DEBUG
+                    print("[ArchiveVideo] bunny rewrite \(attempted.host ?? "") → \(bunny.host ?? "")")
+                    #endif
+                    await installPlayer(url: bunny, original: original, muted: muted, startTime: startTime)
+                    return
+                }
+                // Same Bunny URL — one more direct attempt (Range flake).
+                if MediaURLResolver.looksLikeBunnyCDNURL(attempted)
+                    || MediaURLResolver.looksLikeBunnyCDNURL(original) {
+                    await installPlayer(url: attempted, original: original, muted: muted, startTime: startTime)
+                    return
+                }
+            }
             let looksR2 = MediaURLResolver.looksLikeR2HostedURL(original)
                 || MediaURLResolver.looksLikeR2HostedURL(attempted)
                 || MediaURLResolver.isBlockedR2PublicURL(attempted)
@@ -3346,7 +3371,8 @@ final class ArchiveVideoPlayerController: UIViewController {
                 || message.localizedCaseInsensitiveContains("not found")
                 || message.localizedCaseInsensitiveContains("404")
                 || message.localizedCaseInsensitiveContains("unavailable")
-            if (looksR2 || looksBunny || permissionDenied), let postID, !postID.isEmpty {
+            if !MediaURLResolver.bunnyOnlyNoR2Backup,
+               (looksR2 || looksBunny || permissionDenied), let postID, !postID.isEmpty {
                 await R2PlaybackResolver.shared.noteFocusPostID(postID)
                 await R2PlaybackResolver.shared.invalidate(postID: postID)
                 if let live = await R2PlaybackResolver.shared.playURL(

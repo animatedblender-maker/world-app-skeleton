@@ -1743,9 +1743,29 @@ struct VideoPlayerView: View {
         player = nil
         loadFailed = false
 
-        // Pass 1: invalidate cache + force API playbackMedia (Bunny miss → signed R2).
+        // Pass 1: Bunny-only rewrite / Archive / Supabase — never /v1/playback→R2.
         if playbackRecoveryPasses == 1 {
             didRetryWithPublicURL = true
+            if MediaURLResolver.bunnyOnlyNoR2Backup {
+                if let bunny = MediaURLResolver.bunnyCDNURL(rewriting: url)
+                    ?? MediaURLResolver.bunnyCDNURL(rewriting: failedURL),
+                   bunny.absoluteString != failedURL.absoluteString {
+                    configuredURL = bunny
+                    installPlayer(using: MediaPlaybackConfiguration(url: bunny, headers: nil))
+                    return
+                }
+                let primary = await MediaURLResolver.playbackConfiguration(for: url, postID: postID)
+                if primary.url.absoluteString != failedURL.absoluteString {
+                    installPlayer(using: primary)
+                    return
+                }
+                // Same Bunny URL flake — one more direct attempt.
+                if MediaURLResolver.looksLikeBunnyCDNURL(failedURL)
+                    || MediaURLResolver.looksLikeBunnyCDNURL(url) {
+                    installPlayer(using: MediaPlaybackConfiguration(url: failedURL, headers: nil))
+                }
+                return
+            }
             if let postID {
                 await R2PlaybackResolver.shared.invalidate(postID: postID)
                 if let live = await R2PlaybackResolver.shared.playURL(
@@ -1790,6 +1810,11 @@ struct VideoPlayerView: View {
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard liveGate.isActive || preloadsWhenInactive else {
                 loadFailed = true
+                return
+            }
+            if MediaURLResolver.bunnyOnlyNoR2Backup {
+                let lastChance = await MediaURLResolver.playbackConfiguration(for: url, postID: postID)
+                installPlayer(using: lastChance)
                 return
             }
             if let postID {

@@ -42,6 +42,12 @@ enum SupabaseStorageAccess {
 }
 
 enum MediaURLResolver {
+    /// Bunny-only hot path (Feed + Sparks + Hubs + Masquerade).
+    /// Play `media.matterya.com` direct — never `/v1/playback`, never host-swap to signed R2.
+    /// R2 URLs from the API are rewritten to the same object key on Bunny when possible.
+    /// Hard AV miss (unsynced LongForm 404) stays unavailable until Bunny sync catches up.
+    static var bunnyOnlyNoR2Backup: Bool { true }
+
     /// Cloudflare Stream HLS / .m3u8 — abandoned (quota full). Never play these.
     static func isCloudflareStreamURL(_ url: URL) -> Bool {
         let lower = url.absoluteString.lowercased()
@@ -378,22 +384,34 @@ enum MediaURLResolver {
             return MediaPlaybackConfiguration(url: url, headers: nil)
         }
 
-        // Bunny CDN: ALWAYS play direct (ShortForm + LongForm). Never pre-resolve
-        // /v1/playback here — Instagram-class warm windows fired N parallel REST calls
-        // on cell and every one timed out (-1001), starving AV + feed. LongForm Bunny
-        // 404s are handled by SparkWarmPool's one-shot R2 retry after lightReady fails.
-        if looksLikeBunnyCDNURL(url) {
+        // Bunny-only: rewrite any R2/archive object key onto media.matterya.com and
+        // play direct. No /v1/playback (Feed, Sparks, Hubs slug theater, Masquerade).
+        if bunnyOnlyNoR2Backup {
+            if looksLikeBunnyCDNURL(url) {
+                return MediaPlaybackConfiguration(url: url, headers: nil)
+            }
+            if let bunny = bunnyCDNURL(rewriting: url) {
+                return MediaPlaybackConfiguration(url: bunny, headers: nil)
+            }
+            // Blocked pub-*.r2.dev with no extractable key — unplayable without REST.
+            if isBlockedR2PublicURL(url) {
+                return MediaPlaybackConfiguration(url: url, headers: nil)
+            }
+            // Fall through for Archive / Supabase / plain HTTPS (non-R2).
+        } else if looksLikeBunnyCDNURL(url) {
+            // Legacy: Bunny direct; R2 only after hard AV fail (see SparkWarmPool).
             return MediaPlaybackConfiguration(url: url, headers: nil)
         }
 
-        // R2: pub-*.r2.dev is 403/CF1010; expired signed GETs also fail. Fresh-presign via API.
+        // R2 live-presign via /v1/playback — disabled when bunnyOnlyNoR2Backup.
         // Skip Hubs `/v1/playback` for Masquerade `masq:` / `anon:` focus keys (not CountryPost ids).
         let hubsPlaybackID =
             postID.map { id -> String? in
                 if id.hasPrefix("masq:") || id.hasPrefix("anon:") { return nil }
                 return id
             } ?? nil
-        if looksLikeR2HostedURL(url), let hubsPlaybackID, !hubsPlaybackID.isEmpty {
+        if !bunnyOnlyNoR2Backup,
+           looksLikeR2HostedURL(url), let hubsPlaybackID, !hubsPlaybackID.isEmpty {
             let needsLive =
                 isBlockedR2PublicURL(url)
                 || !isPresignedObjectURL(url)
@@ -463,13 +481,33 @@ enum MediaURLResolver {
     }
 
     /// Bunny progressive CDN (`media.matterya.com` / `*.b-cdn.net`).
-    /// Play direct; fall back to R2 only after AV failure (keep Feed warm latency low).
+    /// Play direct; with `bunnyOnlyNoR2Backup` there is no R2 host-swap after AV failure.
     static func looksLikeBunnyCDNURL(_ url: URL) -> Bool {
         let host = (url.host ?? "").lowercased()
         if host.isEmpty { return false }
         if host == "media.matterya.com" { return true }
         if host.hasSuffix(".b-cdn.net") || host == "b-cdn.net" { return true }
         return false
+    }
+
+    /// Map an R2 / signed / pub URL onto the same object key on Bunny CDN.
+    /// Returns nil when the path is not a rewriteable media object key.
+    static func bunnyCDNURL(rewriting url: URL) -> URL? {
+        if looksLikeBunnyCDNURL(url) { return url }
+        let key = playbackAssetIdentity(for: url)
+        guard !key.isEmpty else { return nil }
+        // Only rewrite known media object shapes (video packs + Posts assets).
+        let lower = key.lowercased()
+        let looksMedia =
+            lower.hasSuffix(".mp4")
+            || lower.hasSuffix(".webm")
+            || lower.hasSuffix(".mov")
+            || lower.hasPrefix("shortform/")
+            || lower.hasPrefix("longform/")
+            || lower.hasPrefix("posts/")
+            || lower.split(separator: "/").count >= 2
+        guard looksMedia else { return nil }
+        return URL(string: "https://media.matterya.com/\(key)")
     }
 
     /// Stable object identity for remount decisions — ignore query (signed R2 refresh)

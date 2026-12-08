@@ -61,6 +61,15 @@ actor R2PlaybackResolver {
         fallback: URL? = nil,
         priority: R2PlaybackPriority = .opportunistic
     ) async -> URL? {
+        // Bunny-only hot path (Feed/Sparks/Hubs/Masquerade): never hit /v1/playback.
+        // Callers rewrite R2→media.matterya.com via MediaURLResolver.bunnyCDNURL.
+        if MediaURLResolver.bunnyOnlyNoR2Backup {
+            if let fallback, let bunny = MediaURLResolver.bunnyCDNURL(rewriting: fallback) {
+                return bunny
+            }
+            return fallback.flatMap { MediaURLResolver.looksLikeBunnyCDNURL($0) ? $0 : nil } ?? fallback
+        }
+
         let key = postID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return fallback }
 

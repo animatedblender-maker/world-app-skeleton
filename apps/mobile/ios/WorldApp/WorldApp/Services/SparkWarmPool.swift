@@ -12,7 +12,7 @@ typealias SharedMediaEngine = SparkWarmPool
 /// `AVPlayer` claimed when the user opens Reels (`parkLiveExportCandidates` → claim).
 ///
 /// Pipeline (Instagram-class):
-/// 1. Resolve Bunny CDN URL (R2 fallback via `/v1/playback` on miss)
+/// 1. Resolve Bunny CDN URL (`media.matterya.com` direct; no `/v1/playback` when bunny-only)
 /// 2. Sliding-window warm **before** viewport (`prepareFeedWindow` / `preparePlayerWindow`)
 /// 3. Decode first frame via `preroll` — paused at t≈0 (no separate Frame0 image)
 /// 4. Mount / claim the **existing** player — never remount a ready buffer
@@ -1103,13 +1103,11 @@ final class SparkWarmPool {
             r2ResourceLoader: retainedLoader
         )
         // Fire-and-forget fill so maxConcurrentWarms frees for the next neighbor.
-        // CRITICAL: never /v1/playback on soft timeout — that evicted a still-loading
-        // Bunny player and stampeded api.matterya.com while AV was mid-Range (device
-        // logs: focus R2 -1001 + PlayerRemoteXPC black). R2 only on hard AV .failed,
-        // and only for the FeedVideoFocus winner.
-        let retry = allowPlaybackRetry
+        // Bunny-only: never /v1/playback on soft timeout or hard fail (Feed/Sparks/
+        // Hubs/Masquerade). Soft timeout leaves the slot loading; hard fail evicts.
         let deep = deepPreroll
         let src = sourceURL
+        let allowLegacyR2 = allowPlaybackRetry && !MediaURLResolver.bunnyOnlyNoR2Backup
         Task { @MainActor in
             let ok: Bool
             if deep {
@@ -1122,13 +1120,19 @@ final class SparkWarmPool {
             let itemFailed =
                 player.status == .failed || player.currentItem?.status == .failed
             // Soft timeout: leave the slot — Bunny may still become readyToPlay.
-            // Evicting + REST here was the black-film root after election worked.
             guard itemFailed else { return }
+
+            // Bunny-only: drop the dead slot. Unsynced LongForm 404 stays unavailable
+            // until Bunny sync; no REST stampede, no R2 host swap.
+            if MediaURLResolver.bunnyOnlyNoR2Backup {
+                self.evict(postID)
+                return
+            }
 
             let canRetryHost = MediaURLResolver.looksLikeR2HostedURL(src)
                 || MediaURLResolver.looksLikeBunnyCDNURL(src)
             let isFocus = FeedVideoFocus.shared.matchesPostID(postID)
-            guard retry, canRetryHost, isFocus else {
+            guard allowLegacyR2, canRetryHost, isFocus else {
                 self.evict(postID)
                 return
             }

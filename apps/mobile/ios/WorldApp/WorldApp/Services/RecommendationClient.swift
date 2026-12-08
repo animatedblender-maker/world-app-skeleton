@@ -141,7 +141,9 @@ enum RecommendationClient {
     private static let circuitCooldown: TimeInterval = 20
 
     /// Edge-warm play URLs (POST /v1/playback/batch). Never blocks UI / token refresh.
+    /// No-op when Bunny-only — batch REST competed with film under the finger.
     static func warmPlaybackURLs(_ postIDs: [String]) async {
+        if MediaURLResolver.bunnyOnlyNoR2Backup { return }
         let now = Date()
         warmLock.lock()
         if now < circuitOpenUntil {
