@@ -143,6 +143,13 @@ actor Frame0PosterResolver {
             rememberNegative(key)
             return fallback
         }
+        // Feed autoplay owns the radio — soft-miss singles so /v1/poster never
+        // races Bunny under the finger (device logs: poster -1001 + black film).
+        let feedFilmPriority = await MainActor.run { FeedVideoFocus.shared.autoplayUnlocked }
+        if feedFilmPriority {
+            rememberNegative(key, ttl: softFailTTL)
+            return fallback
+        }
         // Batch circuit open → soft-miss singles. Do not stampede /v1/poster/{id}
         // (that starved URLSession and froze tab switches while api was cold).
         if Date() < batchCircuitOpenUntil {
@@ -202,6 +209,9 @@ actor Frame0PosterResolver {
     func prefetch(postIDs: [String]) async {
         let now = Date()
         if now < batchCircuitOpenUntil { return }
+        // Yield entirely while Feed autoplay is live — film > Frame0 thumbs.
+        let feedFilmPriority = await MainActor.run { FeedVideoFocus.shared.autoplayUnlocked }
+        if feedFilmPriority { return }
 
         let ids = Set(
             postIDs

@@ -1870,11 +1870,7 @@ final class HomeFeedStore {
             Array(appended.prefix(min(appended.count, 24))),
             maxPixelSize: 480
         )
-        Task(priority: .userInitiated) {
-            await Frame0PosterResolver.shared.prefetch(
-                postIDs: Array(appended.prefix(min(appended.count, 12)).map(\.id))
-            )
-        }
+        // No Frame0 on Feed loadMore — /v1/poster competed with Bunny under the finger.
         #if DEBUG
         print("[HomeFeed] loadMore +\(appended.count) pool=\(posts.count) window=\(windowLimit) recycle=\(recyclePass)")
         #endif

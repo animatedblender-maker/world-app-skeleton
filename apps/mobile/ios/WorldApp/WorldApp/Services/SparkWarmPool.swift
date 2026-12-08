@@ -40,9 +40,10 @@ final class SparkWarmPool {
         /// Feed matches Sparks ahead window — same instant-land feel on scroll.
         static var playerAheadFeed: Int { playerAheadSparks }
         static var playerAheadSparks: Int {
-            if isConstrained { return 4 }
-            if isMid { return 6 }
-            return 8
+            // Cell + Maximum ahead stampeded Bunny Range and API together.
+            if isConstrained { return 2 }
+            if isMid { return 3 }
+            return 4
         }
         static var playerAheadHubs: Int {
             if coldOpen { return 2 }
@@ -61,18 +62,20 @@ final class SparkWarmPool {
         }
         /// Focus + full ahead deep window (parked + claimed). Bigger pool = fling survivors.
         static var maxSlots: Int {
-            if coldOpen { return 5 }
-            if isConstrained { return 6 }
-            if isMid { return 8 }
-            return 10
+            if coldOpen { return 3 }
+            if isConstrained { return 4 }
+            if isMid { return 5 }
+            return 6
         }
         /// Bidirectional keep — previous reel stays claimable for instant reverse swipe.
         static var playerBehind: Int { isConstrained ? 1 : 2 }
-        /// Parallel warms fill the ahead window before the next card enters frame.
+        /// Parallel warms — keep low so Bunny Range + api.matterya.com share one radio.
+        /// 5 concurrent AV on cell starved film (PlayerRemoteXPC + API -1001).
         static var maxConcurrentWarms: Int {
-            if coldOpen { return 3 }
-            if isConstrained { return 3 }
-            return 5
+            if coldOpen { return 1 }
+            if isConstrained { return 1 }
+            if isMid { return 2 }
+            return 2
         }
         // Short first-frame buffers — Instagram starts on ~1s then deepens on play.
         static var forwardBufferDeep: Double { isConstrained ? 1.5 : 2.5 }
@@ -80,7 +83,7 @@ final class SparkWarmPool {
         static var peakBitRateDeep: Double { isConstrained ? 2_000_000 : 3_500_000 }
         static var peakBitRateLight: Double { isConstrained ? 1_200_000 : 2_200_000 }
         /// Mid-fling destination band — LazyVStack skips cells; warm far ahead of tip.
-        static var flingAhead: Int { isConstrained ? 5 : 8 }
+        static var flingAhead: Int { isConstrained ? 2 : 3 }
     }
 
     /// How aggressively to warm the Sparks sliding window.
@@ -1055,8 +1058,10 @@ final class SparkWarmPool {
             r2ResourceLoader: retainedLoader
         )
         // Fire-and-forget fill so maxConcurrentWarms frees for the next neighbor.
-        // One-shot /v1/playback ONLY for the FeedVideoFocus winner — ahead-warm Bunny
-        // timeouts must not stampede REST (device logs: N× -1001 → zero film).
+        // CRITICAL: never /v1/playback on soft timeout — that evicted a still-loading
+        // Bunny player and stampeded api.matterya.com while AV was mid-Range (device
+        // logs: focus R2 -1001 + PlayerRemoteXPC black). R2 only on hard AV .failed,
+        // and only for the FeedVideoFocus winner.
         let retry = allowPlaybackRetry
         let deep = deepPreroll
         let src = sourceURL
@@ -1067,18 +1072,19 @@ final class SparkWarmPool {
             } else {
                 ok = await self.lightReady(postID: postID, player: player)
             }
-            let canRetryHost = MediaURLResolver.looksLikeR2HostedURL(src)
-                || MediaURLResolver.looksLikeBunnyCDNURL(src)
-            guard !ok, retry, canRetryHost else { return }
+            if ok { return }
 
-            let isFocus = FeedVideoFocus.shared.matchesPostID(postID)
             let itemFailed =
                 player.status == .failed || player.currentItem?.status == .failed
-            if !isFocus {
-                // Non-focus: never call /v1/playback — that starved the winner on cell.
-                // Hard AV fail → drop slot so a later prepare can retry Bunny.
-                // Soft timeout → leave slot (item may still become readyToPlay).
-                if itemFailed { self.evict(postID) }
+            // Soft timeout: leave the slot — Bunny may still become readyToPlay.
+            // Evicting + REST here was the black-film root after election worked.
+            guard itemFailed else { return }
+
+            let canRetryHost = MediaURLResolver.looksLikeR2HostedURL(src)
+                || MediaURLResolver.looksLikeBunnyCDNURL(src)
+            let isFocus = FeedVideoFocus.shared.matchesPostID(postID)
+            guard retry, canRetryHost, isFocus else {
+                self.evict(postID)
                 return
             }
 
@@ -1090,8 +1096,10 @@ final class SparkWarmPool {
             ),
                   !MediaURLResolver.isBlockedR2PublicURL(live),
                   live.absoluteString != src.absoluteString
-            else { return }
-            // Drop the dead slot so re-warm can park a fresh item (Bunny 404 / expired R2).
+            else {
+                self.evict(postID)
+                return
+            }
             self.evict(postID)
             await self.warm(
                 postID: postID,
@@ -1106,7 +1114,8 @@ final class SparkWarmPool {
     /// Returns false when the item died (caller may one-shot /v1/playback retry).
     @discardableResult
     private func lightReady(postID: String, player: AVPlayer) async -> Bool {
-        for _ in 0..<25 {
+        // ~2.4s — soft timeout must NOT trip R2; give Bunny Range time on cell.
+        for _ in 0..<60 {
             guard isParked(postID: postID, player: player) else { return true }
             if player.currentItem == nil || player.status == .failed
                 || player.currentItem?.status == .failed {
@@ -1130,8 +1139,7 @@ final class SparkWarmPool {
             }
             try? await Task.sleep(nanoseconds: 40_000_000)
         }
-        // Timeout without readyToPlay → FAIL so Bunny 404 triggers R2 /v1/playback retry.
-        // Returning isParked here lied "ok" and left Feed on a dead CDN URL forever.
+        // Soft timeout — slot stays; caller must not REST-retry (Bunny still loading).
         return false
     }
 
@@ -1166,9 +1174,9 @@ final class SparkWarmPool {
         stillOwned: @escaping () -> Bool,
         onDead: @escaping () -> Void
     ) async -> Bool {
-        // ~1.0s max — dead Bunny/404 must fail fast so R2 retry / next neighbor can run.
-        // Old 80×40ms (~3.2s) × N queued LongForms felt like a minute of black Feed.
-        for _ in 0..<25 {
+        // ~2.4s — soft timeout leaves the slot loading (no /v1/playback). Hard .failed
+        // still returns false quickly inside the loop for focus R2.
+        for _ in 0..<60 {
             guard stillOwned() else { return true }
             if player.currentItem == nil {
                 onDead()
@@ -1239,8 +1247,7 @@ final class SparkWarmPool {
             }
             try? await Task.sleep(nanoseconds: 40_000_000)
         }
-        // Timed out with no first frame — must be false so warm() retries via /v1/playback
-        // (many LongForm Bunny keys are still 404 until sync; Sparks CDN is fine).
+        // Soft timeout — keep loading; hard 404 hits .failed above for focus R2.
         return false
     }
 

@@ -128,11 +128,9 @@ final class ImageCache: @unchecked Sendable {
             return nil
         }
         prefetch(urls, maxPixelSize: maxPixelSize, aggressive: aggressive)
-        if !missingFrame0IDs.isEmpty {
-            Task {
-                await Frame0PosterResolver.shared.prefetch(postIDs: missingFrame0IDs)
-            }
-        }
+        // Skip Frame0 here — Feed/Sparks strip callers were stampeding /v1/poster
+        // while Bunny film loaded. Hubs shelves use prefetchHubsListThumbnails.
+        _ = missingFrame0IDs
     }
 
     /// Hubs For you / shelves — every visible card needs a poster. Balanced-light Feed caps

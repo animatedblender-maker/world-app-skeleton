@@ -352,15 +352,8 @@ struct SparkFeedCard: View {
                 return
             }
         }
-        if let signed = await Frame0PosterResolver.shared.posterURL(postID: post.id),
-           MediaURLResolver.isUsablePosterURL(signed),
-           let image = await ImageCache.shared.image(for: signed, maxPixelSize: 540) {
-            let pixel = CGSize(
-                width: image.size.width * image.scale,
-                height: image.size.height * image.scale
-            )
-            applyVideoSize(pixel)
-        }
+        // Never hit /v1/poster here — instant-film Feed + cell radio must stay on Bunny AV.
+        // Aspect locks from warm presentationSize / embedded poster only.
     }
 
     private func openFullPlayer() {

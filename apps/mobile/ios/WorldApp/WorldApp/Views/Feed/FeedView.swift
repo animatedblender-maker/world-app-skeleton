@@ -419,9 +419,7 @@ struct FeedView: View {
                     maxPixelSize: 320,
                     aggressive: false
                 )
-                Task(priority: .utility) {
-                    await Frame0PosterResolver.shared.prefetch(postIDs: Array(reels.prefix(3).map(\.id)))
-                }
+                // No Frame0 prefetch on Feed open — /v1/poster competed with Bunny film.
             }
         }
 
@@ -443,13 +441,7 @@ struct FeedView: View {
                 hubsStrip,
                 maxPixelSize: YouTubeMediaLayout.hubsListThumbMaxPixel
             )
-            if FeedVideoFocus.shared.allowsFeedAVWarm {
-                Task(priority: .utility) {
-                    await Frame0PosterResolver.shared.prefetch(
-                        postIDs: Array(hubsStrip.prefix(3).map(\.id))
-                    )
-                }
-            }
+            // Frame0 deferred — Feed film owns the radio after autoplay unlock.
         }
     }
 
@@ -521,9 +513,7 @@ struct FeedView: View {
                 maxPixelSize: 320,
                 aggressive: false
             )
-            Task(priority: .utility) {
-                await Frame0PosterResolver.shared.prefetch(postIDs: Array(merged.prefix(3).map(\.id)))
-            }
+            // No Frame0 — Feed film owns api.matterya.com connection budget.
         }
     }
 
@@ -533,15 +523,9 @@ struct FeedView: View {
         let hubs = Array((newOnPlay + continueWatching).prefix(3))
         if !sparks.isEmpty {
             ImageCache.shared.prefetchPostThumbnails(sparks, maxPixelSize: 320, aggressive: false)
-            Task(priority: .utility) {
-                await Frame0PosterResolver.shared.prefetch(postIDs: Array(sparks.prefix(2).map(\.id)))
-            }
         }
         if !hubs.isEmpty {
             ImageCache.shared.prefetchPostThumbnails(hubs, maxPixelSize: 280, aggressive: false)
-            Task(priority: .utility) {
-                await Frame0PosterResolver.shared.prefetch(postIDs: Array(hubs.prefix(2).map(\.id)))
-            }
         }
     }
 
@@ -617,9 +601,6 @@ struct FeedView: View {
                 continueWatching,
                 maxPixelSize: YouTubeMediaLayout.hubsListThumbMaxPixel
             )
-            Task(priority: .utility) {
-                await Frame0PosterResolver.shared.prefetch(postIDs: continueWatching.map(\.id))
-            }
         }
     }
 

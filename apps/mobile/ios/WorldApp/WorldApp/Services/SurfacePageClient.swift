@@ -35,8 +35,10 @@ enum SurfacePageClient {
         }
         // Watched + in-pager IDs — delivery ledger alone is serve-once, not watch-once.
         var exclude = excludeIds
-        exclude.append(contentsOf: SparkDiscoveryEngine.viewedIDList(limit: 200))
-        if let compact = compactExcludeQuery(exclude, maxIds: 64, maxChars: 1800), !compact.isEmpty {
+        // Small exclude — fat 50+ UUID query strings timed out on cell (-1001) while
+        // film under the finger starved. Client still filters viewed locally.
+        exclude.append(contentsOf: SparkDiscoveryEngine.viewedIDList(limit: 48))
+        if let compact = compactExcludeQuery(exclude, maxIds: 32, maxChars: 900), !compact.isEmpty {
             q["exclude"] = compact
         }
         return await get(
@@ -71,7 +73,7 @@ enum SurfacePageClient {
     }
 
     /// Cap exclude list by count + raw byte size. Prefer short UUIDs over long r2 paths.
-    static func compactExcludeQuery(_ ids: [String], maxIds: Int = 48, maxChars: Int = 1800) -> String? {
+    static func compactExcludeQuery(_ ids: [String], maxIds: Int = 32, maxChars: Int = 900) -> String? {
         var out: [String] = []
         var seen = Set<String>()
         var chars = 0
