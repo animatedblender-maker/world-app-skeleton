@@ -367,6 +367,7 @@ struct FeedScrollWarmBridge: UIViewRepresentable {
         private var panObs: NSKeyValueObservation?
         private var attached = false
         private var lastWarmAt: Date = .distantPast
+        private var wasDecelerating = false
 
         func attach(from anchor: UIView) {
             guard !attached else { return }
@@ -402,7 +403,8 @@ struct FeedScrollWarmBridge: UIViewRepresentable {
         private func onPan(state: UIGestureRecognizer.State, offsetY: CGFloat, velocityY: CGFloat) {
             switch state {
             case .began:
-                ScrollBudget.noteScrollActivity(dragging: true)
+                // Do not mark fling on touch-down — wait for real velocity.
+                break
             case .ended, .cancelled, .failed:
                 ScrollBudget.noteScrollActivity(velocityY: velocityY / 1000, dragging: false)
                 let projected = offsetY - velocityY * 0.35
@@ -411,7 +413,7 @@ struct FeedScrollWarmBridge: UIViewRepresentable {
                     velocityY: velocityY,
                     targetY: projected
                 )
-                if abs(velocityY) < 80 {
+                if abs(velocityY) < 120 {
                     ScrollBudget.noteSettled()
                 }
             default:
@@ -421,16 +423,26 @@ struct FeedScrollWarmBridge: UIViewRepresentable {
 
         @MainActor
         private func onScroll(offsetY: CGFloat, velocityY: CGFloat, dragging: Bool, decelerating: Bool) {
+            if wasDecelerating, !decelerating, !dragging {
+                wasDecelerating = false
+                ScrollBudget.noteSettled()
+            } else {
+                wasDecelerating = decelerating
+            }
             let now = Date()
             guard now.timeIntervalSince(lastWarmAt) >= 0.08 else { return }
             lastWarmAt = now
-            if dragging || decelerating || abs(velocityY) > 40 {
+            // Fling warm only on real motion / deceleration — not every slow drag tick.
+            if decelerating || abs(velocityY) > 80 {
                 ScrollBudget.noteScrollActivity(velocityY: velocityY / 1000, dragging: dragging)
                 HomeFeedStore.shared.noteScrollWarm(
                     offsetY: offsetY,
                     velocityY: velocityY,
                     targetY: nil
                 )
+            } else if dragging, abs(velocityY) <= 80 {
+                // Finger nearly still — clear fling so autoplay can elect under the finger.
+                ScrollBudget.noteScrollActivity(velocityY: 0, dragging: true)
             }
         }
 

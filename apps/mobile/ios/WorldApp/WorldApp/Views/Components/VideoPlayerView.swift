@@ -2644,6 +2644,8 @@ struct InFrameVideoPlayer: View {
     @State private var playGateAllowCold = false
     @State private var deactivateTask: Task<Void, Never>?
     @State private var lastReportedRatio: CGFloat = -1
+    /// Last global frame for settle re-election (GeometryReader won't fire when scroll stops).
+    @State private var lastGlobalFrame: CGRect = .null
 
     init(
         url: URL,
@@ -3279,13 +3281,19 @@ struct InFrameVideoPlayer: View {
                 .onChange(of: appState.selectedTab) { _, _ in
                     reportVisibility(proxy.frame(in: .global))
                 }
+                // Scroll stop does not move midY — force re-elect so playGate opens.
+                .onReceive(NotificationCenter.default.publisher(for: .scrollBudgetDidSettle)) { _ in
+                    let f = lastGlobalFrame.isNull ? proxy.frame(in: .global) : lastGlobalFrame
+                    reportVisibility(f, forceElect: true)
+                }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
-    private func reportVisibility(_ frame: CGRect) {
+    private func reportVisibility(_ frame: CGRect, forceElect: Bool = false) {
+        lastGlobalFrame = frame
         // Hidden feed (still mounted under Profile) must not steal the autoplay winner.
         guard surfaceLive else {
             if lastReportedRatio >= 0 {
@@ -3299,9 +3307,7 @@ struct InFrameVideoPlayer: View {
 
         let metrics = FeedVideoFocus.visibilityMetrics(for: frame)
         let ratio = metrics.ratio
-        let flinging = ScrollBudget.isFlinging
-        // Mid-fling: GeometryReader only updates election at play-threshold crossings.
-        // Still open preloadGate so approaching cards paint first frame (paused).
+        let flinging = ScrollBudget.isFlinging && !forceElect
         let playT = FeedVideoFocus.playThreshold
         let keepT = FeedVideoFocus.keepThreshold
         let preloadT = FeedVideoFocus.preloadThreshold
@@ -3328,13 +3334,12 @@ struct InFrameVideoPlayer: View {
         } else if ratio < preloadT, preloadGate, !playGate {
             preloadGate = false
         }
+        // Fast fling: still elect any card at/above play threshold. Old path only reported
+        // on threshold *crossings*, so a card already ≥25% visible never became winner
+        // until the next midY change after settle (which often never came).
         if flinging {
-            let deadband: CGFloat = 0.10
-            if !crossedPlay, abs(ratio - lastReportedRatio) < deadband, lastReportedRatio >= 0 {
-                return
-            }
             lastReportedRatio = ratio
-            if crossedPlay {
+            if ratio >= playT || crossedPlay || forceElect {
                 FeedVideoFocus.shared.report(
                     id: focusID,
                     visibleRatio: ratio,
@@ -3345,7 +3350,7 @@ struct InFrameVideoPlayer: View {
             }
             return
         }
-        if !crossedPlay, abs(ratio - lastReportedRatio) < 0.03, lastReportedRatio >= 0 {
+        if !forceElect, !crossedPlay, abs(ratio - lastReportedRatio) < 0.03, lastReportedRatio >= 0 {
             // Still push absolute height/midY so equal-ratio Hubs re-elect by height/center.
             FeedVideoFocus.shared.report(
                 id: focusID,

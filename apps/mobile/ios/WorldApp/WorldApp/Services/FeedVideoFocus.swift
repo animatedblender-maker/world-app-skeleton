@@ -121,6 +121,9 @@ final class FeedVideoFocus {
             ColdOpenGate.begin(seconds: 2.5)
             PerformanceTelemetry.mark("feed_autoplay_unlock_mark")
             PerformanceTelemetry.milestoneFromLaunch("feed_autoplay_unlock", surface: "app")
+            #if DEBUG
+            print("[FeedVideoFocus] autoplay unlocked")
+            #endif
             scheduleRecompute()
             try? await Task.sleep(nanoseconds: 40_000_000)
             guard !Task.isCancelled else { return }
@@ -328,6 +331,9 @@ final class FeedVideoFocus {
         guard winner != previous else { return }
         activeID = winner
         generation &+= 1
+        #if DEBUG
+        print("[FeedVideoFocus] winner=\(winner ?? "nil") prev=\(previous ?? "nil") unlocked=\(autoplayUnlocked)")
+        #endif
         if let winner {
             silenceWhenEmptyTask?.cancel()
             silenceWhenEmptyTask = nil

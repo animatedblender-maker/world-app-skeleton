@@ -1086,16 +1086,23 @@ enum ScrollBudget: Sendable {
         }
     }
 
-    /// Sparks / UIScrollView: mark fling from drag velocity so warm/prefetch stay off the main thread.
+    /// Sparks / UIScrollView: mark fling from **velocity** so warm/prefetch stay light.
+    /// Finger-down browsing (dragging with near-zero velocity) must NOT count as fling —
+    /// that kept `isFlinging` true forever under the finger and blocked Feed autoplay election
+    /// (device: scroll for minutes, pool grows, zero videos play).
     nonisolated static func noteScrollActivity(velocityY: CGFloat = 0, dragging: Bool = false) {
         let now = Date()
         lock.lock()
         defer { lock.unlock() }
-        if dragging || abs(velocityY) > 0.25 {
+        // pts/ms from FeedScrollWarmBridge (`velocityY / 1000`); Sparks may pass similar scale.
+        if abs(velocityY) > 0.35 {
             // Hold through deceleration only — settle handlers call `noteSettled()` to clear.
             flingUntil = now.addingTimeInterval(0.55)
             burst = max(burst, 3)
             settleArmed = true
+        } else if dragging, abs(velocityY) <= 0.35 {
+            // Slow / paused drag: clear fling so the visible card can elect and play.
+            flingUntil = .distantPast
         }
     }
 
