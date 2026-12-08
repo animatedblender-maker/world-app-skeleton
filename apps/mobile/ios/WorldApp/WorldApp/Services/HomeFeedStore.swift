@@ -49,6 +49,8 @@ final class HomeFeedStore {
     private(set) var feedSessionId = UUID().uuidString
     /// True once we painted anything (cache/demo/network).
     private(set) var didPaint = false
+    /// Launch SLOs: emit visible/interactive once at first scrollable paint (not after full reshape).
+    private var didEmitLaunchPaintMilestones = false
     /// Uploading / sharing video shadows — first cards under Sparks / Continue / New rails.
     private(set) var pendingUploads: [FeedUploadPlaceholder] = []
     /// Single home surface — Phase-0 recsys (following priority + discovery in one stream).
@@ -449,6 +451,30 @@ final class HomeFeedStore {
         _ = await work.result
     }
 
+    /// Butter-Smooth: `app_start_to_feed_visible` / `interactive` at first scrollable paint.
+    /// Do not wait for thin-network reshape finish (that was the 4.3s Grafana lie).
+    func noteLaunchPaintMilestonesIfNeeded(source: String) {
+        guard !didEmitLaunchPaintMilestones else { return }
+        guard didPaint, !posts.isEmpty else { return }
+        didEmitLaunchPaintMilestones = true
+        let meta = [
+            "source": source,
+            "posts": "\(posts.count)",
+            "didPaint": "1",
+        ]
+        PerformanceTelemetry.milestoneFromLaunch(
+            "app_start_to_feed_visible",
+            surface: "feed",
+            meta: meta
+        )
+        PerformanceTelemetry.milestoneFromLaunch(
+            "app_start_to_feed_interactive",
+            surface: "feed",
+            meta: meta
+        )
+        PerformanceTelemetry.flushSoon()
+    }
+
     /// App Store / Simulator capture seed — bypasses network wipe.
     func applyScreenshotSeed(_ seed: [CountryPost]) {
         guard ScreenshotMode.isActive, !seed.isEmpty else { return }
@@ -459,6 +485,7 @@ final class HomeFeedStore {
         isRefreshing = false
         hasMore = false
         errorMessage = nil
+        noteLaunchPaintMilestonesIfNeeded(source: "screenshot_seed")
     }
 
     private func runFreshSession(forceReplace: Bool) async {
@@ -540,6 +567,7 @@ final class HomeFeedStore {
                     isBootstrapping = false
                     didPaint = true
                     isRefreshing = false
+                    noteLaunchPaintMilestonesIfNeeded(source: "disk_cache")
                     Task { await warmHead(lite: true) }
                     // Soft rank after paint if the user has not scrolled yet.
                     let genCapture = gen
@@ -626,6 +654,7 @@ final class HomeFeedStore {
                     isBootstrapping = false
                     didPaint = true
                     hasMore = thin.nextCursor != nil || head.count >= 8
+                    noteLaunchPaintMilestonesIfNeeded(source: "thin_feed")
                     Task { await warmHead(lite: true) }
 
                     // Always fill inventory in the background after paint (not only pull-to-refresh).
@@ -690,6 +719,7 @@ final class HomeFeedStore {
                     rememberDisplayedHead()
                     didPaint = true
                     hasMore = sparkPage?.nextCursor != nil || ranked.count >= 8
+                    noteLaunchPaintMilestonesIfNeeded(source: "sparks_fallback")
                     Task { await warmHead(lite: true) }
                 }
             }
@@ -1057,6 +1087,7 @@ final class HomeFeedStore {
                 applyPosts(woven, replace: true, sessionId: feedSessionId, alreadyRanked: true)
                 isBootstrapping = false
                 didPaint = true
+                noteLaunchPaintMilestonesIfNeeded(source: "hydrate_cache")
                 // Thumbs only until autoplay unlock — AV/Frame0 under splash freezes + ghost audio.
                 Task { await warmHead(lite: true) }
             }
@@ -1149,6 +1180,7 @@ final class HomeFeedStore {
                 applyPosts(capped, replace: true, sessionId: feedSessionId, alreadyRanked: true)
                 ContentCache.shared.setPosts(posts, for: .homeFeed)
                 didPaint = true
+                noteLaunchPaintMilestonesIfNeeded(source: fromThin ? "first_paint_thin" : "first_paint_network")
                 Task { await warmHead(lite: true) }
                 hasMore = true
                 recyclePass = 0

@@ -3122,6 +3122,7 @@ struct InFrameVideoPlayer: View {
         if !showsPosterUnderlay {
             guard playGate || preloadGate else { return }
             framesReady = true
+            noteFeedVideoFirstFrameIfNeeded()
             if playGate, sharesFeedMute {
                 let wantMute = appState.feedVideosMuted
                 isMuted = wantMute
@@ -3133,6 +3134,7 @@ struct InFrameVideoPlayer: View {
         }
         guard playGate else { return }
         framesReady = true
+        noteFeedVideoFirstFrameIfNeeded()
         if sharesFeedMute {
             let wantMute = appState.feedVideosMuted
             isMuted = wantMute
@@ -3140,6 +3142,28 @@ struct InFrameVideoPlayer: View {
                 activatePlaybackAudioIfNeeded(unmuted: true)
             }
         }
+    }
+
+    /// Butter-Smooth: first decoded Feed AV frame after autoplay unlock (Grafana was n=0).
+    private func noteFeedVideoFirstFrameIfNeeded() {
+        guard autoplaySurface == .home || autoplaySurface == .masquerade else { return }
+        let meta: [String: String] = [
+            "post": String((postID ?? "").prefix(12)),
+            "surface": autoplaySurface == .masquerade ? "masquerade" : "feed",
+            "playGate": playGate ? "1" : "0",
+        ]
+        PerformanceTelemetry.milestone(
+            "feed_video_first_frame",
+            surface: "feed",
+            from: "feed_autoplay_unlock_mark",
+            meta: meta
+        )
+        PerformanceTelemetry.milestoneFromLaunch(
+            "feed_video_first_frame_from_launch",
+            surface: "feed",
+            meta: meta
+        )
+        PerformanceTelemetry.flushSoon()
     }
 
     /// Instant on for play; delayed off so GeometryReader glitches don't pause full-screen cards.

@@ -119,6 +119,7 @@ final class FeedVideoFocus {
             guard !Task.isCancelled else { return }
             autoplayUnlocked = true
             ColdOpenGate.begin(seconds: 2.5)
+            PerformanceTelemetry.mark("feed_autoplay_unlock_mark")
             PerformanceTelemetry.milestoneFromLaunch("feed_autoplay_unlock", surface: "app")
             scheduleRecompute()
             try? await Task.sleep(nanoseconds: 40_000_000)

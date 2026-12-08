@@ -227,6 +227,8 @@ private final class MetricsStore: @unchecked Sendable {
             || name.hasPrefix("profile_")
             || name.hasPrefix("messages_inbox")
             || name == "sparks_open_first_frame"
+            || name == "feed_video_first_frame"
+            || name == "feed_video_first_frame_from_launch"
         if oncePerSession {
             if emittedNames.contains(name) {
                 lock.unlock()

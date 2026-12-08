@@ -75,13 +75,8 @@ struct FeedView: View {
             // but rank is off-main. Strips network is deferred so first scroll stays smooth.
             PerformanceTelemetry.markIfAbsent("feed_task_start")
             paintStripsFromCache()
-            if store.didPaint || !store.displayedPosts.isEmpty || hasAnyStrip {
-                PerformanceTelemetry.milestoneFromLaunch(
-                    "app_start_to_feed_visible",
-                    surface: "feed",
-                    meta: ["source": "cache_or_strip"]
-                )
-            }
+            // Emit at first scrollable paint (cache) — do not wait for network reshape.
+            store.noteLaunchPaintMilestonesIfNeeded(source: "feed_task_pre_reshape")
             // Cold open / 5m away / pull → full reshape. Share-only gen bumps soft-merge.
             let freshBump = appState.feedFreshSessionToken != lastHandledFreshToken
             lastHandledFreshToken = appState.feedFreshSessionToken
@@ -91,14 +86,8 @@ struct FeedView: View {
             await store.beginFreshSession(forceReplace: forceReshape)
             guard !Task.isCancelled else { return }
             paintStripsFromCache()
-            PerformanceTelemetry.milestoneFromLaunch(
-                "app_start_to_feed_interactive",
-                surface: "feed",
-                meta: [
-                    "posts": "\(store.displayedPosts.count)",
-                    "didPaint": store.didPaint ? "1" : "0",
-                ]
-            )
+            // Fallback if paint happened only at end of reshape (cold empty cache).
+            store.noteLaunchPaintMilestonesIfNeeded(source: "feed_task_post_reshape")
             // Audible autoplay unlocks from WorldAppApp after splash dismiss — not here.
             // Strip network + thumbs only after Feed AV gate opens (no Frame0 under splash).
             Task { @MainActor in
