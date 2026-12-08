@@ -529,12 +529,15 @@ final class SparkWarmPool {
 
     /// Hand a fully buffered player to the visible card (removes it from the pool).
     /// Caller must treat the player as **paused at t≈0** (pool enforces that before parking).
-    /// Returns nil if the parked item is missing or already failed (forces a clean cold start).
+    /// Returns nil if the parked item is missing, failed, or still soft-loading (forces cold start).
     ///
     /// Important: only mark `inUse` on a **successful** claim. Marking it when the slot
     /// is missing blocked re-warm forever → “Video unavailable” for clips that worked before.
     /// Wait for a deep warm to finish, then claim. Never mark in-use first —
     /// that raced cold installs and blocked preroll (black until settle/play).
+    ///
+    /// Soft-timeout leave (Bunny still Range-loading) used to hand out a non-ready player.
+    /// Cells then set `installedClaim=true` and never cold-installed → white forever under finger.
     func claimWhenReady(
         postID: String,
         sourceURL: URL?,
@@ -544,20 +547,46 @@ final class SparkWarmPool {
         guard !postID.isEmpty else { return nil }
         // Do not start/await if another cell already owns this id.
         if inUse.contains(postID), slots[postID] == nil { return nil }
+        let focusBoost = FeedVideoFocus.shared.matchesPostID(postID)
+        let wait = focusBoost ? max(timeout, 2.8) : timeout
         if let sourceURL, !hasWarmOrInflight(postID: postID) {
             // Fire warm without awaiting full preroll — claim as soon as asset is ready.
-            Task { await warm(postID: postID, sourceURL: sourceURL, deepPreroll: true) }
-            await awaitReady(postIDs: [postID], timeout: timeout)
+            // Focus winner jumps the warm queue so under-finger film beats ahead neighbors.
+            Task {
+                await warm(
+                    postID: postID,
+                    sourceURL: sourceURL,
+                    deepPreroll: true,
+                    prioritize: focusBoost
+                )
+            }
+            await awaitReady(postIDs: [postID], timeout: wait)
         } else if hasWarmOrInflight(postID: postID) {
-            await awaitReady(postIDs: [postID], timeout: timeout)
+            await awaitReady(postIDs: [postID], timeout: wait)
         } else if let sourceURL {
-            Task { await warm(postID: postID, sourceURL: sourceURL, deepPreroll: true) }
-            await awaitReady(postIDs: [postID], timeout: timeout)
+            Task {
+                await warm(
+                    postID: postID,
+                    sourceURL: sourceURL,
+                    deepPreroll: true,
+                    prioritize: focusBoost
+                )
+            }
+            await awaitReady(postIDs: [postID], timeout: wait)
         }
         if let hit = claim(postID: postID) { return hit }
         // Brief last wait — then caller cold-installs (better than minute black).
-        await awaitReady(postIDs: [postID], timeout: min(0.35, timeout))
-        return claim(postID: postID)
+        await awaitReady(postIDs: [postID], timeout: min(0.45, wait))
+        if let hit = claim(postID: postID) { return hit }
+        // Soft-stuck slot still not readyToPlay — evict so cold install / slug theater
+        // can build a fresh player (warmSingle also no-ops while slots[id] exists).
+        if slots[postID] != nil, !isReadyAtStart(postID: postID) {
+            #if DEBUG
+            print("[R2Playback] softStuckEvict=\(postID.prefix(8))")
+            #endif
+            evict(postID)
+        }
+        return nil
     }
 
     func claim(postID: String) -> AVPlayer? {
@@ -574,6 +603,15 @@ final class SparkWarmPool {
             player.replaceCurrentItem(with: nil)
             MediaPlaybackCoordinator.shared.unregister(player)
             continuingIDs.remove(postID)
+            lastClaimWasContinuing = false
+            return nil
+        }
+        // Soft-timeout leave: slot exists but asset not ready yet. Put it back and
+        // return nil — claiming here blocked cold install forever (white Feed cards).
+        let ready = player.status == .readyToPlay
+            || player.currentItem?.status == .readyToPlay
+        if !ready {
+            slots[postID] = slot
             lastClaimWasContinuing = false
             return nil
         }
@@ -825,13 +863,15 @@ final class SparkWarmPool {
         }
     }
 
-    /// Warm a single post by id+url (feed card mount).
+    /// Warm a single post by id+url (feed card mount / slug theater).
     /// Default **light** — deep preroll is reserved for the focus window (memory).
+    /// Focus winner jumps the concurrent-warm queue so under-finger beats ahead neighbors.
     func warmSingle(postID: String, url: URL, deep: Bool = false) {
         guard slots[postID] == nil, !inUse.contains(postID) else { return }
         // Feed cold-open gate — Sparks fullscreen still warms (caller is already interactive).
         // Home feed paths check allowsFeedAVWarm before calling; keep a soft guard anyway.
-        Task { await warm(postID: postID, sourceURL: url, deepPreroll: deep) }
+        let prioritize = FeedVideoFocus.shared.matchesPostID(postID)
+        Task { await warm(postID: postID, sourceURL: url, deepPreroll: deep, prioritize: prioritize) }
     }
 
     /// True while a warm Task is still building a parked player for this id.
@@ -908,13 +948,17 @@ final class SparkWarmPool {
 
     // MARK: - Private
 
-    private func acquireWarmSlot() async {
+    private func acquireWarmSlot(prioritize: Bool = false) async {
         if activeWarms < MediaBudget.maxConcurrentWarms {
             activeWarms += 1
             return
         }
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            warmWaiters.append(cont)
+            if prioritize {
+                warmWaiters.insert(cont, at: 0)
+            } else {
+                warmWaiters.append(cont)
+            }
         }
         activeWarms += 1
     }
@@ -930,7 +974,8 @@ final class SparkWarmPool {
         postID: String,
         sourceURL: URL,
         deepPreroll: Bool,
-        allowPlaybackRetry: Bool = true
+        allowPlaybackRetry: Bool = true,
+        prioritize: Bool = false
     ) async {
         if slots[postID] != nil || inUse.contains(postID) { return }
         guard !warming.contains(postID) else { return }
@@ -951,7 +996,7 @@ final class SparkWarmPool {
             return
         }
 
-        await acquireWarmSlot()
+        await acquireWarmSlot(prioritize: prioritize)
         defer {
             warming.remove(postID)
             releaseWarmSlot()
@@ -1105,7 +1150,8 @@ final class SparkWarmPool {
                 postID: postID,
                 sourceURL: live,
                 deepPreroll: deep,
-                allowPlaybackRetry: false
+                allowPlaybackRetry: false,
+                prioritize: true
             )
         }
     }
