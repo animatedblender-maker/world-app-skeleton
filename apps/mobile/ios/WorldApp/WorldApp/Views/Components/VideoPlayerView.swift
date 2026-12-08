@@ -1748,7 +1748,11 @@ struct VideoPlayerView: View {
             didRetryWithPublicURL = true
             if let postID {
                 await R2PlaybackResolver.shared.invalidate(postID: postID)
-                if let live = await R2PlaybackResolver.shared.playURL(postID: postID, fallback: nil),
+                if let live = await R2PlaybackResolver.shared.playURL(
+                    postID: postID,
+                    fallback: nil,
+                    priority: .focus
+                ),
                    !MediaURLResolver.isBlockedR2PublicURL(live),
                    live.absoluteString != failedURL.absoluteString {
                     configuredURL = live
@@ -1790,7 +1794,11 @@ struct VideoPlayerView: View {
             }
             if let postID {
                 await R2PlaybackResolver.shared.invalidate(postID: postID)
-                if let live = await R2PlaybackResolver.shared.playURL(postID: postID, fallback: url),
+                if let live = await R2PlaybackResolver.shared.playURL(
+                    postID: postID,
+                    fallback: url,
+                    priority: .focus
+                ),
                    !MediaURLResolver.isBlockedR2PublicURL(live) {
                     configuredURL = live
                     installPlayer(using: MediaPlaybackConfiguration(url: live, headers: nil))

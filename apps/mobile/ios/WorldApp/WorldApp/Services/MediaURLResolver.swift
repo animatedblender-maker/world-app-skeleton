@@ -399,10 +399,24 @@ enum MediaURLResolver {
                 || !isPresignedObjectURL(url)
                 || isPresignExpiredOrNearExpiry(url, slackSeconds: 3600)
             if needsLive {
-                if let live = await R2PlaybackResolver.shared.playURL(postID: hubsPlaybackID, fallback: nil),
+                // Focus winner gets priority REST; ahead-warm is opportunistic (no-ops when
+                // another card owns FeedVideoFocus — prevents /v1/playback stampede).
+                let isFocus = await MainActor.run {
+                    FeedVideoFocus.shared.matchesPostID(hubsPlaybackID)
+                }
+                let priority: R2PlaybackPriority = isFocus ? .focus : .opportunistic
+                if let live = await R2PlaybackResolver.shared.playURL(
+                    postID: hubsPlaybackID,
+                    fallback: isBlockedR2PublicURL(url) ? nil : url,
+                    priority: priority
+                ),
                    isPresignedObjectURL(live),
                    !isBlockedR2PublicURL(live) {
                     return MediaPlaybackConfiguration(url: live, headers: nil)
+                }
+                // Opportunistic miss: play the given URL if it is still a usable HTTPS asset.
+                if !isBlockedR2PublicURL(url), isPresignedObjectURL(url) {
+                    return MediaPlaybackConfiguration(url: url, headers: nil)
                 }
             } else if isPresignedObjectURL(url) {
                 return MediaPlaybackConfiguration(url: url, headers: nil)

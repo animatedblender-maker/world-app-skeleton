@@ -1055,7 +1055,8 @@ final class SparkWarmPool {
             r2ResourceLoader: retainedLoader
         )
         // Fire-and-forget fill so maxConcurrentWarms frees for the next neighbor.
-        // One-shot /v1/playback retry only if the item dies (403 / unavailable).
+        // One-shot /v1/playback ONLY for the FeedVideoFocus winner — ahead-warm Bunny
+        // timeouts must not stampede REST (device logs: N× -1001 → zero film).
         let retry = allowPlaybackRetry
         let deep = deepPreroll
         let src = sourceURL
@@ -1069,8 +1070,24 @@ final class SparkWarmPool {
             let canRetryHost = MediaURLResolver.looksLikeR2HostedURL(src)
                 || MediaURLResolver.looksLikeBunnyCDNURL(src)
             guard !ok, retry, canRetryHost else { return }
+
+            let isFocus = FeedVideoFocus.shared.matchesPostID(postID)
+            let itemFailed =
+                player.status == .failed || player.currentItem?.status == .failed
+            if !isFocus {
+                // Non-focus: never call /v1/playback — that starved the winner on cell.
+                // Hard AV fail → drop slot so a later prepare can retry Bunny.
+                // Soft timeout → leave slot (item may still become readyToPlay).
+                if itemFailed { self.evict(postID) }
+                return
+            }
+
             await R2PlaybackResolver.shared.invalidate(postID: postID)
-            guard let live = await R2PlaybackResolver.shared.playURL(postID: postID, fallback: nil),
+            guard let live = await R2PlaybackResolver.shared.playURL(
+                postID: postID,
+                fallback: nil,
+                priority: .focus
+            ),
                   !MediaURLResolver.isBlockedR2PublicURL(live),
                   live.absoluteString != src.absoluteString
             else { return }

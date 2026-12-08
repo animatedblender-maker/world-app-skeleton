@@ -244,6 +244,25 @@ final class FeedVideoFocus {
         activeID == id
     }
 
+    /// True when `postID` is the bare CountryPost id of the current autoplay winner
+    /// (`home:uuid` / `profile:uuid` → `uuid`). Used to gate `/v1/playback` retries.
+    func matchesPostID(_ postID: String) -> Bool {
+        guard let active = activeID else { return false }
+        if active == postID { return true }
+        return Self.barePostID(from: active) == postID
+    }
+
+    /// Strip surface prefix (`home:`, `masq:`, …). Returns nil for URL-keyed focus ids.
+    static func barePostID(from focusID: String) -> String? {
+        guard let idx = focusID.firstIndex(of: ":") else {
+            return focusID.isEmpty ? nil : focusID
+        }
+        let rest = String(focusID[focusID.index(after: idx)...])
+        if rest.isEmpty { return nil }
+        if rest.hasPrefix("http://") || rest.hasPrefix("https://") { return nil }
+        return rest
+    }
+
     private func recompute() {
         let previous = activeID
 
@@ -334,6 +353,9 @@ final class FeedVideoFocus {
         #if DEBUG
         print("[FeedVideoFocus] winner=\(winner ?? "nil") prev=\(previous ?? "nil") unlocked=\(autoplayUnlocked)")
         #endif
+        // Gate R2 `/v1/playback` to this bare post id — cancel ahead-warm stampede.
+        let bare = winner.flatMap { Self.barePostID(from: $0) }
+        Task { await R2PlaybackResolver.shared.noteFocusPostID(bare) }
         if let winner {
             silenceWhenEmptyTask?.cancel()
             silenceWhenEmptyTask = nil

@@ -1,10 +1,19 @@
 import Foundation
 
+/// Priority for `/v1/playback` resolves.
+/// - `focus`: elected Feed/Sparks card under the finger — always fetch, jump the queue.
+/// - `opportunistic`: ahead-warm / background — only when idle or matching focus; never
+///   stampede the API while the focus card needs radio.
+enum R2PlaybackPriority: Sendable {
+    case focus
+    case opportunistic
+}
+
 /// Resolves a **currently playable** URL for R2 video posts **when needed**.
 ///
 /// Call only when a Bunny URL failed / presign expired — not on every warm.
-/// Hard concurrency cap: cell cannot absorb N parallel `/v1/playback` (device logs:
-/// dozens of -1001 while Feed stays black).
+/// Hard concurrency cap + focus gate: cell cannot absorb N parallel `/v1/playback`
+/// (device logs: dozens of -1001 while Feed stays black).
 actor R2PlaybackResolver {
     static let shared = R2PlaybackResolver()
 
@@ -18,13 +27,40 @@ actor R2PlaybackResolver {
     private var inflight: [String: Task<URL?, Never>] = [:]
     private let cacheTTL: TimeInterval = 20 * 3600
 
-    /// Max simultaneous REST resolves — focus + one neighbor. Queue the rest.
+    /// Max simultaneous REST resolves — focus + at most one neighbor.
     private let maxConcurrentFetches = 2
     private var activeFetches = 0
     private var fetchWaiters: [CheckedContinuation<Void, Never>] = []
 
+    /// Bare CountryPost id currently elected for autoplay (`FeedVideoFocus` strips `home:`).
+    /// When set, opportunistic resolves for other ids return immediately (no API).
+    private var focusPostID: String?
+
+    /// Update the focus winner. Cancels in-flight non-focus `/v1/playback` tasks so the
+    /// elected card can use the radio without waiting behind a warm stampede.
+    func noteFocusPostID(_ postID: String?) {
+        let key = postID?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .nilIfEmpty
+        focusPostID = key
+        guard let key else { return }
+        for (id, task) in inflight where id != key {
+            task.cancel()
+            inflight[id] = nil
+        }
+        #if DEBUG
+        print("[R2Playback] focus=\(key.prefix(8)) cancelledNonFocus")
+        #endif
+    }
+
     /// Live play URL for a post. Prefer `fallback` path when API is slow/fails.
-    func playURL(postID: String, fallback: URL? = nil) async -> URL? {
+    /// - Parameter priority: `.focus` always hits REST (jump queue). `.opportunistic`
+    ///   skips when another post is the Feed focus so warm rings cannot starve film.
+    func playURL(
+        postID: String,
+        fallback: URL? = nil,
+        priority: R2PlaybackPriority = .opportunistic
+    ) async -> URL? {
         let key = postID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return fallback }
 
@@ -36,26 +72,45 @@ actor R2PlaybackResolver {
                 return hit.url
             }
         }
+
+        // Opportunistic ahead-warm must never queue behind / compete with the focus card.
+        if priority == .opportunistic, let focus = focusPostID, focus != key {
+            return fallback
+        }
+
         if let existing = inflight[key] {
             return await existing.value ?? fallback
         }
 
         let task = Task { () -> URL? in
-            await self.fetchAndCache(postID: key, fallback: fallback)
+            await self.fetchAndCache(postID: key, fallback: fallback, priority: priority)
         }
         inflight[key] = task
         let result = await task.value
-        inflight[key] = nil
+        // Only clear if we still own this slot (focus cancel may have nil'd it).
+        if inflight[key] == task {
+            inflight[key] = nil
+        }
         return result
     }
 
-    private func acquireFetchSlot() async {
-        if activeFetches < maxConcurrentFetches {
+    private func acquireFetchSlot(priority: R2PlaybackPriority) async {
+        // Focus may briefly exceed the cap so the finger card is never stuck behind neighbors.
+        if priority == .focus {
+            if activeFetches < maxConcurrentFetches + 1 {
+                activeFetches += 1
+                return
+            }
+        } else if activeFetches < maxConcurrentFetches {
             activeFetches += 1
             return
         }
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            fetchWaiters.append(cont)
+            if priority == .focus {
+                fetchWaiters.insert(cont, at: 0)
+            } else {
+                fetchWaiters.append(cont)
+            }
         }
         activeFetches += 1
     }
@@ -67,11 +122,28 @@ actor R2PlaybackResolver {
         }
     }
 
-    private func fetchAndCache(postID: String, fallback: URL?) async -> URL? {
-        await acquireFetchSlot()
+    private func fetchAndCache(
+        postID: String,
+        fallback: URL?,
+        priority: R2PlaybackPriority
+    ) async -> URL? {
+        // Re-check after await gaps — focus may have moved off this id.
+        if priority == .opportunistic, let focus = focusPostID, focus != postID {
+            return fallback
+        }
+        if Task.isCancelled { return fallback }
+
+        await acquireFetchSlot(priority: priority)
         defer { releaseFetchSlot() }
+
+        if Task.isCancelled { return fallback }
+        if priority == .opportunistic, let focus = focusPostID, focus != postID {
+            return fallback
+        }
+
         do {
             let media = try await fetchPlaybackMedia(postID: postID)
+            if Task.isCancelled { return fallback }
             if let url = URL(string: media.url), url.scheme != nil,
                !MediaURLResolver.isBlockedR2PublicURL(url) {
                 cache[postID] = CacheEntry(url: url, mediaURLPayload: media.media_url, cachedAt: Date())
@@ -145,5 +217,11 @@ actor R2PlaybackResolver {
             media_url: body.media_url ?? body.url,
             r2_key: body.r2_key
         )
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? {
+        isEmpty ? nil : self
     }
 }

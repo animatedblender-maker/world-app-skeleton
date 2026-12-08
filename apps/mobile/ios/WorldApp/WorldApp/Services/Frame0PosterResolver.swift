@@ -81,16 +81,17 @@ actor Frame0PosterResolver {
     private let cacheTTL: TimeInterval = 6 * 3600
     /// Missing frame0 webp is common for image packs / incomplete extracts — keep quiet.
     private let negativeTTL: TimeInterval = 45 * 60
-    /// Cap parallel single-poster GETs — keep low so feed/hubs cold-start isn't starved.
+    /// Cap parallel single-poster GETs — 1 so /v1/playback + feed own the radio on cell.
     private var activeFetches = 0
-    private let maxConcurrentFetches = 2
+    private let maxConcurrentFetches = 1
     private var fetchWaiters: [CheckedContinuation<Void, Never>] = []
     /// Coalesce overlapping prefetch windows (Feed + Hubs + Sparks open-path).
     private var batchInFlight = false
     private var pendingBatchIDs: Set<String> = []
     private var consecutiveBatchFailures = 0
     private var batchCircuitOpenUntil: Date = .distantPast
-    private let batchCircuitCooldown: TimeInterval = 20
+    /// Longer cooldown after -1001 so poster storms cannot starve film under the finger.
+    private let batchCircuitCooldown: TimeInterval = 60
     /// Debounce UI notifies — awaiting MainActor per chunk froze scroll (dual-mounted Feed+Hubs).
     private var pendingNotifyIDs: Set<String> = []
     private var notifyFlushTask: Task<Void, Never>?
@@ -259,7 +260,8 @@ actor Frame0PosterResolver {
                 }
             } catch {
                 consecutiveBatchFailures += 1
-                if consecutiveBatchFailures >= 2 {
+                // Open after first timeout on cell — poster must yield to film + feed.
+                if consecutiveBatchFailures >= 1 {
                     batchCircuitOpenUntil = Date().addingTimeInterval(batchCircuitCooldown)
                     consecutiveBatchFailures = 0
                     pendingBatchIDs.removeAll()
@@ -372,8 +374,8 @@ actor Frame0PosterResolver {
         }
         var req = URLRequest(url: endpoint)
         req.httpMethod = "GET"
-        // Short — cold API must not pin connection slots for 6–12s per id.
-        req.timeoutInterval = 4
+        // Short — must not pin radio while focus film loads (/v1/playback stampede era).
+        req.timeoutInterval = 1.8
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         if let token = await cachedBearerToken() {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")

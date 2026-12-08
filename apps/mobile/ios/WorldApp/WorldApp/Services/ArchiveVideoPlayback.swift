@@ -2616,30 +2616,49 @@ final class ArchiveVideoPlayerController: UIViewController {
                 }
                 SparkWarmPool.shared.markInUse(postID: postID)
             }
-            // Hubs long-form: resolve via /v1/playback (Bunny CDN probe → signed R2 on miss).
+            // Hubs long-form: try Bunny/R2 direct first; `/v1/playback` only when needed
+            // (pub-r2 / expired). Always `.focus` — this is the active theater player.
             // Optimistic media.matterya.com URLs 404 when LongForm is not synced yet —
-            // playing them direct caused "Can't play this video / permission…".
+            // AV fail path below one-shots signed R2.
             var playURL: URL
-            let needsLiveResolve =
-                MediaURLResolver.looksLikeR2HostedURL(url)
-                || MediaURLResolver.looksLikeBunnyCDNURL(url)
-            if needsLiveResolve, let postID = self.postID, !postID.isEmpty {
-                await R2PlaybackResolver.shared.invalidate(postID: postID)
-                if let live = await R2PlaybackResolver.shared.playURL(postID: postID, fallback: nil),
-                   !MediaURLResolver.isBlockedR2PublicURL(live) {
-                    playURL = live
+            if let postID = self.postID, !postID.isEmpty,
+               MediaURLResolver.looksLikeR2HostedURL(url)
+                || MediaURLResolver.isBlockedR2PublicURL(url) {
+                let needsLive =
+                    MediaURLResolver.isBlockedR2PublicURL(url)
+                    || !MediaURLResolver.isPresignedObjectURL(url)
+                    || MediaURLResolver.isPresignExpiredOrNearExpiry(url, slackSeconds: 3600)
+                if needsLive {
+                    await R2PlaybackResolver.shared.noteFocusPostID(postID)
+                    await R2PlaybackResolver.shared.invalidate(postID: postID)
+                    if let live = await R2PlaybackResolver.shared.playURL(
+                        postID: postID,
+                        fallback: nil,
+                        priority: .focus
+                    ),
+                       !MediaURLResolver.isBlockedR2PublicURL(live) {
+                        playURL = live
+                    } else {
+                        let config = await MediaURLResolver.playbackConfiguration(for: url, postID: postID)
+                        playURL = config.url
+                    }
                 } else {
-                    let config = await MediaURLResolver.playbackConfiguration(for: url, postID: postID)
-                    playURL = config.url
+                    playURL = url
                 }
-                // Never hand banned pub-*.r2.dev to AVPlayer — force another live resolve.
                 if MediaURLResolver.isBlockedR2PublicURL(playURL) {
                     await R2PlaybackResolver.shared.invalidate(postID: postID)
-                    if let live = await R2PlaybackResolver.shared.playURL(postID: postID, fallback: nil),
+                    if let live = await R2PlaybackResolver.shared.playURL(
+                        postID: postID,
+                        fallback: nil,
+                        priority: .focus
+                    ),
                        !MediaURLResolver.isBlockedR2PublicURL(live) {
                         playURL = live
                     }
                 }
+            } else if MediaURLResolver.looksLikeBunnyCDNURL(url) {
+                // Bunny direct — R2 retry only after AV failure (handleFailure).
+                playURL = url
             } else if ArchiveVideoPlayback.isArchiveURL(url) {
                 playURL = await ArchiveVideoPlayback.resolvedPlaybackURL(for: url)
             } else {
@@ -3328,8 +3347,13 @@ final class ArchiveVideoPlayerController: UIViewController {
                 || message.localizedCaseInsensitiveContains("404")
                 || message.localizedCaseInsensitiveContains("unavailable")
             if (looksR2 || looksBunny || permissionDenied), let postID, !postID.isEmpty {
+                await R2PlaybackResolver.shared.noteFocusPostID(postID)
                 await R2PlaybackResolver.shared.invalidate(postID: postID)
-                if let live = await R2PlaybackResolver.shared.playURL(postID: postID, fallback: nil),
+                if let live = await R2PlaybackResolver.shared.playURL(
+                    postID: postID,
+                    fallback: nil,
+                    priority: .focus
+                ),
                    !MediaURLResolver.isBlockedR2PublicURL(live),
                    live.absoluteString != attempted.absoluteString {
                     #if DEBUG
