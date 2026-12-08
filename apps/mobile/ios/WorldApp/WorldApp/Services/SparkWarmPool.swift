@@ -1113,7 +1113,9 @@ final class SparkWarmPool {
             }
             try? await Task.sleep(nanoseconds: 40_000_000)
         }
-        return isParked(postID: postID, player: player)
+        // Timeout without readyToPlay → FAIL so Bunny 404 triggers R2 /v1/playback retry.
+        // Returning isParked here lied "ok" and left Feed on a dead CDN URL forever.
+        return false
     }
 
     /// Decode first frame + fill forward buffer **without advancing playhead**.
@@ -1220,7 +1222,9 @@ final class SparkWarmPool {
             }
             try? await Task.sleep(nanoseconds: 40_000_000)
         }
-        return stillOwned()
+        // Timed out with no first frame — must be false so warm() retries via /v1/playback
+        // (many LongForm Bunny keys are still 404 until sync; Sparks CDN is fine).
+        return false
     }
 
     /// True when playhead is already at the start (no seek needed on claim).

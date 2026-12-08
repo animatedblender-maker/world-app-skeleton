@@ -336,10 +336,10 @@ final class FeedMediaPlane {
     }
 }
 
-// MARK: - UIScrollView warm bridge (Instagram willEndDragging for SwiftUI Feed)
+// MARK: - UIScrollView warm bridge (KVO — never steal SwiftUI's scroll delegate)
 
-/// Finds the hosting `UIScrollView` and drives Shared Media Engine from real
-/// contentOffset + velocity + projected target — not LazyVStack onAppear.
+/// Observes the hosting `UIScrollView` via KVO + pan state. Does **not** replace
+/// `scrollView.delegate` (that broke Feed focus/play when SwiftUI lost its delegate).
 struct FeedScrollWarmBridge: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -361,24 +361,77 @@ struct FeedScrollWarmBridge: UIViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, UIScrollViewDelegate {
+    final class Coordinator: NSObject {
         weak var scrollView: UIScrollView?
-        private weak var forwarding: UIScrollViewDelegate?
+        private var offsetObs: NSKeyValueObservation?
+        private var panObs: NSKeyValueObservation?
         private var attached = false
+        private var lastWarmAt: Date = .distantPast
 
         func attach(from anchor: UIView) {
             guard !attached else { return }
             guard let sv = Self.findScrollView(from: anchor) else {
-                // Hierarchy may not be ready — retry once.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
                     self?.attach(from: anchor)
                 }
                 return
             }
             attached = true
             scrollView = sv
-            forwarding = sv.delegate
-            sv.delegate = self
+            offsetObs = sv.observe(\.contentOffset, options: [.new]) { [weak self] scroll, _ in
+                let offsetY = scroll.contentOffset.y
+                let vy = scroll.panGestureRecognizer.velocity(in: scroll).y
+                let dragging = scroll.isDragging
+                let decelerating = scroll.isDecelerating
+                DispatchQueue.main.async {
+                    self?.onScroll(offsetY: offsetY, velocityY: vy, dragging: dragging, decelerating: decelerating)
+                }
+            }
+            panObs = sv.panGestureRecognizer.observe(\.state, options: [.new]) { [weak self] pan, _ in
+                guard let scroll = self?.scrollView else { return }
+                let state = pan.state
+                let offsetY = scroll.contentOffset.y
+                let vy = pan.velocity(in: scroll).y
+                DispatchQueue.main.async {
+                    self?.onPan(state: state, offsetY: offsetY, velocityY: vy)
+                }
+            }
+        }
+
+        @MainActor
+        private func onPan(state: UIGestureRecognizer.State, offsetY: CGFloat, velocityY: CGFloat) {
+            switch state {
+            case .began:
+                ScrollBudget.noteScrollActivity(dragging: true)
+            case .ended, .cancelled, .failed:
+                ScrollBudget.noteScrollActivity(velocityY: velocityY / 1000, dragging: false)
+                let projected = offsetY - velocityY * 0.35
+                HomeFeedStore.shared.noteScrollWarm(
+                    offsetY: offsetY,
+                    velocityY: velocityY,
+                    targetY: projected
+                )
+                if abs(velocityY) < 80 {
+                    ScrollBudget.noteSettled()
+                }
+            default:
+                break
+            }
+        }
+
+        @MainActor
+        private func onScroll(offsetY: CGFloat, velocityY: CGFloat, dragging: Bool, decelerating: Bool) {
+            let now = Date()
+            guard now.timeIntervalSince(lastWarmAt) >= 0.08 else { return }
+            lastWarmAt = now
+            if dragging || decelerating || abs(velocityY) > 40 {
+                ScrollBudget.noteScrollActivity(velocityY: velocityY / 1000, dragging: dragging)
+                HomeFeedStore.shared.noteScrollWarm(
+                    offsetY: offsetY,
+                    velocityY: velocityY,
+                    targetY: nil
+                )
+            }
         }
 
         private static func findScrollView(from view: UIView) -> UIScrollView? {
@@ -392,7 +445,6 @@ struct FeedScrollWarmBridge: UIViewRepresentable {
                 }
                 parent = p.superview
             }
-            // Walk up to window and search.
             var root: UIView? = view
             while let s = root?.superview { root = s }
             return root.flatMap { deepestScrollView(in: $0) }
@@ -414,72 +466,9 @@ struct FeedScrollWarmBridge: UIViewRepresentable {
             return best
         }
 
-        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-            ScrollBudget.noteScrollActivity(dragging: true)
-            forwarding?.scrollViewWillBeginDragging?(scrollView)
-        }
-
-        func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            let vy = scrollView.panGestureRecognizer.velocity(in: scrollView).y
-            if scrollView.isDragging || scrollView.isDecelerating {
-                ScrollBudget.noteScrollActivity(velocityY: vy / 1000, dragging: scrollView.isDragging)
-                HomeFeedStore.shared.noteScrollWarm(
-                    offsetY: scrollView.contentOffset.y,
-                    velocityY: vy,
-                    targetY: nil
-                )
-            }
-            forwarding?.scrollViewDidScroll?(scrollView)
-        }
-
-        func scrollViewWillEndDragging(
-            _ scrollView: UIScrollView,
-            withVelocity velocity: CGPoint,
-            targetContentOffset: UnsafeMutablePointer<CGPoint>
-        ) {
-            // Same signal Sparks uses — warm the *landing* index before decelerate ends.
-            ScrollBudget.noteScrollActivity(velocityY: velocity.y, dragging: false)
-            let targetY = targetContentOffset.pointee.y
-            HomeFeedStore.shared.noteScrollWarm(
-                offsetY: scrollView.contentOffset.y,
-                velocityY: velocity.y,
-                targetY: targetY
-            )
-            forwarding?.scrollViewWillEndDragging?(
-                scrollView,
-                withVelocity: velocity,
-                targetContentOffset: targetContentOffset
-            )
-        }
-
-        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-            if !decelerate {
-                ScrollBudget.noteSettled()
-            }
-            forwarding?.scrollViewDidEndDragging?(scrollView, willDecelerate: decelerate)
-        }
-
-        func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-            ScrollBudget.noteSettled()
-            HomeFeedStore.shared.noteScrollWarm(
-                offsetY: scrollView.contentOffset.y,
-                velocityY: 0,
-                targetY: scrollView.contentOffset.y
-            )
-            forwarding?.scrollViewDidEndDecelerating?(scrollView)
-        }
-
-        // Forward remaining optional methods SwiftUI may rely on.
-        func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
-            forwarding?.scrollViewDidEndScrollingAnimation?(scrollView)
-        }
-
-        func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
-            forwarding?.scrollViewShouldScrollToTop?(scrollView) ?? true
-        }
-
-        func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
-            forwarding?.scrollViewDidScrollToTop?(scrollView)
+        deinit {
+            offsetObs?.invalidate()
+            panObs?.invalidate()
         }
     }
 }

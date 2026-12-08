@@ -2733,9 +2733,11 @@ struct InFrameVideoPlayer: View {
             guard FeedVideoFocus.shared.allowsFeedAVWarm else { return false }
         }
         guard preloadGate || playGate else { return false }
-        // Instant film: mount only with a prerolled first frame. playGateAllowCold
-        // is a last resort after awaitReady timed out — never the default enter path.
+        // Instant film: mount as soon as focused (playGate) even if warm is late —
+        // waiting forever on warmFirstFrameReady left Feed black while Bunny 404s
+        // lied "ok" and never retried R2. Preload-only still prefers a warm frame.
         if !showsPosterUnderlay {
+            if playGate { return true }
             return warmFirstFrameReady || playGateAllowCold
         }
         return true
