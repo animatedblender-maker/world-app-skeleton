@@ -66,15 +66,19 @@ struct ReelsVerticalFeed: View {
             // presentGlobalSparks already landing-warmed focus+next; ReelsScrollViewer.task
             // refills after claim. Skip a third MainActor prepare on the open frame.
             if posts.indices.contains(activeIndex) {
+                appState.reelsFocusPostID = posts[activeIndex].id
                 recordView(at: activeIndex)
             }
         }
         .onDisappear {
             // Never stopAllPlayback() / drain() here — that hitch Chat when Sparks
-            // was opened from a share. closeReelsViewer already muted + deferred drain.
+            // was opened from a share. closeReelsViewer parks buffers for Feed return.
             MediaPlaybackCoordinator.shared.silenceSparksDismissPreservingHubsMini()
         }
         .onChange(of: activeIndex) { _, idx in
+            if posts.indices.contains(idx) {
+                appState.reelsFocusPostID = posts[idx].id
+            }
             // Discovery/network off the focus tick — claim + first frame win first.
             DispatchQueue.main.async {
                 recordView(at: idx)

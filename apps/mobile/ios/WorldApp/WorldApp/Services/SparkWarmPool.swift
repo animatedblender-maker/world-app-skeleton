@@ -806,6 +806,24 @@ final class SparkWarmPool {
         claimedPlayers.removeAll()
     }
 
+    /// Sparks→Feed return: keep parked buffers for these ids; evict the rest.
+    /// Replaces a full `drain()` so Feed cards reclaim film instead of cold-loading.
+    func retainForFeedReturn(keeping ids: Set<String>) {
+        let keep = Set(ids.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+        for id in Array(slots.keys) where !keep.contains(id) {
+            evict(id)
+        }
+        // Drop continuing flags so rewind can snap Feed cards to t≈0 first frame.
+        continuingIDs = continuingIDs.intersection(keep)
+        for id in keep {
+            continuingIDs.remove(id)
+            rewindParkedForReuse(postID: id)
+        }
+        #if DEBUG
+        print("[R2Playback] feedReturnKeep=\(keep.count) slots=\(slots.count)")
+        #endif
+    }
+
     /// Soft-silence every buffered player. Keeps items for instant claim.
     /// Mid-clip Feed→Sparks handoff slots stay muted and keep decoding if already rolling —
     /// never restart a paused continuing (that flashed old film / leaked audio mid-session).

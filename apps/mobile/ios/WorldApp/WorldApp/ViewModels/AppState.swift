@@ -76,6 +76,8 @@ final class AppState {
     var storyGroups: [StoryGroup] = []
     var storyViewerContext: StoryViewerContext?
     var reelsViewerContext: ReelsViewerContext?
+    /// Live Sparks focus id (updated on swipe) — used to park buffer back into Feed on dismiss.
+    var reelsFocusPostID: String?
     private let reelSavedDefaultsKey = "saved_reel_presentation_ids"
     private let localSavedPostIDsKey = "local_saved_post_ids"
     private let viewedStoriesDefaultsKey = "viewed_story_post_ids"
@@ -2002,24 +2004,54 @@ final class AppState {
                 seedPosts: seeds,
                 continueFromFeed: continuing
             )
+            reelsFocusPostID = startingPost.id
         }
     }
 
-    /// Close Sparks overlay — kill Spark audio only; hubs mini stays protected.
+    /// Close Sparks overlay — mute Spark audio; park live film back into the Shared Media
+    /// Engine so Feed tip + neighbors reclaim buffers (no cold white after dismiss).
     /// Never post `matteryaResumePlaybackAfterInterrupt` here — that re-woke Sparks
     /// AVPlayers into Feed (and Chat) after dismiss.
     func closeReelsViewer(resumeHubs: Bool = true) {
-        guard reelsViewerContext != nil else { return }
+        guard let ctx = reelsViewerContext else { return }
 
-        // Mute/pause every Spark player first — including claimed (in-use) ones.
+        // IDs to keep warm for Feed return: focused spark (+ origin) + Home tip band.
+        var keepIDs = Set<String>()
+        if let focus = reelsFocusPostID, !focus.isEmpty { keepIDs.insert(focus) }
+        keepIDs.insert(ctx.startingPost.id)
+        if let origin = ctx.startingPost.sharedPostID, !origin.isEmpty {
+            keepIDs.insert(origin)
+        }
+        for p in ctx.seedPosts.prefix(4) {
+            keepIDs.insert(p.id)
+            if let o = p.sharedPostID, !o.isEmpty { keepIDs.insert(o) }
+        }
+        let feedKeep = HomeFeedStore.shared.feedReturnWarmPostIDs()
+        keepIDs.formUnion(feedKeep)
+
+        // Export live Sparks players into the pool BEFORE tearing the cover down.
+        let exportIDs = Array(keepIDs)
+        NotificationCenter.default.post(
+            name: .matteryaExportPlaybackForHandoff,
+            object: nil,
+            userInfo: ["postIDs": exportIDs]
+        )
+        _ = SparkWarmPool.shared.parkLiveExportCandidates(matching: exportIDs)
+
+        // Mute/pause — keep items (do not drain the pool).
         MediaPlaybackCoordinator.shared.silenceSparksDismissPreservingHubsMini()
         SparkWarmPool.shared.hardSilenceAllBuffered()
+        SparkWarmPool.shared.retainForFeedReturn(keeping: keepIDs)
 
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
             reelsViewerContext = nil
+            reelsFocusPostID = nil
         }
+
+        // Refill Feed tip + ahead so neighbors are first-frame ready under the finger.
+        HomeFeedStore.shared.refillMediaWindowAfterSettle()
 
         // Hubs mini only (no global resume broadcast — that leaked Sparks audio into Feed).
         if resumeHubs, hubPlaybackPost != nil {
@@ -2030,7 +2062,7 @@ final class AppState {
             )
         }
 
-        // Catch late cell onAppear / async play kicks after the cover tears down.
+        // Catch late Sparks cell kicks after the cover tears down — silence only, never drain.
         let silenceAgain = {
             SparkWarmPool.shared.hardSilenceAllBuffered()
             MediaPlaybackCoordinator.shared.silenceSparksDismissPreservingHubsMini()
@@ -2039,7 +2071,7 @@ final class AppState {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: silenceAgain)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
             silenceAgain()
-            SparkWarmPool.shared.drain()
+            // Keep Feed-return buffers; only re-assert hubs mini if needed.
             if resumeHubs, self.hubPlaybackPost != nil {
                 self.hubPlaybackPlaying = true
                 MediaPlaybackCoordinator.shared.reassertContinuousHubsAudio(

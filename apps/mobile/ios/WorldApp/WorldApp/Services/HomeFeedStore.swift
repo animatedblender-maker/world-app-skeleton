@@ -1316,6 +1316,26 @@ final class HomeFeedStore {
         )
     }
 
+    /// Post ids to keep buffered when Sparks closes back onto Home Feed (tip + ahead).
+    func feedReturnWarmPostIDs() -> Set<String> {
+        let feed = displayedPosts
+        guard !feed.isEmpty else { return [] }
+        let tip = min(max(0, lastVisibleIndex), feed.count - 1)
+        let ahead = SparkWarmPool.MediaBudget.playerAheadFeed
+        let lo = max(0, tip - 1)
+        let hi = min(feed.count - 1, tip + ahead)
+        var ids = Set<String>()
+        for i in lo...hi {
+            let p = feed[i]
+            ids.insert(p.id)
+            if let shared = p.sharedPostID, !shared.isEmpty { ids.insert(shared) }
+            if let origin = SparkShareMarker.originID(from: p.body), !origin.isEmpty {
+                ids.insert(origin)
+            }
+        }
+        return ids
+    }
+
     /// UIScrollView-driven warm (real Instagram path) — independent of LazyVStack onAppear.
     /// - Parameters:
     ///   - offsetY: current contentOffset.y
