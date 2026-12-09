@@ -856,10 +856,10 @@ final class SparksPagerViewController: UIViewController, UICollectionViewDataSou
                     SparkWarmPool.shared.warmSingle(postID: dest.id, url: url, deep: true)
                 }
             }
-            // ±1 always early-commits. ±2 on a moderate flick claims before settle
-            // so page+2 is already decoding when the finger lands.
+            // ±1 always early-commits. ±2 on any meaningful flick so page+2
+            // is already kicking when the finger lands (was 0.55 — too late).
             let delta = abs(targetPage - activeIndex)
-            if delta == 1 || (delta == 2 && abs(velocity.y) > 0.55) {
+            if delta == 1 || (delta == 2 && abs(velocity.y) > 0.28) {
                 commitPage(targetPage)
             }
         }

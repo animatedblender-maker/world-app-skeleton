@@ -69,12 +69,12 @@ final class SparkWarmPool {
         }
         /// Bidirectional keep — previous reel stays claimable for instant reverse swipe.
         static var playerBehind: Int { isConstrained ? 1 : 2 }
-        /// Parallel warms — Bunny-only (no /v1/playback stampede). Slightly higher so tip + ahead fill.
+        /// Parallel warms — Bunny-only (no /v1/playback stampede). Tip + ahead must fill together.
         static var maxConcurrentWarms: Int {
             if coldOpen { return 1 }
             if isConstrained { return 2 }
             if isMid { return 3 }
-            return 3
+            return 4
         }
         // Ultra-short warm buffers — readyToPlay ASAP; deepen only after claim/play.
         // Old 1.5–2.5s preferredForward + preroll made every ahead warm take seconds.
@@ -83,7 +83,7 @@ final class SparkWarmPool {
         static var peakBitRateDeep: Double { isConstrained ? 2_000_000 : 3_500_000 }
         static var peakBitRateLight: Double { isConstrained ? 1_200_000 : 2_200_000 }
         /// Mid-fling destination band — LazyVStack skips cells; warm far ahead of tip.
-        static var flingAhead: Int { isConstrained ? 2 : 3 }
+        static var flingAhead: Int { isConstrained ? 3 : 5 }
     }
 
     /// How aggressively to warm the Sparks sliding window.

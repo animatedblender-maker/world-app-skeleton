@@ -245,7 +245,7 @@ final class FeedMediaPlane {
         let isTight = tight ?? (constrained || expensive)
         let dirForward = lastDirection == .forward
         let videoAhead = fling
-            ? max(5, SparkWarmPool.MediaBudget.flingAhead)
+            ? max(6, SparkWarmPool.MediaBudget.flingAhead)
             : (isTight ? max(3, SparkWarmPool.MediaBudget.playerAheadFeed) : SparkWarmPool.MediaBudget.playerAheadFeed)
         let videoBehind = max(1, SparkWarmPool.MediaBudget.playerBehind)
 

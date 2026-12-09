@@ -188,15 +188,16 @@ struct VideoPlayerView: View {
                     return
                 }
                 // Poster/black FIRST — never leave previous AVPlayer pixels on screen.
-                showPosterCover = feedInstantFilm ? false : true
+                // Sparks / Feed instant: keep layer open (cover was blank swipe).
+                showPosterCover = (sparksSnapReveal || feedInstantFilm) ? false : true
                 isRestartSeeking = false
                 isPlaying = false
                 teardownPlayer(park: false)
                 Task { await ensurePlayer(forceRebuild: true) }
             }
             .onChange(of: postID) { _, _ in
-                // New clip: cover immediately so cell reuse never flashes the prior film.
-                showPosterCover = true
+                // New clip: cover unless Sparks/Feed instant (those keep the layer open).
+                showPosterCover = !(sparksSnapReveal || feedInstantFilm)
                 isRestartSeeking = false
                 isPlaying = false
                 // New clip → CC off (do not keep captions from the previous video).
@@ -341,9 +342,9 @@ struct VideoPlayerView: View {
             )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
-                // Feed instant film: always show the layer (warm claim already has pixels).
-                // Poster surfaces still hide AV until paint proof.
-                .opacity(feedInstantFilm ? 1 : (shouldShowPosterCover ? 0 : 1))
+                // Sparks + Feed instant film: keep the layer visible (opacity-0 was the
+                // remaining blank gap on swipe / enter-frame while cover waited on paint).
+                .opacity((sparksSnapReveal || feedInstantFilm) ? 1 : (shouldShowPosterCover ? 0 : 1))
                 .contentShape(Rectangle())
                 .onTapGesture {
                     guard showsControls else { return }
@@ -766,8 +767,8 @@ struct VideoPlayerView: View {
             isRestartSeeking = false
             return
         }
-        // Keep poster until kickAudiblePlayback confirms painted frames.
-        showPosterCover = true
+        // Sparks / Feed instant: keep last decoded frame visible during seek (no black cover).
+        showPosterCover = !(sparksSnapReveal || feedInstantFilm)
         // Warm pool parks at exact 0 — only treat true start as ready (not <1.5s mid-clip).
         if SparkWarmPool.isAtStart(player) {
             isRestartSeeking = false
@@ -790,7 +791,7 @@ struct VideoPlayerView: View {
             guard self.player === player else { return }
             self.currentSeconds = 0
             self.isRestartSeeking = false
-            self.showPosterCover = true
+            self.showPosterCover = !(self.sparksSnapReveal || self.feedInstantFilm)
             if playAfter, self.liveGate.isActive, !self.liveGate.userWantsPause {
                 self.kickAudiblePlayback(on: player)
             }
@@ -855,11 +856,10 @@ struct VideoPlayerView: View {
             SparkWarmPool.shared.shouldContinueFromCurrentTime(postID: $0)
                 || appState.shouldContinuePlayback(for: $0)
         } ?? false)
-        // Feed instant film: never start covered — opacity gate was the black flash.
+        // Sparks + Feed instant film: never start covered — opacity-0 cover was the blank swipe.
         let warmReady = postID.map { SparkWarmPool.shared.isReadyAtStart(postID: $0) } ?? false
-        showPosterCover = feedInstantFilm ? false : !handoffContinue
-        if feedInstantFilm, !warmReady {
-            // Cold feed cell: cover stays down (opacity 1 on layer); InFrame spinner owns wait.
+        showPosterCover = (sparksSnapReveal || feedInstantFilm) ? false : !handoffContinue
+        if (sparksSnapReveal || feedInstantFilm), !warmReady {
             showPosterCover = false
         }
         // Inactive mount with an existing painted player: keep the frozen frame, never Frame-0 poster.
@@ -1044,8 +1044,8 @@ struct VideoPlayerView: View {
             lastHandledRestartToken = token
             return
         }
-        // Keep poster until frames paint after restart (readyToPlay ≠ pixels).
-        showPosterCover = true
+        // Sparks / Feed instant: never black-cover across restart.
+        showPosterCover = !(sparksSnapReveal || feedInstantFilm)
         guard isActive || liveGate.isActive else {
             softSeekToBeginning(playAfter: false)
             return
@@ -1241,23 +1241,35 @@ struct VideoPlayerView: View {
                     installedClaim = true
                 }
             }
-            if !installedClaim, let postID, !liveGate.isActive {
-                if let claimed = await SparkWarmPool.shared.claimWhenReady(
-                    postID: postID,
-                    sourceURL: url,
-                    timeout: 0.9
-                ) {
-                    guard preloadsWhenInactive else {
-                        SparkWarmPool.shared.park(postID: postID, player: claimed)
-                        return
-                    }
+            // Inactive peek: sync claim only — never awaitReady (that delayed Sparks
+            // adjacent pages and left the next swipe on black void).
+            if !installedClaim, let postID, !liveGate.isActive, preloadsWhenInactive {
+                if let claimed = SparkWarmPool.shared.claimReadyOrAdopt(postID: postID) {
                     installClaimedPlayer(claimed)
                     installedClaim = true
                 }
             }
             if !installedClaim {
-                // Inactive preload: never cold-start — wait for warm next tick.
+                // Peek / inactive Sparks + Feed: claim or cold-install paused so first
+                // frame is already on the layer when focus flips (kills blank swipe gap).
                 if !liveGate.isActive, preloadsWhenInactive {
+                    if sparksSnapReveal || feedInstantFilm {
+                        if let postID {
+                            if let claimed = SparkWarmPool.shared.claimReadyOrAdopt(postID: postID) {
+                                installClaimedPlayer(claimed)
+                                return
+                            }
+                            SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                            SparkWarmPool.shared.markInUse(postID: postID)
+                        }
+                        let playURL = MediaURLResolver.bunnyCDNURL(rewriting: url)
+                            ?? (MediaURLResolver.looksLikeBunnyCDNURL(url) ? url : nil)
+                        if let playURL {
+                            if playURL != url { configuredURL = playURL }
+                            installPlayer(using: MediaPlaybackConfiguration(url: playURL, headers: nil))
+                        }
+                        return
+                    }
                     if let postID {
                         SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
                     }
@@ -1394,7 +1406,7 @@ struct VideoPlayerView: View {
             attachTimeObserver(to: claimed)
             player = claimed
             claimed.actionAtItemEnd = loops ? .none : .pause
-            showPosterCover = true
+            showPosterCover = !(sparksSnapReveal || feedInstantFilm)
             currentSeconds = resumeAt
             Task { @MainActor in
                 guard self.player === claimed else { return }
@@ -1405,8 +1417,7 @@ struct VideoPlayerView: View {
                 )
                 guard self.player === claimed else { return }
                 self.currentSeconds = resumeAt
-                // Keep cover until kickAudible proves painted frames (ready ≠ pixels).
-                self.showPosterCover = true
+                self.showPosterCover = !(self.sparksSnapReveal || self.feedInstantFilm)
                 if self.liveGate.isActive, !self.liveGate.userWantsPause {
                     self.kickAudiblePlayback(on: claimed)
                 } else {
@@ -1487,7 +1498,7 @@ struct VideoPlayerView: View {
         if warmClaimIsPrerolled(claimed, alreadyAtStart: alreadyAtStart) {
             showPosterCover = false
             onFramesReady?()
-        } else if feedInstantFilm {
+        } else if sparksSnapReveal || feedInstantFilm {
             showPosterCover = false
         } else {
             showPosterCover = true
@@ -1520,7 +1531,7 @@ struct VideoPlayerView: View {
             claimed.pause()
             claimed.rate = 0
             self.currentSeconds = 0
-            self.showPosterCover = true
+            self.showPosterCover = !(self.sparksSnapReveal || self.feedInstantFilm)
             if self.liveGate.isActive, !self.liveGate.userWantsPause {
                 self.kickAudiblePlayback(on: claimed)
             } else {
@@ -1593,8 +1604,8 @@ struct VideoPlayerView: View {
                             toleranceAfter: .zero
                         )
                         currentSeconds = resumeAt
-                        // Cover stays until kickAudible sees painted frames.
-                        showPosterCover = true
+                        // Sparks / Feed instant: never black-cover over a cold install.
+                        showPosterCover = !(sparksSnapReveal || feedInstantFilm)
                     } else if restartFromBeginningToken > 0 || loops {
                         // Cold Spark path: lock exact start before first play.
                         await newPlayer.seek(
@@ -1608,13 +1619,16 @@ struct VideoPlayerView: View {
                         kickAudiblePlayback(on: newPlayer)
                     } else {
                         // Preload path: stay paused at start (never free-play to buffer).
-                        // Keep poster — revealing early paints black on feed.
+                        // Sparks / Feed instant: layer stays visible while bytes land.
                         newPlayer.pause()
                         newPlayer.rate = 0
                         newPlayer.isMuted = true
                         newPlayer.volume = 0
                         isPlaying = false
-                        showPosterCover = true
+                        showPosterCover = !(sparksSnapReveal || feedInstantFilm)
+                        if sparksSnapReveal || feedInstantFilm {
+                            SparkWarmPool.forcePausedLayerPaint(newPlayer)
+                        }
                     }
                 case .failed:
                     await handlePlaybackFailure(for: configuration.url)
@@ -1640,7 +1654,7 @@ struct VideoPlayerView: View {
             newPlayer.isMuted = true
             newPlayer.volume = 0
             isPlaying = false
-            showPosterCover = true
+            showPosterCover = !(sparksSnapReveal || feedInstantFilm)
         } else if liveGate.isActive, !liveGate.userWantsPause {
             kickAudiblePlayback(on: newPlayer)
         } else {
@@ -1649,6 +1663,9 @@ struct VideoPlayerView: View {
             newPlayer.isMuted = true
             newPlayer.volume = 0
             isPlaying = false
+            if sparksSnapReveal || feedInstantFilm {
+                showPosterCover = false
+            }
         }
     }
 
@@ -3245,56 +3262,42 @@ struct InFrameVideoPlayer: View {
             deactivateTask = nil
             let wasOff = !playGate
             playGate = true
-            // Enter-frame: mount only a prerolled warm player. Cold mount on
-            // instant-film Feed = black layer until settle/play — never allow it.
             if wasOff, FeedVideoFocus.shared.allowsFeedAVWarm {
                 preloadGate = true
-                playGateAllowCold = false
-                if let postID {
-                    if SparkWarmPool.shared.isReadyAtStart(postID: postID) {
-                        warmFirstFrameReady = true
-                        if !showsPosterUnderlay {
-                            framesReady = true
+                // Instant film: never awaitReady(1.5s) before allowing mount — that was the
+                // remaining blank gap under finger. Mount/cold immediately; warm in parallel.
+                if !showsPosterUnderlay {
+                    playGateAllowCold = true
+                    framesReady = true
+                    if let postID {
+                        if SparkWarmPool.shared.isReadyAtStart(postID: postID)
+                            || SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
+                            warmFirstFrameReady = SparkWarmPool.shared.isReadyAtStart(postID: postID)
                         }
-                    } else {
                         SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
-                        Task { @MainActor in
-                            // Prefer warm first-frame. If fling outran the pool, allow a
-                            // short cold mount so Feed never sits on an endless black void
-                            // (Instagram still shows film; we paint then catch up).
-                            let timeout: TimeInterval = showsPosterUnderlay ? 1.2 : 1.5
-                            await SparkWarmPool.shared.awaitReady(postIDs: [postID], timeout: timeout)
-                            guard playGate else { return }
-                            if SparkWarmPool.shared.isReadyAtStart(postID: postID) {
-                                warmFirstFrameReady = true
-                                framesReady = true
-                            } else if showsPosterUnderlay {
-                                playGateAllowCold = true
-                            } else {
-                                // Brief extra poll, then cold-paint fallback.
-                                for _ in 0..<16 {
-                                    guard playGate else { return }
-                                    if SparkWarmPool.shared.isReadyAtStart(postID: postID) {
-                                        warmFirstFrameReady = true
-                                        framesReady = true
-                                        return
-                                    }
-                                    SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
-                                    try? await Task.sleep(nanoseconds: 40_000_000)
-                                }
+                    }
+                } else {
+                    playGateAllowCold = false
+                    if let postID {
+                        if SparkWarmPool.shared.isReadyAtStart(postID: postID) {
+                            warmFirstFrameReady = true
+                            framesReady = true
+                        } else {
+                            SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                            Task { @MainActor in
+                                await SparkWarmPool.shared.awaitReady(postIDs: [postID], timeout: 0.8)
                                 guard playGate else { return }
                                 if SparkWarmPool.shared.isReadyAtStart(postID: postID) {
                                     warmFirstFrameReady = true
                                     framesReady = true
                                 } else {
                                     playGateAllowCold = true
-                                    framesReady = true
                                 }
                             }
                         }
+                    } else {
+                        playGateAllowCold = true
                     }
-                } else if showsPosterUnderlay {
-                    playGateAllowCold = true
                 }
                 if !isMuted {
                     activatePlaybackAudioIfNeeded(unmuted: true)
@@ -3400,6 +3403,10 @@ struct InFrameVideoPlayer: View {
             }
             if !preloadGate {
                 preloadGate = true
+                // Instant film: mount AV on peek so playGate only unmutes/plays.
+                if !showsPosterUnderlay {
+                    playGateAllowCold = true
+                }
             }
         } else if ratio < preloadT, preloadGate, !playGate {
             preloadGate = false

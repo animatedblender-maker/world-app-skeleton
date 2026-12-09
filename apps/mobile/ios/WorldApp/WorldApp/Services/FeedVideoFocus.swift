@@ -82,10 +82,10 @@ final class FeedVideoFocus {
     private var silenceWhenEmptyTask: Task<Void, Never>?
 
     /// Elect / start once this much of the player is on-screen.
-    /// ~¼ visible → play; below that cards stay mounted paused on first frame.
-    static let playThreshold: CGFloat = 0.25
+    /// Earlier than ¼ so play kicks while the card is still sliding in.
+    static let playThreshold: CGFloat = 0.12
     /// Keep current winner until it drops below this (hysteresis under playThreshold).
-    static let keepThreshold: CGFloat = 0.15
+    static let keepThreshold: CGFloat = 0.06
     /// Peek ratio: silent first-frame mount. Ahead deep-warm is owned by
     /// `prepareFeedWindow` / Sparks prepare — must finish *before* this fires.
     static let preloadThreshold: CGFloat = 0.01
