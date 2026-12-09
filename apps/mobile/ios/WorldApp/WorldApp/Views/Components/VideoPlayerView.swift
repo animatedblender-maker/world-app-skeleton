@@ -1240,7 +1240,8 @@ struct VideoPlayerView: View {
                 if let claimed = await SparkWarmPool.shared.claimWhenReady(
                     postID: postID,
                     sourceURL: url,
-                    timeout: liveGate.isActive ? 1.6 : 2.2
+                    // Active: ≤200ms then adopt/cold — never sit blank for seconds.
+                    timeout: liveGate.isActive ? 0.2 : 0.9
                 ) {
                     // Still on this page after await?
                     guard liveGate.isActive || preloadsWhenInactive else {
@@ -1449,6 +1450,12 @@ struct VideoPlayerView: View {
                         loadFailed = false
                         updateDuration(from: item)
                         reportVideoSizeIfNeeded(from: item)
+                        // Adopted in-flight warm: kick as soon as ready (no second wait).
+                        if gate.isActive, !gate.userWantsPause {
+                            showPosterCover = false
+                            self.kickAudiblePlayback(on: claimed)
+                            self.onFramesReady?()
+                        }
                     case .failed:
                         // Dump dead warm item and cold-start with a fresh resolve.
                         teardownPlayer(park: false)
@@ -1471,10 +1478,12 @@ struct VideoPlayerView: View {
         claimed.actionAtItemEnd = loops ? .none : .pause
 
         // 657 + preroll: snap onFramesReady when decoder holds frame 0 (Feed opacity already 1).
-        // Cold claims still hold cover until kickAudible sees painted frames.
+        // Instant-film / adopted in-flight: never hold a poster cover over clear void.
         if warmClaimIsPrerolled(claimed, alreadyAtStart: alreadyAtStart) {
             showPosterCover = false
             onFramesReady?()
+        } else if feedInstantFilm {
+            showPosterCover = false
         } else {
             showPosterCover = true
         }

@@ -2573,7 +2573,7 @@ final class ArchiveVideoPlayerController: UIViewController {
                 if let ready = await SparkWarmPool.shared.claimWhenReady(
                     postID: postID,
                     sourceURL: url,
-                    timeout: autoplay ? 1.6 : 2.2
+                    timeout: autoplay ? 0.2 : 0.9
                 ) {
                     guard !Task.isCancelled else {
                         SparkWarmPool.shared.park(postID: postID, player: ready)
@@ -2599,7 +2599,7 @@ final class ArchiveVideoPlayerController: UIViewController {
                 if let retry = await SparkWarmPool.shared.claimWhenReady(
                     postID: postID,
                     sourceURL: url,
-                    timeout: 2.5
+                    timeout: 0.35
                 ) {
                     guard !Task.isCancelled else {
                         SparkWarmPool.shared.park(postID: postID, player: retry)

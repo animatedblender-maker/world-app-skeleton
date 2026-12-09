@@ -69,13 +69,12 @@ final class SparkWarmPool {
         }
         /// Bidirectional keep — previous reel stays claimable for instant reverse swipe.
         static var playerBehind: Int { isConstrained ? 1 : 2 }
-        /// Parallel warms — keep low so Bunny Range + api.matterya.com share one radio.
-        /// 5 concurrent AV on cell starved film (PlayerRemoteXPC + API -1001).
+        /// Parallel warms — Bunny-only (no /v1/playback stampede). Slightly higher so tip + ahead fill.
         static var maxConcurrentWarms: Int {
             if coldOpen { return 1 }
-            if isConstrained { return 1 }
-            if isMid { return 2 }
-            return 2
+            if isConstrained { return 2 }
+            if isMid { return 3 }
+            return 3
         }
         // Short first-frame buffers — Instagram starts on ~1s then deepens on play.
         static var forwardBufferDeep: Double { isConstrained ? 1.5 : 2.5 }
@@ -536,8 +535,9 @@ final class SparkWarmPool {
     /// Wait for a deep warm to finish, then claim. Never mark in-use first —
     /// that raced cold installs and blocked preroll (black until settle/play).
     ///
-    /// Soft-timeout leave (Bunny still Range-loading) used to hand out a non-ready player.
-    /// Cells then set `installedClaim=true` and never cold-installed → white forever under finger.
+    /// Soft-timeout leave used to hand out a non-ready player → white forever.
+    /// Focus path: adopt in-flight warm **immediately** (even mid-load) or cold-install
+    /// after a short wait — never block the finger for multi-second awaitReady.
     func claimWhenReady(
         postID: String,
         sourceURL: URL?,
@@ -548,10 +548,15 @@ final class SparkWarmPool {
         // Do not start/await if another cell already owns this id.
         if inUse.contains(postID), slots[postID] == nil { return nil }
         let focusBoost = FeedVideoFocus.shared.matchesPostID(postID)
-        let wait = focusBoost ? max(timeout, 2.8) : timeout
+        // Focus: ≤200ms then cold/adopt — the old 2.8s wait was “seconds to load.”
+        let wait = focusBoost ? min(timeout, 0.2) : timeout
+
+        // Focus under finger: steal the warm-in-progress player now (one CDN connection).
+        if focusBoost, let adopted = adoptInFlightWarm(postID: postID) {
+            return adopted
+        }
+
         if let sourceURL, !hasWarmOrInflight(postID: postID) {
-            // Fire warm without awaiting full preroll — claim as soon as asset is ready.
-            // Focus winner jumps the warm queue so under-finger film beats ahead neighbors.
             Task {
                 await warm(
                     postID: postID,
@@ -575,11 +580,10 @@ final class SparkWarmPool {
             await awaitReady(postIDs: [postID], timeout: wait)
         }
         if let hit = claim(postID: postID) { return hit }
-        // Brief last wait — then caller cold-installs (better than minute black).
-        await awaitReady(postIDs: [postID], timeout: min(0.45, wait))
-        if let hit = claim(postID: postID) { return hit }
-        // Soft-stuck slot still not readyToPlay — evict so cold install / slug theater
-        // can build a fresh player (warmSingle also no-ops while slots[id] exists).
+        if focusBoost, let adopted = adoptInFlightWarm(postID: postID) {
+            return adopted
+        }
+        // Soft-stuck — evict so cold install can run (do not wait further).
         if slots[postID] != nil, !isReadyAtStart(postID: postID) {
             #if DEBUG
             print("[R2Playback] softStuckEvict=\(postID.prefix(8))")
@@ -587,6 +591,38 @@ final class SparkWarmPool {
             evict(postID)
         }
         return nil
+    }
+
+    /// Hand a still-loading warm slot to the focus cell (not failed). Cell attaches
+    /// the layer immediately; readyToPlay observer kicks play — no second Range GET.
+    private func adoptInFlightWarm(postID: String) -> AVPlayer? {
+        guard let slot = slots.removeValue(forKey: postID) else { return nil }
+        let player = slot.player
+        if player.currentItem == nil
+            || player.status == .failed
+            || player.currentItem?.status == .failed {
+            player.pause()
+            player.replaceCurrentItem(with: nil)
+            MediaPlaybackCoordinator.shared.unregister(player)
+            continuingIDs.remove(postID)
+            lastClaimWasContinuing = false
+            return nil
+        }
+        inUse.insert(postID)
+        claimedPlayers[postID] = player
+        lastClaimWasContinuing = continuingIDs.remove(postID) != nil
+        if let loader = slot.r2ResourceLoader {
+            pendingClaimLoaders[ObjectIdentifier(player)] = loader
+        }
+        player.isMuted = true
+        player.volume = 0
+        Self.deepenForwardBufferIfNeeded(for: player)
+        player.pause()
+        player.rate = 0
+        #if DEBUG
+        print("[R2Playback] adoptInFlight=\(postID.prefix(8))")
+        #endif
+        return player
     }
 
     func claim(postID: String) -> AVPlayer? {
@@ -807,17 +843,37 @@ final class SparkWarmPool {
     }
 
     /// Sparks→Feed return: keep parked buffers for these ids; evict the rest.
-    /// Replaces a full `drain()` so Feed cards reclaim film instead of cold-loading.
+    /// Sync-seek to t≈0 when already readyToPlay (Sparks was decoding) so Feed claim is instant.
     func retainForFeedReturn(keeping ids: Set<String>) {
         let keep = Set(ids.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
         for id in Array(slots.keys) where !keep.contains(id) {
             evict(id)
         }
-        // Drop continuing flags so rewind can snap Feed cards to t≈0 first frame.
-        continuingIDs = continuingIDs.intersection(keep)
+        continuingIDs.subtract(keep)
         for id in keep {
             continuingIDs.remove(id)
-            rewindParkedForReuse(postID: id)
+            guard let slot = slots[id] else {
+                rewindParkedForReuse(postID: id)
+                continue
+            }
+            let player = slot.player
+            player.pause()
+            player.isMuted = true
+            player.volume = 0
+            player.rate = 0
+            let t = player.currentTime().seconds
+            let ready = player.status == .readyToPlay
+                || player.currentItem?.status == .readyToPlay
+            if ready, t.isFinite, t > 0.15 {
+                // Sync snap — async silentBufferFill raced Feed claim and felt “seconds.”
+                player.seek(
+                    to: .zero,
+                    toleranceBefore: .zero,
+                    toleranceAfter: .zero
+                )
+            } else if !ready {
+                rewindParkedForReuse(postID: id)
+            }
         }
         #if DEBUG
         print("[R2Playback] feedReturnKeep=\(keep.count) slots=\(slots.count)")
