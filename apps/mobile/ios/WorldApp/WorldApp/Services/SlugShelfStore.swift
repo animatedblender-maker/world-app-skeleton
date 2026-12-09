@@ -15,8 +15,8 @@ final class SlugShelfStore {
     static let maxPerShelf = 240
     /// Max distinct shelves kept in RAM (for_you + vibe slugs).
     static let maxShelves = 5
-    /// Page size — first paint stays light; grow via hasMore (slug-first).
-    static let pageSize = 12
+    /// Page size — fatter pages so Hubs scroll never waits on a thin round-trip.
+    static let pageSize = 24
 
     /// Synthetic key for the mixed For you stream.
     static let forYouKey = "for_you"

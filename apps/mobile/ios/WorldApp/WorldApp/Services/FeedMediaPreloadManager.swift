@@ -283,12 +283,8 @@ final class FeedMediaPlane {
             spanBehind = videoBehind
         }
 
-        // Bunny-only: Range-probe LongForm ahead of the tip so 404s are gated before white cards.
-        let probeLo = max(0, warmIdx)
-        let probeHi = min(videos.count, warmIdx + 12)
-        if probeLo < probeHi {
-            BunnyHotPathGate.shared.probeFeedVideos(Array(videos[probeLo..<probeHi]), limit: 6)
-        }
+        // AV tip FIRST — edge Range prefetch used to race the same Bunny pipes and
+        // delay readyToPlay under the finger by hundreds of ms per card.
         SparkWarmPool.shared.prepareFeedWindow(
             posts: videos,
             around: warmIdx,
@@ -296,22 +292,54 @@ final class FeedMediaPlane {
             behind: spanBehind
         )
 
-        // Priority deep-warm: destination first, then neighbors toward the finger.
-        var priority: [Int] = [destWarm]
+        // Priority deep-warm: tip + destination first, then outward (Instagram pool order).
+        var priority: [Int] = [warmIdx, destWarm]
         for step in 1...max(spanAhead, spanBehind) {
-            let a = destWarm + step
-            let b = destWarm - step
+            let a = warmIdx + step
+            let b = warmIdx - step
+            let c = destWarm + step
+            let d = destWarm - step
             if videos.indices.contains(a) { priority.append(a) }
+            if videos.indices.contains(c), c != a { priority.append(c) }
             if videos.indices.contains(b) { priority.append(b) }
+            if videos.indices.contains(d), d != b { priority.append(d) }
         }
-        if !priority.contains(warmIdx) { priority.insert(warmIdx, at: 0) }
-
-        for vi in priority {
+        var seen = Set<Int>()
+        var tipBoost = 0
+        for vi in priority where seen.insert(vi).inserted {
             let post = videos[vi]
             guard !SparkWarmPool.shared.isReadyAtStart(postID: post.id),
                   let url = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post)
             else { continue }
-            SparkWarmPool.shared.warmSingle(postID: post.id, url: url, deep: true)
+            let boost = tipBoost < 3
+            tipBoost += 1
+            SparkWarmPool.shared.warmSingle(
+                postID: post.id,
+                url: url,
+                deep: true,
+                prioritize: boost
+            )
+        }
+
+        // Far-ahead Bunny edge only (beyond concurrent AV tip) — warms CDN without
+        // starving the players that must paint under the finger now.
+        let concurrent = SparkWarmPool.MediaBudget.maxConcurrentWarms
+        let edgeLo = min(videos.count, warmIdx + concurrent)
+        let edgeHi = min(videos.count, warmIdx + max(spanAhead, 12) + 1)
+        if edgeLo < edgeHi {
+            let edgeURLs: [URL] = videos[edgeLo..<edgeHi].compactMap { post in
+                let raw = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post)
+                guard let raw else { return nil }
+                return MediaURLResolver.bunnyCDNURL(rewriting: raw)
+                    ?? (MediaURLResolver.looksLikeBunnyCDNURL(raw) ? raw : nil)
+            }
+            BunnyEdgePrefetch.prefetch(urls: edgeURLs, limit: 8, bytes: 196_608)
+        }
+        // Bunny-only: Range-probe LongForm so 404s are gated (small parallel budget).
+        let probeLo = max(0, warmIdx)
+        let probeHi = min(videos.count, warmIdx + 8)
+        if probeLo < probeHi {
+            BunnyHotPathGate.shared.probeFeedVideos(Array(videos[probeLo..<probeHi]), limit: 3)
         }
     }
 

@@ -40,10 +40,10 @@ final class SparkWarmPool {
         /// Feed matches Sparks ahead window — same instant-land feel on scroll.
         static var playerAheadFeed: Int { playerAheadSparks }
         static var playerAheadSparks: Int {
-            // Preload next band before enter-frame (user: next 10+ while scrolling).
-            if isConstrained { return 4 }
-            if isMid { return 7 }
-            return 10
+            // Instagram+: next band first-frame ready before enter.
+            if isConstrained { return 6 }
+            if isMid { return 10 }
+            return 12
         }
         static var playerAheadHubs: Int {
             if coldOpen { return 2 }
@@ -62,28 +62,29 @@ final class SparkWarmPool {
         }
         /// Focus + full ahead deep window (parked + claimed). Bigger pool = fling survivors.
         static var maxSlots: Int {
-            if coldOpen { return 4 }
-            if isConstrained { return 6 }
-            if isMid { return 10 }
-            return 12
+            if coldOpen { return 6 }
+            if isConstrained { return 8 }
+            if isMid { return 12 }
+            return 14
         }
         /// Bidirectional keep — previous reel stays claimable for instant reverse swipe.
         static var playerBehind: Int { isConstrained ? 1 : 2 }
-        /// Parallel warms — enough to fill the ahead band without PlayerRemoteXPC thrash.
+        /// Fill the ahead band in ~1 Bunny RTT (TTFB ~0.45s × ceil(N/concurrent)).
         static var maxConcurrentWarms: Int {
-            if coldOpen { return 2 }
-            if isConstrained { return 2 }
-            if isMid { return 3 }
-            return 4
+            if coldOpen { return 4 }
+            if isConstrained { return 3 }
+            if isMid { return 5 }
+            return 6
         }
-        // Ultra-short warm buffers — readyToPlay ASAP; deepen only after claim/play.
-        // Old 1.5–2.5s preferredForward + preroll made every ahead warm take seconds.
-        static var forwardBufferDeep: Double { isConstrained ? 0.45 : 0.65 }
-        static var forwardBufferLight: Double { isConstrained ? 0.3 : 0.45 }
-        static var peakBitRateDeep: Double { isConstrained ? 2_000_000 : 3_500_000 }
-        static var peakBitRateLight: Double { isConstrained ? 1_200_000 : 2_200_000 }
+        // First-frame only — tiny buffer + ultra-low peak so readyToPlay lands in one Range RTT.
+        // Deepen on claim/play (see deepenForwardBufferIfNeeded).
+        static var forwardBufferDeep: Double { isConstrained ? 0.18 : 0.28 }
+        static var forwardBufferLight: Double { isConstrained ? 0.10 : 0.18 }
+        /// Warm first-frame ladder (AV upshifts after play). High Mbps was the multi-second wait.
+        static var peakBitRateDeep: Double { isConstrained ? 450_000 : 700_000 }
+        static var peakBitRateLight: Double { isConstrained ? 350_000 : 500_000 }
         /// Mid-fling destination band — LazyVStack skips cells; warm far ahead of tip.
-        static var flingAhead: Int { isConstrained ? 5 : 10 }
+        static var flingAhead: Int { isConstrained ? 6 : 12 }
     }
 
     /// How aggressively to warm the Sparks sliding window.
@@ -125,7 +126,13 @@ final class SparkWarmPool {
     private var forwardBufferSeconds: Double { MediaBudget.forwardBufferDeep }
     /// Serialize warm starts so we fill the ahead window without opening N R2 pipes at once.
     private var activeWarms = 0
-    private var warmWaiters: [CheckedContinuation<Void, Never>] = []
+    private struct WarmWaiter {
+        let postID: String
+        let cont: CheckedContinuation<Void, Never>
+    }
+    private var warmWaiters: [WarmWaiter] = []
+    /// Tip / focus ids that must jump the concurrent-warm queue.
+    private var pendingPriorityWarms = Set<String>()
     /// Coalesce prepare storms from willDisplay + prefetch + commit during one swipe.
     private var lastPrepareIndex: Int = .min
     private var lastPrepareAt: Date = .distantPast
@@ -454,7 +461,16 @@ final class SparkWarmPool {
             let distanceAhead = postIndex - index
             // Ahead (and current): always deep first-frame. Behind: light only.
             let deep = distanceAhead >= 0 && distanceAhead <= max(deepLimit, ahead)
-            Task { await warm(postID: post.id, sourceURL: url, deepPreroll: deep) }
+            // Tip + next steal the concurrent-warm queue so enter-frame never waits behind far ahead.
+            let prioritize = abs(distanceAhead) <= 1
+            Task {
+                await warm(
+                    postID: post.id,
+                    sourceURL: url,
+                    deepPreroll: deep,
+                    prioritize: prioritize
+                )
+            }
         }
     }
 
@@ -678,23 +694,32 @@ final class SparkWarmPool {
         return player
     }
 
-    /// LongForm / Feed-Hubs: warm keeps a short first-frame buffer so the keep window
-    /// fills. Once the card owns the player, bump to 8–14s so mid-clip does not rebuffer.
-    /// - Parameter force: also deepen non-LongForm (Feed in-frame hubs cards).
+    /// Warm keeps a tiny first-frame buffer + low peak so readyToPlay is instant.
+    /// Once the card owns the player, deepen so mid-clip does not rebuffer.
+    /// - Parameter force: unused (kept for call-site compat); always deepens now.
     static func deepenForwardBufferIfNeeded(for player: AVPlayer, force: Bool = false) {
         guard let item = player.currentItem else { return }
         let assetURL = (item.asset as? AVURLAsset).flatMap { asset -> URL? in
             R2PresignedPlayback.httpsURL(from: asset.url) ?? asset.url
         }
         let isLong = assetURL.map { MediaURLResolver.isLongFormPlaybackURL($0) } ?? false
-        guard force || isLong else { return }
-        let target = MediaBudget.isConstrained ? 8.0 : 14.0
-        if item.preferredForwardBufferDuration < target - 0.25 {
+        // ShortForm: modest deepen (smooth + still light). LongForm: deeper.
+        let target: Double
+        if isLong || force {
+            target = MediaBudget.isConstrained ? 6.0 : 10.0
+        } else {
+            target = MediaBudget.isConstrained ? 1.5 : 2.5
+        }
+        if item.preferredForwardBufferDuration < target - 0.15 {
             item.preferredForwardBufferDuration = target
         }
-        item.preferredPeakBitRate = MediaBudget.peakBitRateDeep
+        // After first frame: richer ladder (warm used ~0.35–0.7 Mbps for speed).
+        item.preferredPeakBitRate = MediaBudget.isConstrained ? 2_000_000 : 3_500_000
+        if #available(iOS 15.0, *) {
+            item.preferredMaximumResolution = .zero // no cap once playing
+        }
         // Keep last painted frame while the next Range chunk loads (white stall fix).
-        player.automaticallyWaitsToMinimizeStalling = true
+        player.automaticallyWaitsToMinimizeStalling = isLong
     }
 
     /// Install path must retain this for the claimed player's asset lifetime.
@@ -940,13 +965,28 @@ final class SparkWarmPool {
 
     /// Warm a single post by id+url (feed card mount / slug theater).
     /// Default **light** — deep preroll is reserved for the focus window (memory).
-    /// Focus winner jumps the concurrent-warm queue so under-finger beats ahead neighbors.
-    func warmSingle(postID: String, url: URL, deep: Bool = false) {
-        guard slots[postID] == nil, !inUse.contains(postID) else { return }
-        // Feed cold-open gate — Sparks fullscreen still warms (caller is already interactive).
-        // Home feed paths check allowsFeedAVWarm before calling; keep a soft guard anyway.
-        let prioritize = FeedVideoFocus.shared.matchesPostID(postID)
-        Task { await warm(postID: postID, sourceURL: url, deepPreroll: deep, prioritize: prioritize) }
+    /// Focus / tip jumps the concurrent-warm queue so under-finger beats ahead neighbors.
+    func warmSingle(postID: String, url: URL, deep: Bool = false, prioritize: Bool = false) {
+        let boost = prioritize || FeedVideoFocus.shared.matchesPostID(postID)
+        if slots[postID] != nil || inUse.contains(postID) || warming.contains(postID) {
+            // Already parked / claimed / queued — boost focus so it steals the next free slot.
+            if boost { boostWarmPriority(postID: postID) }
+            return
+        }
+        if boost { pendingPriorityWarms.insert(postID) }
+        Task {
+            await warm(postID: postID, sourceURL: url, deepPreroll: deep, prioritize: boost)
+        }
+    }
+
+    /// Focus/tip: move this id to the front of the warm waiter queue (no second CDN GET).
+    func boostWarmPriority(postID: String) {
+        guard !postID.isEmpty else { return }
+        pendingPriorityWarms.insert(postID)
+        if let idx = warmWaiters.firstIndex(where: { $0.postID == postID }), idx > 0 {
+            let waiter = warmWaiters.remove(at: idx)
+            warmWaiters.insert(waiter, at: 0)
+        }
     }
 
     /// True while a warm Task is still building a parked player for this id.
@@ -1025,16 +1065,17 @@ final class SparkWarmPool {
 
     // MARK: - Private
 
-    private func acquireWarmSlot(prioritize: Bool = false) async {
+    private func acquireWarmSlot(postID: String, prioritize: Bool = false) async {
         if activeWarms < MediaBudget.maxConcurrentWarms {
             activeWarms += 1
             return
         }
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            let waiter = WarmWaiter(postID: postID, cont: cont)
             if prioritize {
-                warmWaiters.insert(cont, at: 0)
+                warmWaiters.insert(waiter, at: 0)
             } else {
-                warmWaiters.append(cont)
+                warmWaiters.append(waiter)
             }
         }
         activeWarms += 1
@@ -1043,8 +1084,15 @@ final class SparkWarmPool {
     private func releaseWarmSlot() {
         activeWarms = max(0, activeWarms - 1)
         if !warmWaiters.isEmpty {
-            warmWaiters.removeFirst().resume()
+            warmWaiters.removeFirst().cont.resume()
         }
+    }
+
+    /// True when this warm should jump the queue (tip / focus under finger).
+    private func shouldPrioritizeWarm(postID: String, flag: Bool) -> Bool {
+        if flag { return true }
+        if pendingPriorityWarms.contains(postID) { return true }
+        return FeedVideoFocus.shared.matchesPostID(postID)
     }
 
     private func warm(
@@ -1063,42 +1111,54 @@ final class SparkWarmPool {
             return
         }
         warming.insert(postID)
-        // Resolve URL *before* taking a concurrent warm slot — /v1/playback must never
-        // serialize the AV pool (that was the minute-long black Feed stall).
-        let configuration = await MediaURLResolver.playbackConfiguration(
-            for: sourceURL,
-            postID: postID
-        )
+        // Bunny hot path: resolve sync (no await) so we grab a warm slot immediately.
+        // Async playbackConfiguration was adding hops before every ahead card.
+        let configuration: MediaPlaybackConfiguration
+        if MediaURLResolver.looksLikeBunnyCDNURL(sourceURL) {
+            configuration = MediaPlaybackConfiguration(url: sourceURL, headers: nil)
+        } else if let bunny = MediaURLResolver.bunnyCDNURL(rewriting: sourceURL) {
+            configuration = MediaPlaybackConfiguration(url: bunny, headers: nil)
+        } else {
+            configuration = await MediaURLResolver.playbackConfiguration(
+                for: sourceURL,
+                postID: postID
+            )
+        }
         let playURL = configuration.url
         if slots[postID] != nil || inUse.contains(postID) {
             warming.remove(postID)
+            pendingPriorityWarms.remove(postID)
             return
         }
         if MediaURLResolver.bunnyOnlyNoR2Backup,
            BunnyHotPathGate.shared.isMissing(url: playURL) {
             warming.remove(postID)
+            pendingPriorityWarms.remove(postID)
             return
         }
         if MediaURLResolver.isBlockedR2PublicURL(playURL) {
             warming.remove(postID)
+            pendingPriorityWarms.remove(postID)
             return
         }
 
-        await acquireWarmSlot(prioritize: prioritize)
+        let jump = shouldPrioritizeWarm(postID: postID, flag: prioritize)
+        await acquireWarmSlot(postID: postID, prioritize: jump)
         defer {
             warming.remove(postID)
+            pendingPriorityWarms.remove(postID)
             releaseWarmSlot()
         }
         // Re-check after waiting in the warm queue — another pass may have filled the slot.
         if slots[postID] != nil || inUse.contains(postID) { return }
 
         // AVPlayerItem loads playable/duration itself — avoid deprecated loadValuesAsynchronously.
-        // GET-only R2 presigns need the matterya-r2:// proxy (HEAD is 403).
-        // Stream HLS: plain HTTPS asset — never the R2 resource-loader proxy.
+        // Bunny: plain HTTPS AVURLAsset (fastest). R2 presigns need matterya-r2:// proxy.
         let isStream = MediaURLResolver.isCloudflareStreamURL(playURL)
+        let isBunny = MediaURLResolver.looksLikeBunnyCDNURL(playURL)
         let item: AVPlayerItem
         let retainedLoader: R2PresignedResourceLoader?
-        if isStream {
+        if isStream || isBunny {
             let asset = AVURLAsset(
                 url: playURL,
                 options: [
@@ -1130,18 +1190,10 @@ final class SparkWarmPool {
         // Stream: short forward buffer — CDN adaptive ladder starts in ~1 segment.
         // R2 MP4: deeper buffer so first frame + audio are ready before enter-frame.
         if isStream {
-            item.preferredForwardBufferDuration = deepPreroll ? 2.0 : 1.25
-            // Start on a low rung so first paint is immediate; AVPlayer upshifts.
-            item.preferredPeakBitRate = deepPreroll ? 2_000_000 : 1_200_000
-        } else if MediaURLResolver.isLongFormPlaybackURL(playURL) {
-            // FIRST-FRAME warm only — 8–14s preferredForwardBuffer blocked the warm
-            // queue on huge Hubs files so the next cards never prerolled (cold load).
-            // Deepen the buffer on claim/play (see deepenForwardBufferIfNeeded).
-            item.preferredForwardBufferDuration = deepPreroll
-                ? MediaBudget.forwardBufferDeep
-                : MediaBudget.forwardBufferLight
-            item.preferredPeakBitRate = MediaBudget.peakBitRateDeep
+            item.preferredForwardBufferDuration = deepPreroll ? 1.0 : 0.6
+            item.preferredPeakBitRate = deepPreroll ? 1_400_000 : 900_000
         } else {
+            // FIRST-FRAME warm only — tiny buffer + low peak (one Bunny RTT).
             item.preferredForwardBufferDuration = deepPreroll
                 ? MediaBudget.forwardBufferDeep
                 : MediaBudget.forwardBufferLight
@@ -1150,6 +1202,11 @@ final class SparkWarmPool {
                 : MediaBudget.peakBitRateLight
         }
         item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
+        // Prefer early media over perfect stall-avoidance while parked.
+        // 540p ladder while warm — first frame lands faster; deepen on claim.
+        if #available(iOS 15.0, *) {
+            item.preferredMaximumResolution = CGSize(width: 540, height: 960)
+        }
 
         let player = AVPlayer(playerItem: item)
         player.isMuted = true

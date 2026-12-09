@@ -59,10 +59,10 @@ struct YouTubeAppView: View {
     @State private var lastHubsSoftRefreshAt: Date = .distantPast
 
     /// First-hop paint stays light; denser Netflix fill lands after the first frame.
-    private static let hubsFirstWindow = 20
-    private static let hubsGrowBy = 12
-    /// Soft ranked-pool ceiling — 2200 froze whole-app weight; keep the head lean.
-    private static let hubsCatalogMemoryCap = 480
+    private static let hubsFirstWindow = 28
+    private static let hubsGrowBy = 24
+    /// Soft ranked-pool ceiling — deeper head so endless For you never waits.
+    private static let hubsCatalogMemoryCap = 720
     /// Rank sample on the navigate hop — larger samples freeze first open.
     private static let hubsFirstPaintRankCap = 96
     /// Unique cards per rail. UIKit loops 2× this set — keep lean for scroll weight.
@@ -74,8 +74,8 @@ struct YouTubeAppView: View {
     /// Extra “More to watch” chunk rows under the vibe shelves.
     private static let hubsMoreRailRowsFirstPaint = 1
     private static let hubsMoreRailRows = 1
-    /// Thumb warm head per shelf — only the visible lead (big posters are costly).
-    private static let hubsRailPrefetchCount = 2
+    /// Thumb warm head per shelf — ahead of the finger for instant rail scroll.
+    private static let hubsRailPrefetchCount = 5
     /// Netflix-wide shelf posters (~62% of screen, peek of next card).
     /// Size is visual only — warm/RAM stay ultra-light (prefetch 2, catalog cap 480).
     private static var hubsRailCardWidth: CGFloat {
@@ -279,7 +279,7 @@ struct YouTubeAppView: View {
     /// Prefetch N more thin slug pages into the pool while user still scrolls the head.
     private func prefetchNextSlugPages(count: Int) async {
         // Prefetch several pages silently so deep scroll never waits on a cold round-trip.
-        let n = max(1, min(count, 5))
+        let n = max(1, min(count, 8))
         for _ in 0..<n {
             guard appState.selectedTab == .hubs, !hubsCaughtUp else { return }
             await loadMoreActiveShelf()
@@ -290,8 +290,8 @@ struct YouTubeAppView: View {
     }
 
     /// Prefetch earlier than the last row — keep For you dense like Watch related.
-    private static let hubsPrefetchRemaining = 16
-    private static let hubsMinPoolHeadroom = 56
+    private static let hubsPrefetchRemaining = 32
+    private static let hubsMinPoolHeadroom = 96
 
     /// Endless For you: grow locally first; prefetch network long before the tail.
     private func ensureMoreForYou(around index: Int) {

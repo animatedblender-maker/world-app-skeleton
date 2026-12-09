@@ -770,10 +770,8 @@ final class HomeFeedStore {
                 if FeedVideoFocus.shared.allowsFeedAVWarm { break }
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
+            FeedVideoFocus.shared.allowSilentPrewarm()
             guard FeedVideoFocus.shared.allowsFeedAVWarm else { return }
-            guard gen == self.generation, !self.catalogForcedEmpty else { return }
-            // Tiny yield so first AV claim isn't fighting the same runloop turn.
-            try? await Task.sleep(nanoseconds: 150_000_000)
             guard gen == self.generation, !self.catalogForcedEmpty else { return }
             let exclude = Set(self.posts.map(\.id))
             async let sparkTop = PostsService.shared.homeFeedSparkTopUp(
@@ -2019,18 +2017,20 @@ final class HomeFeedStore {
 
     /// Called the instant autoplay unlocks — seed sliding preload window at head.
     func warmVideosAfterAutoplayUnlock() {
+        FeedVideoFocus.shared.allowSilentPrewarm()
         guard FeedVideoFocus.shared.allowsFeedAVWarm else { return }
         FeedMediaPlane.shared.seedHead(feed: displayedPosts)
     }
 
     /// Open / after-paint: Feed Media Plane decode-ahead (full galleries near head) + AV.
     private func warmHead(lite: Bool = false) async {
-        let n = lite ? min(8, posts.count) : min(posts.count, 16)
+        // Instagram open: start muted Bunny edge + AV pool as soon as inventory exists.
+        FeedVideoFocus.shared.allowSilentPrewarm()
+        let n = lite ? min(12, posts.count) : min(posts.count, 24)
         FeedMediaPlane.shared.inventoryDidUpdate(
             feed: displayedPosts,
             paintedCount: max(n, 1)
         )
-        guard !lite else { return }
         FeedMediaPlane.shared.seedHead(feed: displayedPosts)
     }
 

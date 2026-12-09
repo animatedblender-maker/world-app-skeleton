@@ -129,7 +129,7 @@ struct WorldAppApp: App {
         )
 
         // Unlock quickly after splash — Feed should warm like Sparks (not wait ~0.5s+).
-        FeedVideoFocus.shared.unlockAutoplayAfterFirstPaint(delayMs: 100)
+        FeedVideoFocus.shared.unlockAutoplayAfterFirstPaint(delayMs: 0)
         _ = boot
     }
 

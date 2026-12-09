@@ -5,6 +5,50 @@ extension Notification.Name {
     static let bunnyHotPathUnavailable = Notification.Name("matterya.bunnyHotPath.unavailable")
 }
 
+/// Fire Range GETs so Bunny edge caches moov + first GOPs before AVPlayer connects.
+/// AVPlayer does not share URLCache — this warms the CDN edge (TTFB often halves on hit).
+enum BunnyEdgePrefetch {
+    private static let session: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 6
+        cfg.timeoutIntervalForResource = 10
+        cfg.httpMaximumConnectionsPerHost = 8
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: cfg)
+    }()
+    private static let lock = NSLock()
+    private static var inflight = Set<String>()
+
+    /// Prefetch first ~384KB (faststart moov + early frames) for up to `limit` Bunny URLs.
+    static func prefetch(urls: [URL], limit: Int = 12, bytes: Int = 393_216) {
+        var queued: [URL] = []
+        lock.lock()
+        for url in urls {
+            guard MediaURLResolver.looksLikeBunnyCDNURL(url) else { continue }
+            let key = MediaURLResolver.playbackAssetIdentity(for: url)
+            guard !key.isEmpty, inflight.insert(key).inserted else { continue }
+            queued.append(url)
+            if queued.count >= limit { break }
+        }
+        lock.unlock()
+        for url in queued {
+            let key = MediaURLResolver.playbackAssetIdentity(for: url)
+            Task.detached(priority: .utility) {
+                defer {
+                    lock.lock()
+                    inflight.remove(key)
+                    lock.unlock()
+                }
+                var req = URLRequest(url: url)
+                req.httpMethod = "GET"
+                req.setValue("bytes=0-\(max(64_000, bytes) - 1)", forHTTPHeaderField: "Range")
+                req.timeoutInterval = 6
+                _ = try? await session.data(for: req)
+            }
+        }
+    }
+}
+
 /// Bunny-only Feed gate: remember CDN misses so unsynced LongForm never sits white forever.
 /// Probes ahead URLs with a cheap Range GET; known-missing video posts are skipped from Home Feed.
 final class BunnyHotPathGate: @unchecked Sendable {

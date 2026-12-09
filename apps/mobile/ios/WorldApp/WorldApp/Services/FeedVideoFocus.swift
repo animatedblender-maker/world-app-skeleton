@@ -72,6 +72,8 @@ final class FeedVideoFocus {
     /// Cold open: shell mounts under splash and elects a winner before UI settles —
     /// AV audio kept playing while the main thread was frozen. Hold until unlock.
     private(set) var autoplayUnlocked = false
+    /// Silent AV pool fill as soon as feed inventory exists (never audible until unlock).
+    private(set) var silentPrewarmAllowed = false
     private var unlockTask: Task<Void, Never>?
 
     private var candidates: [String: Candidate] = [:]
@@ -105,10 +107,16 @@ final class FeedVideoFocus {
         unlockTask?.cancel()
         unlockTask = nil
         autoplayUnlocked = false
+        silentPrewarmAllowed = false
         ColdOpenGate.clear()
         // Always hard-silence — warm-pool players can exist before any election.
         publish(winner: nil, previous: activeID, silenceImmediately: true)
         MediaPlaybackCoordinator.shared.silenceAllOffScreenAudio()
+    }
+
+    /// Feed page landed — start muted pool fill before unlock (Instagram open path).
+    func allowSilentPrewarm() {
+        silentPrewarmAllowed = true
     }
 
     /// After splash dismissed + Feed painted: allow election after a short layout settle.
@@ -118,7 +126,8 @@ final class FeedVideoFocus {
             try? await Task.sleep(nanoseconds: delayMs * 1_000_000)
             guard !Task.isCancelled else { return }
             autoplayUnlocked = true
-            ColdOpenGate.begin(seconds: 2.5)
+            // Brief settle only — old 2.5s coldOpen starved concurrent warms (seconds/card).
+            ColdOpenGate.begin(seconds: 0.35)
             PerformanceTelemetry.mark("feed_autoplay_unlock_mark")
             PerformanceTelemetry.milestoneFromLaunch("feed_autoplay_unlock", surface: "app")
             #if DEBUG
@@ -131,8 +140,9 @@ final class FeedVideoFocus {
         }
     }
 
-    /// True when Feed may create/warm AVPlayers (splash gone + unlock fired).
-    var allowsFeedAVWarm: Bool { autoplayUnlocked }
+    /// True when Feed may create/warm AVPlayers (silent prewarm and/or unlock).
+    /// Play/unmute still requires `autoplayUnlocked` in VideoPlayerView kick paths.
+    var allowsFeedAVWarm: Bool { autoplayUnlocked || silentPrewarmAllowed }
 
     /// True for the soft launch window after first unlock (AV + network must stay light).
     var isColdOpenSettle: Bool { ColdOpenGate.isActive }

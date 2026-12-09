@@ -359,23 +359,27 @@ private struct SparksTileChrome: View {
     let post: CountryPost
     var playIconSize: CGFloat = 28
     var maxPixelSize: CGFloat = 420
+    /// Feed: black tiles only (no Frame0 / thumb posters).
+    var showsPoster: Bool = true
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             // Black until Frame 0 first-frame webp lands — cream placeholder read as white tiles.
             Color.black
-            VideoThumbnailView(
-                post: post,
-                maxPixelSize: maxPixelSize,
-                contentMode: .fill,
-                showsPlayIcon: false,
-                playIconSize: playIconSize,
-                // Frame0 API only — never AV-extract 12 strip tiles (R2 storm / blank forever).
-                extractFrameIfNeeded: false,
-                placeholder: AnyView(Color.black)
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
+            if showsPoster {
+                VideoThumbnailView(
+                    post: post,
+                    maxPixelSize: maxPixelSize,
+                    contentMode: .fill,
+                    showsPlayIcon: false,
+                    playIconSize: playIconSize,
+                    // Frame0 API only — never AV-extract 12 strip tiles (R2 storm / blank forever).
+                    extractFrameIfNeeded: false,
+                    placeholder: AnyView(Color.black)
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+            }
 
             // Country name only (shared-from) — no flag emoji.
             if let countryLabel {
@@ -425,11 +429,18 @@ struct SparksStripTile: View {
     let post: CountryPost
     var width: CGFloat = 108
     var height: CGFloat = 192
+    /// Feed: black tiles only (no posters).
+    var showsPoster: Bool = true
     let onTap: () -> Void
 
     var body: some View {
         Button(action: onTap) {
-            SparksTileChrome(post: post, playIconSize: 28, maxPixelSize: 420)
+            SparksTileChrome(
+                post: post,
+                playIconSize: 28,
+                maxPixelSize: 420,
+                showsPoster: showsPoster
+            )
                 .frame(width: width, height: height)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(
@@ -481,6 +492,8 @@ struct SparksHorizontalStrip: View {
     var title: String = MatteryaCopy.sparksForYou
     var subtitle: String = "Swipe the world on Matterya"
     var showsBrandMark: Bool = true
+    /// Feed: black tiles only — no Frame0 / thumb posters.
+    var showsPosters: Bool = true
     var onOpen: (CountryPost) -> Void
     var onBrandTap: (() -> Void)? = nil
 
@@ -508,7 +521,7 @@ struct SparksHorizontalStrip: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
                     ForEach(Array(posts.enumerated()), id: \.element.id) { index, post in
-                        SparksStripTile(post: post) {
+                        SparksStripTile(post: post, showsPoster: showsPosters) {
                             // Deep-warm tapped + next 1–2 before open so Sparks mounts onto live buffers.
                             let start = ReelsRankingEngine.resolvePlayerStart(post)
                             if let url = start.playableVideoURL {

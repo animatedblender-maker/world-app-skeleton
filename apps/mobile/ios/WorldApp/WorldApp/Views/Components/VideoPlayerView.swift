@@ -238,16 +238,28 @@ struct VideoPlayerView: View {
                 // Do not cold-install here — that raced a second AVPlayer (XPC black).
                 guard let postID else { return }
                 guard preloadsWhenInactive || feedInstantFilm || liveGate.isActive else { return }
-                for _ in 0..<120 {
+                // Focus: 16ms poll (~instant adopt). Peek: 40ms (save MainActor).
+                let focus = liveGate.isActive || feedInstantFilm
+                let spins = focus ? 180 : 120
+                let nap: UInt64 = focus ? 16_000_000 : 40_000_000
+                for _ in 0..<spins {
                     if player != nil { return }
                     if SparkWarmPool.shared.isReadyAtStart(postID: postID)
                         || SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
+                        if focus {
+                            SparkWarmPool.shared.boostWarmPriority(postID: postID)
+                        }
                         await ensurePlayer(forceRebuild: false)
                         if player != nil { return }
                     } else if FeedVideoFocus.shared.allowsFeedAVWarm || !sharesFeedMute {
-                        SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                        SparkWarmPool.shared.warmSingle(
+                            postID: postID,
+                            url: url,
+                            deep: true,
+                            prioritize: focus
+                        )
                     }
-                    try? await Task.sleep(nanoseconds: 40_000_000)
+                    try? await Task.sleep(nanoseconds: nap)
                 }
             }
             .onChange(of: currentSeconds) { _, seconds in
@@ -527,8 +539,10 @@ struct VideoPlayerView: View {
             isPlaying = false
             return
         }
-        if deferForLayer {
-            // Bind `player` into the view first; play on the next turn after layer attach.
+        // Ready warm claim: play this turn (layer already has a chance to bind).
+        // Only defer when still loading — avoids extra frame of black on hot path.
+        let itemReady = player.currentItem?.status == .readyToPlay || player.status == .readyToPlay
+        if deferForLayer, !itemReady {
             DispatchQueue.main.async { [weak liveGate] in
                 guard let liveGate, liveGate.isActive, !liveGate.userWantsPause else { return }
                 guard self.player === player else { return }
@@ -1270,7 +1284,12 @@ struct VideoPlayerView: View {
                             return
                         }
                         if !SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
-                            SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                            SparkWarmPool.shared.warmSingle(
+                                postID: postID,
+                                url: url,
+                                deep: true,
+                                prioritize: false
+                            )
                         }
                     }
                     // warm-claim task installs when the pool hits readyToPlay.
@@ -1283,11 +1302,22 @@ struct VideoPlayerView: View {
                         return
                     }
                     if SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
-                        // One CDN connection — wait for the warm-claim poll / status.
-                        SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                        // One CDN connection — boost tip to front of warm queue; poll mounts.
+                        SparkWarmPool.shared.boostWarmPriority(postID: postID)
+                        SparkWarmPool.shared.warmSingle(
+                            postID: postID,
+                            url: url,
+                            deep: true,
+                            prioritize: true
+                        )
                         return
                     }
-                    SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                    SparkWarmPool.shared.warmSingle(
+                        postID: postID,
+                        url: url,
+                        deep: true,
+                        prioritize: true
+                    )
                     SparkWarmPool.shared.markInUse(postID: postID)
                 }
                 // Bunny-only / already-CDN: install sync — no await playbackConfiguration.
@@ -3079,7 +3109,12 @@ struct InFrameVideoPlayer: View {
             if FeedVideoFocus.shared.autoplayUnlocked {
                 if let postID {
                     if !instantReady {
-                        SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                        SparkWarmPool.shared.warmSingle(
+                            postID: postID,
+                            url: url,
+                            deep: true,
+                            prioritize: playGate || preloadGate
+                        )
                     }
                     if showsPosterUnderlay {
                         let needsPoster = posterURL.map { !MediaURLResolver.isUsablePosterURL($0) } ?? true
@@ -3114,13 +3149,18 @@ struct InFrameVideoPlayer: View {
                 if FeedVideoFocus.shared.autoplayUnlocked,
                    let postID,
                    !SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
-                    SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                    SparkWarmPool.shared.warmSingle(
+                        postID: postID,
+                        url: url,
+                        deep: true,
+                        prioritize: playGate
+                    )
                 }
                 if playGate || preloadGate {
                     playGateAllowCold = true
                     framesReady = true
                 }
-                try? await Task.sleep(nanoseconds: 40_000_000)
+                try? await Task.sleep(nanoseconds: playGate ? 16_000_000 : 40_000_000)
                 if i == 0 { continue }
             }
             if playGate || preloadGate {
@@ -3209,7 +3249,13 @@ struct InFrameVideoPlayer: View {
                 framesReady = false
             }
             if let postID {
-                SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                SparkWarmPool.shared.boostWarmPriority(postID: postID)
+                SparkWarmPool.shared.warmSingle(
+                    postID: postID,
+                    url: url,
+                    deep: true,
+                    prioritize: true
+                )
             }
             if usesArchivePath {
                 ArchiveVideoPlayback.warmResolve(url)
@@ -3297,8 +3343,14 @@ struct InFrameVideoPlayer: View {
                         if SparkWarmPool.shared.isReadyAtStart(postID: postID)
                             || SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
                             warmFirstFrameReady = SparkWarmPool.shared.isReadyAtStart(postID: postID)
+                            SparkWarmPool.shared.boostWarmPriority(postID: postID)
                         }
-                        SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                        SparkWarmPool.shared.warmSingle(
+                            postID: postID,
+                            url: url,
+                            deep: true,
+                            prioritize: true
+                        )
                     }
                 } else {
                     playGateAllowCold = false
@@ -3307,7 +3359,12 @@ struct InFrameVideoPlayer: View {
                             warmFirstFrameReady = true
                             framesReady = true
                         } else {
-                            SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                            SparkWarmPool.shared.warmSingle(
+                                postID: postID,
+                                url: url,
+                                deep: true,
+                                prioritize: true
+                            )
                             Task { @MainActor in
                                 await SparkWarmPool.shared.awaitReady(postIDs: [postID], timeout: 0.8)
                                 guard playGate else { return }
@@ -3419,7 +3476,14 @@ struct InFrameVideoPlayer: View {
                         framesReady = true
                     }
                 } else if !SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
-                    SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                    SparkWarmPool.shared.warmSingle(
+                        postID: postID,
+                        url: url,
+                        deep: true,
+                        prioritize: ratio >= playT
+                    )
+                } else {
+                    SparkWarmPool.shared.boostWarmPriority(postID: postID)
                 }
             }
             if usesArchivePath {
