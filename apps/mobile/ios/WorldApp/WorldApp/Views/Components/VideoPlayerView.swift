@@ -1295,32 +1295,30 @@ struct VideoPlayerView: View {
                     // warm-claim task installs when the pool hits readyToPlay.
                     return
                 }
-                // Focus miss: adopt/warm first. Cold only when the pool has nothing.
+                // Focus miss: ONE player only. warmSingle + cold install = PlayerRemoteXPC black.
+                // Pool-first; warm-claim poll mounts. Cold only on known Bunny miss / no pool.
                 if let postID {
                     if let claimed = SparkWarmPool.shared.claimReadyOrAdopt(postID: postID) {
                         installClaimedPlayer(claimed)
                         return
                     }
-                    if SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
-                        // One CDN connection — boost tip to front of warm queue; poll mounts.
-                        SparkWarmPool.shared.boostWarmPriority(postID: postID)
-                        SparkWarmPool.shared.warmSingle(
-                            postID: postID,
-                            url: url,
-                            deep: true,
-                            prioritize: true
-                        )
+                    let bunnyMiss = MediaURLResolver.bunnyOnlyNoR2Backup
+                        && BunnyHotPathGate.shared.isMissing(postID: postID)
+                    if bunnyMiss {
+                        loadFailed = true
                         return
                     }
+                    // Always prefer the shared warm pipe — never markInUse + cold alongside it.
+                    SparkWarmPool.shared.boostWarmPriority(postID: postID)
                     SparkWarmPool.shared.warmSingle(
                         postID: postID,
                         url: url,
                         deep: true,
                         prioritize: true
                     )
-                    SparkWarmPool.shared.markInUse(postID: postID)
+                    return
                 }
-                // Bunny-only / already-CDN: install sync — no await playbackConfiguration.
+                // No postID (orphan URL): cold install only.
                 let playURL = MediaURLResolver.bunnyCDNURL(rewriting: url)
                     ?? (MediaURLResolver.looksLikeBunnyCDNURL(url) ? url : nil)
                 if let playURL {
@@ -1367,12 +1365,22 @@ struct VideoPlayerView: View {
 
     @MainActor
     private func installClaimedPlayer(_ claimed: AVPlayer) {
+        // Same instance already mounted (peek→focus) — do not rebind / deepen / seek (XPC thrash).
+        if player === claimed {
+            if let postID {
+                SparkWarmPool.shared.markInUse(postID: postID)
+            }
+            return
+        }
         claimed.automaticallyWaitsToMinimizeStalling = false
         claimed.actionAtItemEnd = loops ? .none : .pause
         MediaPlaybackCoordinator.shared.register(claimed)
-        // Feed hubs / LongForm: deepen beyond warm first-frame buffer (avoids mid-play white).
+        // Deepen only when already ready — raising peak on a loading item stressed XPC.
         let feedHubsCard = sharesFeedMute && loops && !fillsFrame
-        SparkWarmPool.deepenForwardBufferIfNeeded(for: claimed, force: feedHubsCard)
+        let ready = claimed.status == .readyToPlay || claimed.currentItem?.status == .readyToPlay
+        if ready {
+            SparkWarmPool.deepenForwardBufferIfNeeded(for: claimed, force: feedHubsCard)
+        }
 
         let gate = liveGate
         // Seek-to-0 only when this page is focused. Inactive preload / deactivate must keep
@@ -1507,6 +1515,9 @@ struct VideoPlayerView: View {
                         loadFailed = false
                         updateDuration(from: item)
                         reportVideoSizeIfNeeded(from: item)
+                        // Warm used a tiny peak — deepen now that first frame is claimable.
+                        let feedHubsCard = self.sharesFeedMute && self.loops && !self.fillsFrame
+                        SparkWarmPool.deepenForwardBufferIfNeeded(for: claimed, force: feedHubsCard)
                         // Adopted in-flight warm: kick as soon as ready (no second wait).
                         if gate.isActive, !gate.userWantsPause {
                             showPosterCover = false

@@ -64,14 +64,14 @@ final class FeedMediaPlane {
         lastDirection = .forward
         Task { await FeedImageScheduler.shared.bumpGeneration() }
         runWindow(around: 0, feed: feed, fling: false)
-        // Hard-prime the first ~10 video band so open is never cold under the finger.
+        // Hard-prime tip + next so open is never cold under the finger.
         warmVideoBand(
             feed: feed,
             tipIndex: 0,
             fling: false,
             destinationFeedIndex: min(
                 feed.count - 1,
-                max(SparkWarmPool.MediaBudget.playerAheadFeed, SparkWarmPool.MediaBudget.flingAhead)
+                SparkWarmPool.MediaBudget.playerAheadFeed
             )
         )
     }
@@ -248,9 +248,11 @@ final class FeedMediaPlane {
         let isTight = tight ?? (constrained || expensive)
         let dirForward = lastDirection == .forward
         let videoAhead = fling
-            ? max(8, SparkWarmPool.MediaBudget.flingAhead)
-            : (isTight ? max(5, SparkWarmPool.MediaBudget.playerAheadFeed) : SparkWarmPool.MediaBudget.playerAheadFeed)
-        let videoBehind = max(1, SparkWarmPool.MediaBudget.playerBehind)
+            ? SparkWarmPool.MediaBudget.flingAhead
+            : (isTight
+                ? max(2, min(3, SparkWarmPool.MediaBudget.playerAheadFeed))
+                : SparkWarmPool.MediaBudget.playerAheadFeed)
+        let videoBehind = SparkWarmPool.MediaBudget.playerBehind
 
         // Map optional feed-index destination → video-queue index.
         var destWarm = warmIdx
@@ -262,7 +264,7 @@ final class FeedMediaPlane {
                 feed: feed
             ) ?? warmIdx
         } else if fling {
-            let jump = max(4, SparkWarmPool.MediaBudget.flingAhead)
+            let jump = SparkWarmPool.MediaBudget.flingAhead
             destWarm = dirForward
                 ? min(videos.count - 1, warmIdx + jump)
                 : max(0, warmIdx - jump)

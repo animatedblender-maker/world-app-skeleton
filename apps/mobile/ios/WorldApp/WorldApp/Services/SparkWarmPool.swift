@@ -40,10 +40,10 @@ final class SparkWarmPool {
         /// Feed matches Sparks ahead window — same instant-land feel on scroll.
         static var playerAheadFeed: Int { playerAheadSparks }
         static var playerAheadSparks: Int {
-            // Instagram+: next band first-frame ready before enter.
-            if isConstrained { return 6 }
-            if isMid { return 10 }
-            return 12
+            // Instagram ~3-player pool feel — deep ahead + 6 concurrent was XPC thrash/black.
+            if isConstrained { return 3 }
+            if isMid { return 4 }
+            return 5
         }
         static var playerAheadHubs: Int {
             if coldOpen { return 2 }
@@ -60,21 +60,21 @@ final class SparkWarmPool {
             if coldOpen || isConstrained { return 2 }
             return playerAheadHubs
         }
-        /// Focus + full ahead deep window (parked + claimed). Bigger pool = fling survivors.
+        /// Focus + ahead (parked + claimed). Cap hard — 12–14 slots → PlayerRemoteXPC black.
         static var maxSlots: Int {
-            if coldOpen { return 6 }
-            if isConstrained { return 8 }
-            if isMid { return 12 }
-            return 14
+            if coldOpen { return 4 }
+            if isConstrained { return 5 }
+            if isMid { return 6 }
+            return 7
         }
         /// Bidirectional keep — previous reel stays claimable for instant reverse swipe.
-        static var playerBehind: Int { isConstrained ? 1 : 2 }
-        /// Fill the ahead band in ~1 Bunny RTT (TTFB ~0.45s × ceil(N/concurrent)).
+        static var playerBehind: Int { isConstrained ? 1 : 1 }
+        /// Tip + next only in parallel. 5–6 concurrent opened dual XPC pipes under finger.
         static var maxConcurrentWarms: Int {
-            if coldOpen { return 4 }
-            if isConstrained { return 3 }
-            if isMid { return 5 }
-            return 6
+            if coldOpen { return 2 }
+            if isConstrained { return 2 }
+            if isMid { return 3 }
+            return 3
         }
         // First-frame only — tiny buffer + ultra-low peak so readyToPlay lands in one Range RTT.
         // Deepen on claim/play (see deepenForwardBufferIfNeeded).
@@ -83,8 +83,8 @@ final class SparkWarmPool {
         /// Warm first-frame ladder (AV upshifts after play). High Mbps was the multi-second wait.
         static var peakBitRateDeep: Double { isConstrained ? 450_000 : 700_000 }
         static var peakBitRateLight: Double { isConstrained ? 350_000 : 500_000 }
-        /// Mid-fling destination band — LazyVStack skips cells; warm far ahead of tip.
-        static var flingAhead: Int { isConstrained ? 6 : 12 }
+        /// Mid-fling destination band — LazyVStack skips cells; warm ahead of tip.
+        static var flingAhead: Int { isConstrained ? 3 : 5 }
     }
 
     /// How aggressively to warm the Sparks sliding window.
@@ -604,8 +604,17 @@ final class SparkWarmPool {
         return nil
     }
 
-    /// Sync claim for focus: ready slot, else adopt in-flight warm (0 await).
+    /// Sync claim for focus: already-claimed, ready slot, or adopt in-flight (0 await).
+    /// Returning an existing claimed player prevents peek+focus dual AVPlayer (XPC -12860).
     func claimReadyOrAdopt(postID: String) -> AVPlayer? {
+        if let existing = claimedPlayers[postID],
+           existing.currentItem != nil,
+           existing.status != .failed,
+           existing.currentItem?.status != .failed {
+            inUse.insert(postID)
+            lastClaimWasContinuing = continuingIDs.contains(postID)
+            return existing
+        }
         if let hit = claim(postID: postID) { return hit }
         return adoptInFlightWarm(postID: postID)
     }
@@ -613,6 +622,14 @@ final class SparkWarmPool {
     /// Hand a still-loading warm slot to the focus cell (not failed). Cell attaches
     /// the layer immediately; readyToPlay observer kicks play — no second Range GET.
     private func adoptInFlightWarm(postID: String) -> AVPlayer? {
+        // Idempotent — second adopt (peek then focus) must reuse, never spawn cold.
+        if let existing = claimedPlayers[postID],
+           existing.currentItem != nil,
+           existing.status != .failed,
+           existing.currentItem?.status != .failed {
+            inUse.insert(postID)
+            return existing
+        }
         guard let slot = slots.removeValue(forKey: postID) else { return nil }
         let player = slot.player
         if player.currentItem == nil
@@ -633,11 +650,15 @@ final class SparkWarmPool {
         }
         player.isMuted = true
         player.volume = 0
-        Self.deepenForwardBufferIfNeeded(for: player)
+        // Deepen only once ready — raising peak while still loading stressed XPC.
+        let ready = player.status == .readyToPlay || player.currentItem?.status == .readyToPlay
+        if ready {
+            Self.deepenForwardBufferIfNeeded(for: player)
+        }
         player.pause()
         player.rate = 0
         #if DEBUG
-        print("[R2Playback] adoptInFlight=\(postID.prefix(8))")
+        print("[R2Playback] adoptInFlight=\(postID.prefix(8)) ready=\(ready)")
         #endif
         return player
     }

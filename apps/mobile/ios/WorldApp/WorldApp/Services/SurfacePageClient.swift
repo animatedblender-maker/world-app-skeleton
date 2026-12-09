@@ -48,6 +48,10 @@ enum SurfacePageClient {
         )
     }
 
+    /// Coalesce identical in-flight `/v1/sparks` — scroll+top-up stampeded the radio vs Bunny.
+    private static let sparksFlightLock = NSLock()
+    private static var sparksInflight: [String: Task<Page?, Never>] = [:]
+
     static func fetchSparks(
         limit: Int = 24,
         cursor: String? = nil,
@@ -65,11 +69,24 @@ enum SurfacePageClient {
         if let exclude = compactExcludeQuery(excludeIds), !exclude.isEmpty {
             q["exclude"] = exclude
         }
-        return await get(
-            path: "/v1/sparks",
-            query: q.compactMapValues { $0 },
-            allowMissingMedia: false
-        )
+        let query = q.compactMapValues { $0 }
+        // Key without exclude noise — same cursor/limit shares one HTTP round-trip.
+        let flightKey = "\(cursor ?? "")|\(query["limit"] ?? "")|\(slug ?? "")"
+        sparksFlightLock.lock()
+        if let existing = sparksInflight[flightKey] {
+            sparksFlightLock.unlock()
+            return await existing.value
+        }
+        let task = Task<Page?, Never> {
+            await get(path: "/v1/sparks", query: query, allowMissingMedia: false)
+        }
+        sparksInflight[flightKey] = task
+        sparksFlightLock.unlock()
+        let page = await task.value
+        sparksFlightLock.lock()
+        sparksInflight[flightKey] = nil
+        sparksFlightLock.unlock()
+        return page
     }
 
     /// Cap exclude list by count + raw byte size. Prefer short UUIDs over long r2 paths.
