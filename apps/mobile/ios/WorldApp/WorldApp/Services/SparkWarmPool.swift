@@ -1157,13 +1157,23 @@ final class SparkWarmPool {
             pendingPriorityWarms.remove(postID)
             return
         }
+        // LongForm unsynced → 404 after multi-second hang. Ahead: probe only.
+        // Focus/tip (prioritize): still warm — fail fast via AV .failed → markMissing.
+        let jump = shouldPrioritizeWarm(postID: postID, flag: prioritize)
+        if MediaURLResolver.bunnyOnlyNoR2Backup,
+           !jump,
+           BunnyHotPathGate.shared.shouldDeferWarm(url: playURL) {
+            warming.remove(postID)
+            pendingPriorityWarms.remove(postID)
+            BunnyHotPathGate.shared.probeURL(playURL, postID: postID)
+            return
+        }
         if MediaURLResolver.isBlockedR2PublicURL(playURL) {
             warming.remove(postID)
             pendingPriorityWarms.remove(postID)
             return
         }
 
-        let jump = shouldPrioritizeWarm(postID: postID, flag: prioritize)
         await acquireWarmSlot(postID: postID, prioritize: jump)
         defer {
             warming.remove(postID)

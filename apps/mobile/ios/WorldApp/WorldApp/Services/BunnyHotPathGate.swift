@@ -5,47 +5,19 @@ extension Notification.Name {
     static let bunnyHotPathUnavailable = Notification.Name("matterya.bunnyHotPath.unavailable")
 }
 
-/// Fire Range GETs so Bunny edge caches moov + first GOPs before AVPlayer connects.
-/// AVPlayer does not share URLCache — this warms the CDN edge (TTFB often halves on hit).
+/// Was: Range-prefetch moov before AVPlayer. Disabled — on cellular those LocalDataTasks
+/// raced AVPlayer for the same Bunny QUIC pipes, hit -1001, and left every adopt `ready=false`.
+/// AVPlayer alone owns the tip CDN connection now.
 enum BunnyEdgePrefetch {
-    private static let session: URLSession = {
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 6
-        cfg.timeoutIntervalForResource = 10
-        cfg.httpMaximumConnectionsPerHost = 8
-        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: cfg)
-    }()
-    private static let lock = NSLock()
-    private static var inflight = Set<String>()
-
-    /// Prefetch first ~384KB (faststart moov + early frames) for up to `limit` Bunny URLs.
     static func prefetch(urls: [URL], limit: Int = 12, bytes: Int = 393_216) {
-        var queued: [URL] = []
-        lock.lock()
-        for url in urls {
-            guard MediaURLResolver.looksLikeBunnyCDNURL(url) else { continue }
-            let key = MediaURLResolver.playbackAssetIdentity(for: url)
-            guard !key.isEmpty, inflight.insert(key).inserted else { continue }
-            queued.append(url)
-            if queued.count >= limit { break }
-        }
-        lock.unlock()
-        for url in queued {
-            let key = MediaURLResolver.playbackAssetIdentity(for: url)
-            Task.detached(priority: .utility) {
-                defer {
-                    lock.lock()
-                    inflight.remove(key)
-                    lock.unlock()
-                }
-                var req = URLRequest(url: url)
-                req.httpMethod = "GET"
-                req.setValue("bytes=0-\(max(64_000, bytes) - 1)", forHTTPHeaderField: "Range")
-                req.timeoutInterval = 6
-                _ = try? await session.data(for: req)
-            }
-        }
+        _ = urls
+        _ = limit
+        _ = bytes
+        // no-op
+    }
+
+    static func cancelAll() {
+        // no-op (session removed)
     }
 }
 
@@ -59,7 +31,8 @@ final class BunnyHotPathGate: @unchecked Sendable {
     private var missingPostIDs = Set<String>()
     private var okKeys = Set<String>()
     private var inflightKeys = Set<String>()
-    private let maxInflightProbes = 3
+    /// One probe at a time — parallel probes stole Bunny QUIC from tip AV (-1001).
+    private let maxInflightProbes = 1
 
     func isMissingKey(_ key: String) -> Bool {
         guard !key.isEmpty else { return false }
@@ -123,34 +96,58 @@ final class BunnyHotPathGate: @unchecked Sendable {
         lock.unlock()
     }
 
+    func isKnownOK(url: URL) -> Bool {
+        let key = MediaURLResolver.playbackAssetIdentity(for: url)
+        guard !key.isEmpty else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        return okKeys.contains(key)
+    }
+
+    /// LongForm must be probe-OK before AV warm (many Bunny 404s). ShortForm/country always OK to warm.
+    func shouldDeferWarm(url: URL) -> Bool {
+        guard MediaURLResolver.bunnyOnlyNoR2Backup else { return false }
+        guard MediaURLResolver.isLongFormPlaybackURL(url) else { return false }
+        if isMissing(url: url) { return true }
+        return !isKnownOK(url: url)
+    }
+
     /// Drop known-missing video posts (bunny-only). Non-video / unprobed stay.
     func filterFeedPosts(_ posts: [CountryPost]) -> [CountryPost] {
         guard MediaURLResolver.bunnyOnlyNoR2Backup else { return posts }
         return posts.filter { !shouldHideFromFeed($0) }
     }
 
-    /// Cheap Range probe for LongForm (and other) Bunny URLs ahead of the finger.
-    func probeFeedVideos(_ posts: [CountryPost], limit: Int = 8) {
+    /// LongForm-only Range probe (bytes=0-0). Never probe ShortForm — that raced tip AV.
+    func probeFeedVideos(_ posts: [CountryPost], limit: Int = 2) {
         guard MediaURLResolver.bunnyOnlyNoR2Backup else { return }
         var queued: [(String?, URL)] = []
         for post in posts {
             guard let raw = MediaURLResolver.videoURL(for: post, applyHotPathGate: false) else { continue }
             let play = MediaURLResolver.bunnyCDNURL(rewriting: raw) ?? raw
             guard MediaURLResolver.looksLikeBunnyCDNURL(play) else { continue }
+            guard MediaURLResolver.isLongFormPlaybackURL(play) else { continue }
             let key = MediaURLResolver.playbackAssetIdentity(for: play)
             lock.lock()
             let skip = key.isEmpty || okKeys.contains(key) || missingKeys.contains(key) || inflightKeys.contains(key)
             lock.unlock()
             if skip { continue }
-            if MediaURLResolver.isLongFormPlaybackURL(play) || queued.count < 2 {
-                queued.append((post.id, play))
-            }
+            queued.append((post.id, play))
             if queued.count >= limit { break }
         }
         for (postID, url) in queued {
             Task.detached(priority: .utility) {
                 await self.probe(url: url, postID: postID)
             }
+        }
+    }
+
+    /// Single LongForm URL probe (warm defer path).
+    func probeURL(_ url: URL, postID: String?) {
+        guard MediaURLResolver.bunnyOnlyNoR2Backup else { return }
+        guard MediaURLResolver.isLongFormPlaybackURL(url) else { return }
+        Task.detached(priority: .utility) {
+            await self.probe(url: url, postID: postID)
         }
     }
 
@@ -176,7 +173,8 @@ final class BunnyHotPathGate: @unchecked Sendable {
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
         req.setValue("bytes=0-0", forHTTPHeaderField: "Range")
-        req.timeoutInterval = 4
+        // Fail fast — 404s must not hold a Bunny pipe for 4–6s under the finger.
+        req.timeoutInterval = 2
         req.cachePolicy = .reloadIgnoringLocalCacheData
         do {
             let (_, resp) = try await URLSession.shared.data(for: req)

@@ -311,9 +311,15 @@ final class FeedMediaPlane {
         for vi in priority where seen.insert(vi).inserted {
             let post = videos[vi]
             guard !SparkWarmPool.shared.isReadyAtStart(postID: post.id),
-                  let url = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post)
+                  let raw = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post)
             else { continue }
-            let boost = tipBoost < 3
+            let url = MediaURLResolver.bunnyCDNURL(rewriting: raw) ?? raw
+            // Skip unsynced LongForm until probe-OK — otherwise AV hangs and tip starves.
+            if BunnyHotPathGate.shared.shouldDeferWarm(url: url) {
+                BunnyHotPathGate.shared.probeURL(url, postID: post.id)
+                continue
+            }
+            let boost = tipBoost < 2
             tipBoost += 1
             SparkWarmPool.shared.warmSingle(
                 postID: post.id,
@@ -323,25 +329,12 @@ final class FeedMediaPlane {
             )
         }
 
-        // Far-ahead Bunny edge only (beyond concurrent AV tip) — warms CDN without
-        // starving the players that must paint under the finger now.
-        let concurrent = SparkWarmPool.MediaBudget.maxConcurrentWarms
-        let edgeLo = min(videos.count, warmIdx + concurrent)
-        let edgeHi = min(videos.count, warmIdx + max(spanAhead, 12) + 1)
-        if edgeLo < edgeHi {
-            let edgeURLs: [URL] = videos[edgeLo..<edgeHi].compactMap { post in
-                let raw = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post)
-                guard let raw else { return nil }
-                return MediaURLResolver.bunnyCDNURL(rewriting: raw)
-                    ?? (MediaURLResolver.looksLikeBunnyCDNURL(raw) ? raw : nil)
-            }
-            BunnyEdgePrefetch.prefetch(urls: edgeURLs, limit: 8, bytes: 196_608)
-        }
-        // Bunny-only: Range-probe LongForm so 404s are gated (small parallel budget).
+        // No BunnyEdgePrefetch — Range LocalDataTasks raced AV and timed out (-1001).
+        // LongForm-only probe (1 at a time); ShortForm/country go straight to AV.
         let probeLo = max(0, warmIdx)
-        let probeHi = min(videos.count, warmIdx + 8)
+        let probeHi = min(videos.count, warmIdx + 6)
         if probeLo < probeHi {
-            BunnyHotPathGate.shared.probeFeedVideos(Array(videos[probeLo..<probeHi]), limit: 3)
+            BunnyHotPathGate.shared.probeFeedVideos(Array(videos[probeLo..<probeHi]), limit: 1)
         }
     }
 
