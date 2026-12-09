@@ -234,11 +234,11 @@ struct VideoPlayerView: View {
                 await loadLightPathTranscriptIfNeeded()
             }
             .task(id: "\(postID ?? url.absoluteString)-warm-claim") {
-                // Feed instant film + inactive Sparks: never cold-start — retry claim
-                // until preroll lands (ensurePlayer returns early without a player).
+                // Pool-first: claim/adopt as soon as the warm slot exists (ready or loading).
+                // Do not cold-install here — that raced a second AVPlayer (XPC black).
                 guard let postID else { return }
-                guard preloadsWhenInactive || feedInstantFilm else { return }
-                for _ in 0..<80 {
+                guard preloadsWhenInactive || feedInstantFilm || liveGate.isActive else { return }
+                for _ in 0..<120 {
                     if player != nil { return }
                     if SparkWarmPool.shared.isReadyAtStart(postID: postID)
                         || SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
@@ -247,7 +247,7 @@ struct VideoPlayerView: View {
                     } else if FeedVideoFocus.shared.allowsFeedAVWarm || !sharesFeedMute {
                         SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
                     }
-                    try? await Task.sleep(nanoseconds: 50_000_000)
+                    try? await Task.sleep(nanoseconds: 40_000_000)
                 }
             }
             .onChange(of: currentSeconds) { _, seconds in
@@ -1261,32 +1261,32 @@ struct VideoPlayerView: View {
                 }
             }
             if !installedClaim {
-                // Peek / inactive Sparks + Feed: claim or cold-install paused so first
-                // frame is already on the layer when focus flips (kills blank swipe gap).
+                // Peek / inactive: pool-only. Never markInUse + cold while warm is
+                // in-flight (that spawned a second AVPlayer → PlayerRemoteXPC black).
                 if !liveGate.isActive, preloadsWhenInactive {
-                    if sparksSnapReveal || feedInstantFilm {
-                        if let postID {
-                            if let claimed = SparkWarmPool.shared.claimReadyOrAdopt(postID: postID) {
-                                installClaimedPlayer(claimed)
-                                return
-                            }
-                            SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
-                            SparkWarmPool.shared.markInUse(postID: postID)
-                        }
-                        let playURL = MediaURLResolver.bunnyCDNURL(rewriting: url)
-                            ?? (MediaURLResolver.looksLikeBunnyCDNURL(url) ? url : nil)
-                        if let playURL {
-                            if playURL != url { configuredURL = playURL }
-                            installPlayer(using: MediaPlaybackConfiguration(url: playURL, headers: nil))
-                        }
-                        return
-                    }
                     if let postID {
-                        SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                        if let claimed = SparkWarmPool.shared.claimReadyOrAdopt(postID: postID) {
+                            installClaimedPlayer(claimed)
+                            return
+                        }
+                        if !SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
+                            SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                        }
                     }
+                    // warm-claim task installs when the pool hits readyToPlay.
                     return
                 }
+                // Focus miss: adopt/warm first. Cold only when the pool has nothing.
                 if let postID {
+                    if let claimed = SparkWarmPool.shared.claimReadyOrAdopt(postID: postID) {
+                        installClaimedPlayer(claimed)
+                        return
+                    }
+                    if SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
+                        // One CDN connection — wait for the warm-claim poll / status.
+                        SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                        return
+                    }
                     SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
                     SparkWarmPool.shared.markInUse(postID: postID)
                 }

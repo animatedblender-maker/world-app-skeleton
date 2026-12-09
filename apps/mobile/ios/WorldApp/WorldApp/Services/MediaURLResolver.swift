@@ -504,9 +504,10 @@ enum MediaURLResolver {
 
     /// Map an R2 / signed / pub URL onto the same object key on Bunny CDN.
     /// Returns nil when the path is not a rewriteable media object key.
+    /// Preserves path case — Bunny is case-sensitive (`ShortForm/...` 206, `shortform/...` 404).
     static func bunnyCDNURL(rewriting url: URL) -> URL? {
         if looksLikeBunnyCDNURL(url) { return url }
-        let key = playbackAssetIdentity(for: url)
+        let key = bunnyObjectKeyPreservingCase(for: url)
         guard !key.isEmpty else { return nil }
         // Only rewrite known media object shapes (video packs + Posts assets).
         let lower = key.lowercased()
@@ -520,6 +521,17 @@ enum MediaURLResolver {
             || lower.split(separator: "/").count >= 2
         guard looksMedia else { return nil }
         return URL(string: "https://media.matterya.com/\(key)")
+    }
+
+    /// Object key with original path casing (for Bunny CDN URLs).
+    private static func bunnyObjectKeyPreservingCase(for url: URL) -> String {
+        var path = url.path
+        if path.hasPrefix("/") { path = String(path.dropFirst()) }
+        if let range = path.range(of: "matterya-sparks/", options: .caseInsensitive) {
+            path = String(path[range.upperBound...])
+        }
+        path = path.split(separator: "?").first.map(String.init) ?? path
+        return path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
 
     /// Stable object identity for remount decisions — ignore query (signed R2 refresh)

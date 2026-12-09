@@ -40,10 +40,10 @@ final class SparkWarmPool {
         /// Feed matches Sparks ahead window — same instant-land feel on scroll.
         static var playerAheadFeed: Int { playerAheadSparks }
         static var playerAheadSparks: Int {
-            // Cell + Maximum ahead stampeded Bunny Range and API together.
-            if isConstrained { return 2 }
-            if isMid { return 3 }
-            return 4
+            // Preload next band before enter-frame (user: next 10+ while scrolling).
+            if isConstrained { return 4 }
+            if isMid { return 7 }
+            return 10
         }
         static var playerAheadHubs: Int {
             if coldOpen { return 2 }
@@ -62,16 +62,16 @@ final class SparkWarmPool {
         }
         /// Focus + full ahead deep window (parked + claimed). Bigger pool = fling survivors.
         static var maxSlots: Int {
-            if coldOpen { return 3 }
-            if isConstrained { return 4 }
-            if isMid { return 5 }
-            return 6
+            if coldOpen { return 4 }
+            if isConstrained { return 6 }
+            if isMid { return 10 }
+            return 12
         }
         /// Bidirectional keep — previous reel stays claimable for instant reverse swipe.
         static var playerBehind: Int { isConstrained ? 1 : 2 }
-        /// Parallel warms — Bunny-only (no /v1/playback stampede). Tip + ahead must fill together.
+        /// Parallel warms — enough to fill the ahead band without PlayerRemoteXPC thrash.
         static var maxConcurrentWarms: Int {
-            if coldOpen { return 1 }
+            if coldOpen { return 2 }
             if isConstrained { return 2 }
             if isMid { return 3 }
             return 4
@@ -83,7 +83,7 @@ final class SparkWarmPool {
         static var peakBitRateDeep: Double { isConstrained ? 2_000_000 : 3_500_000 }
         static var peakBitRateLight: Double { isConstrained ? 1_200_000 : 2_200_000 }
         /// Mid-fling destination band — LazyVStack skips cells; warm far ahead of tip.
-        static var flingAhead: Int { isConstrained ? 3 : 5 }
+        static var flingAhead: Int { isConstrained ? 5 : 10 }
     }
 
     /// How aggressively to warm the Sparks sliding window.
@@ -536,9 +536,9 @@ final class SparkWarmPool {
     /// Wait for a deep warm to finish, then claim. Never mark in-use first —
     /// that raced cold installs and blocked preroll (black until settle/play).
     ///
-    /// Soft-timeout leave used to hand out a non-ready player → white forever.
-    /// Focus path: adopt in-flight warm **immediately** (even mid-load) or cold-install
-    /// after a short wait — never block the finger for multi-second awaitReady.
+    /// Prefer ready claim, else adopt the in-flight warm (one CDN connection).
+    /// Never soft-evict a loading Bunny slot — that forced a second cold AVPlayer,
+    /// PlayerRemoteXPC thrash, and black Feed under the finger.
     func claimWhenReady(
         postID: String,
         sourceURL: URL?,
@@ -549,11 +549,11 @@ final class SparkWarmPool {
         // Do not start/await if another cell already owns this id.
         if inUse.contains(postID), slots[postID] == nil { return nil }
         let focusBoost = FeedVideoFocus.shared.matchesPostID(postID)
-        // Focus: ≤200ms then cold/adopt — the old 2.8s wait was “seconds to load.”
-        let wait = focusBoost ? min(timeout, 0.2) : timeout
+        // Focus: short poll then adopt. Non-focus: full timeout for ahead preroll.
+        let wait = focusBoost ? min(timeout, 0.45) : timeout
 
-        // Focus under finger: steal the warm-in-progress player now (one CDN connection).
-        if focusBoost, let adopted = adoptInFlightWarm(postID: postID) {
+        // Steal warm-in-progress immediately — do not wait for readyToPlay.
+        if let adopted = adoptInFlightWarm(postID: postID) {
             return adopted
         }
 
@@ -581,15 +581,9 @@ final class SparkWarmPool {
             await awaitReady(postIDs: [postID], timeout: wait)
         }
         if let hit = claim(postID: postID) { return hit }
-        if focusBoost, let adopted = adoptInFlightWarm(postID: postID) {
+        // Still loading — hand the same player to the cell (never evict → cold duplicate).
+        if let adopted = adoptInFlightWarm(postID: postID) {
             return adopted
-        }
-        // Soft-stuck — evict so cold install can run (do not wait further).
-        if slots[postID] != nil, !isReadyAtStart(postID: postID) {
-            #if DEBUG
-            print("[R2Playback] softStuckEvict=\(postID.prefix(8))")
-            #endif
-            evict(postID)
         }
         return nil
     }

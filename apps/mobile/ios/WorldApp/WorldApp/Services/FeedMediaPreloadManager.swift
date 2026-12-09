@@ -64,12 +64,15 @@ final class FeedMediaPlane {
         lastDirection = .forward
         Task { await FeedImageScheduler.shared.bumpGeneration() }
         runWindow(around: 0, feed: feed, fling: false)
-        // Hard-prime the first Instagram-sized band so open is never cold.
+        // Hard-prime the first ~10 video band so open is never cold under the finger.
         warmVideoBand(
             feed: feed,
             tipIndex: 0,
             fling: false,
-            destinationFeedIndex: min(feed.count - 1, SparkWarmPool.MediaBudget.playerAheadFeed)
+            destinationFeedIndex: min(
+                feed.count - 1,
+                max(SparkWarmPool.MediaBudget.playerAheadFeed, SparkWarmPool.MediaBudget.flingAhead)
+            )
         )
     }
 
@@ -245,8 +248,8 @@ final class FeedMediaPlane {
         let isTight = tight ?? (constrained || expensive)
         let dirForward = lastDirection == .forward
         let videoAhead = fling
-            ? max(6, SparkWarmPool.MediaBudget.flingAhead)
-            : (isTight ? max(3, SparkWarmPool.MediaBudget.playerAheadFeed) : SparkWarmPool.MediaBudget.playerAheadFeed)
+            ? max(8, SparkWarmPool.MediaBudget.flingAhead)
+            : (isTight ? max(5, SparkWarmPool.MediaBudget.playerAheadFeed) : SparkWarmPool.MediaBudget.playerAheadFeed)
         let videoBehind = max(1, SparkWarmPool.MediaBudget.playerBehind)
 
         // Map optional feed-index destination → video-queue index.
