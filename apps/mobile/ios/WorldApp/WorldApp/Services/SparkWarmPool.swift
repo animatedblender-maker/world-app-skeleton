@@ -988,10 +988,12 @@ final class SparkWarmPool {
     /// `preroll` alone often leaves Feed black until settle/`play()`. A one-frame
     /// muted play pulse is what actually paints AVPlayerLayer on current iOS.
     static func forcePausedLayerPaint(_ player: AVPlayer) {
-        guard player.rate < 0.01 else { return }
         guard player.currentItem?.status == .readyToPlay || player.status == .readyToPlay else {
             return
         }
+        // Already playing (layer attached late) — leave rate alone; AVPlayerLayer rebind
+        // in MatteryaPlayerUIView handles compositing. Do not pause a live Feed kick.
+        guard player.rate < 0.01 else { return }
         player.isMuted = true
         player.volume = 0
         player.preroll(atRate: 1.0) { _ in

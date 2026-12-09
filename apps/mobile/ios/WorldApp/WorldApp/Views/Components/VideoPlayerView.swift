@@ -504,8 +504,10 @@ struct VideoPlayerView: View {
     }
 
     /// Solo + play only when this card is the live focused Spark / feed winner.
+    /// - Parameter deferForLayer: wait one runloop so `MatteryaVideoSurface` can attach
+    ///   at non-zero bounds before `play()` — same-turn play caused audio-on-black.
     @MainActor
-    private func kickAudiblePlayback(on player: AVPlayer) {
+    private func kickAudiblePlayback(on player: AVPlayer, deferForLayer: Bool = true) {
         // liveGate is authoritative (View `isActive` can be stale in async end-of-clip
         // callbacks — that blocked Sparks from looping after they finished).
         guard liveGate.isActive, !liveGate.userWantsPause else {
@@ -523,6 +525,15 @@ struct VideoPlayerView: View {
             player.volume = 0
             player.rate = 0
             isPlaying = false
+            return
+        }
+        if deferForLayer {
+            // Bind `player` into the view first; play on the next turn after layer attach.
+            DispatchQueue.main.async { [weak liveGate] in
+                guard let liveGate, liveGate.isActive, !liveGate.userWantsPause else { return }
+                guard self.player === player else { return }
+                self.kickAudiblePlayback(on: player, deferForLayer: false)
+            }
             return
         }
         // Re-sync epoch so feed Sparks keep looping after a prior full-screen Sparks session.
@@ -2392,15 +2403,28 @@ private final class MatteryaPlayerUIView: UIView {
             return
         }
         if playerLayer.player !== pendingPlayer {
+            // Feed audio-on-black: kickAudible often runs in the same MainActor turn
+            // as `player = claimed`, before SwiftUI lays out this layer. By attach
+            // time the AVPlayer is already playing — wiping contents + skipping the
+            // paused paint pulse left a black layer with sound.
+            let alreadyPlaying = pendingPlayer.rate > 0.05
+                || pendingPlayer.timeControlStatus == .playing
+                || pendingPlayer.timeControlStatus == .waitingToPlayAtSpecifiedRate
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             playerLayer.contents = nil
             playerLayer.player = pendingPlayer
             CATransaction.commit()
-            // Warm pool prerolls before layer attach; a paused attach leaves the
-            // layer black until play(). Re-preroll after attach so scroll shows
-            // the frozen first frame before the user stops.
-            SparkWarmPool.forcePausedLayerPaint(pendingPlayer)
+            if alreadyPlaying {
+                // Rebind forces AVPlayerLayer to composite frames for a live player.
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                playerLayer.player = nil
+                playerLayer.player = pendingPlayer
+                CATransaction.commit()
+            } else {
+                SparkWarmPool.forcePausedLayerPaint(pendingPlayer)
+            }
         }
     }
 
