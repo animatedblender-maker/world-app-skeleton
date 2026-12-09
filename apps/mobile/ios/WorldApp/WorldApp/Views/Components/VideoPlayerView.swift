@@ -1813,8 +1813,13 @@ struct VideoPlayerView: View {
                 return
             }
             if MediaURLResolver.bunnyOnlyNoR2Backup {
-                let lastChance = await MediaURLResolver.playbackConfiguration(for: url, postID: postID)
-                installPlayer(using: lastChance)
+                // Second hard fail under bunny-only → skip card (unsynced LongForm).
+                BunnyHotPathGate.shared.markMissing(url: failedURL, postID: postID)
+                if let bunny = MediaURLResolver.bunnyCDNURL(rewriting: url) {
+                    BunnyHotPathGate.shared.markMissing(url: bunny, postID: postID)
+                }
+                loadFailed = true
+                player = nil
                 return
             }
             if let postID {
@@ -1835,6 +1840,16 @@ struct VideoPlayerView: View {
             return
         }
 
+        // Terminal — bunny-only: skip this Feed card (unsynced LongForm 404) instead of white forever.
+        if MediaURLResolver.bunnyOnlyNoR2Backup {
+            BunnyHotPathGate.shared.markMissing(url: failedURL, postID: postID)
+            if let bunny = MediaURLResolver.bunnyCDNURL(rewriting: url) {
+                BunnyHotPathGate.shared.markMissing(url: bunny, postID: postID)
+            }
+            loadFailed = true
+            player = nil
+            return
+        }
         // Terminal — show unavailable (user can swipe; Retry button still works).
         loadFailed = true
         player = nil

@@ -280,6 +280,12 @@ final class FeedMediaPlane {
             spanBehind = videoBehind
         }
 
+        // Bunny-only: Range-probe LongForm ahead of the tip so 404s are gated before white cards.
+        let probeLo = max(0, warmIdx)
+        let probeHi = min(videos.count, warmIdx + 12)
+        if probeLo < probeHi {
+            BunnyHotPathGate.shared.probeFeedVideos(Array(videos[probeLo..<probeHi]), limit: 6)
+        }
         SparkWarmPool.shared.prepareFeedWindow(
             posts: videos,
             around: warmIdx,

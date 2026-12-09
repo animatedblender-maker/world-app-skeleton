@@ -132,6 +132,32 @@ final class HomeFeedStore {
                 self?.drainQueuedLoadMoreIfNeeded()
             }
         }
+        // Bunny-only: unsynced LongForm 404 → drop card so Feed never sits white.
+        NotificationCenter.default.addObserver(
+            forName: .bunnyHotPathUnavailable,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let postID = note.userInfo?["postID"] as? String
+            Task { @MainActor in
+                self?.dropBunnyHotPathMiss(postID: postID)
+            }
+        }
+    }
+
+    /// Remove a known Bunny CDN miss from the Home pool (session-only; not DeletedPosts).
+    func dropBunnyHotPathMiss(postID: String?) {
+        guard MediaURLResolver.bunnyOnlyNoR2Backup else { return }
+        let before = posts.count
+        if let postID, !postID.isEmpty {
+            posts.removeAll { $0.id == postID || $0.sharedPostID == postID }
+        }
+        posts = BunnyHotPathGate.shared.filterFeedPosts(posts)
+        if posts.count != before {
+            #if DEBUG
+            print("[HomeFeed] bunnyMissDrop pool=\(posts.count) was=\(before)")
+            #endif
+        }
     }
 
     private func refreshSessionRankingContext() async {
@@ -427,7 +453,8 @@ final class HomeFeedStore {
     }
 
     var displayedPosts: [CountryPost] {
-        Array(posts.prefix(windowLimit))
+        let window = Array(posts.prefix(windowLimit))
+        return BunnyHotPathGate.shared.filterFeedPosts(window)
     }
 
     var showsSkeleton: Bool {

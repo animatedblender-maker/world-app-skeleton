@@ -979,6 +979,12 @@ final class SparkWarmPool {
     ) async {
         if slots[postID] != nil || inUse.contains(postID) { return }
         guard !warming.contains(postID) else { return }
+        // Bunny-only: never warm a known CDN miss (unsynced LongForm).
+        if MediaURLResolver.bunnyOnlyNoR2Backup,
+           BunnyHotPathGate.shared.isMissing(url: sourceURL)
+            || BunnyHotPathGate.shared.isMissing(postID: postID) {
+            return
+        }
         warming.insert(postID)
         // Resolve URL *before* taking a concurrent warm slot — /v1/playback must never
         // serialize the AV pool (that was the minute-long black Feed stall).
@@ -988,6 +994,11 @@ final class SparkWarmPool {
         )
         let playURL = configuration.url
         if slots[postID] != nil || inUse.contains(postID) {
+            warming.remove(postID)
+            return
+        }
+        if MediaURLResolver.bunnyOnlyNoR2Backup,
+           BunnyHotPathGate.shared.isMissing(url: playURL) {
             warming.remove(postID)
             return
         }
@@ -1115,16 +1126,23 @@ final class SparkWarmPool {
             } else {
                 ok = await self.lightReady(postID: postID, player: player)
             }
-            if ok { return }
+            if ok {
+                BunnyHotPathGate.shared.markOK(url: src)
+                return
+            }
 
             let itemFailed =
                 player.status == .failed || player.currentItem?.status == .failed
             // Soft timeout: leave the slot — Bunny may still become readyToPlay.
             guard itemFailed else { return }
 
-            // Bunny-only: drop the dead slot. Unsynced LongForm 404 stays unavailable
-            // until Bunny sync; no REST stampede, no R2 host swap.
+            // Bunny-only: drop the dead slot + gate Feed so unsynced LongForm is skipped
+            // (no white forever, no REST stampede, no R2 host swap).
             if MediaURLResolver.bunnyOnlyNoR2Backup {
+                BunnyHotPathGate.shared.markMissing(url: src, postID: postID)
+                if let bunny = MediaURLResolver.bunnyCDNURL(rewriting: src) {
+                    BunnyHotPathGate.shared.markMissing(url: bunny, postID: postID)
+                }
                 self.evict(postID)
                 return
             }

@@ -54,12 +54,13 @@ enum MediaURLResolver {
         return lower.contains("cloudflarestream.com") || lower.contains(".m3u8")
     }
 
-    static func videoURL(for post: CountryPost) -> URL? {
+    static func videoURL(for post: CountryPost, applyHotPathGate: Bool = true) -> URL? {
         let mt = (post.mediaType ?? "").lowercased()
         // Explicit image/text posts are never Sparks/AV — even when the R2 key ends in video.mp4.
         if mt == "image" || mt == "photo" || mt == "gif" || mt == "none" || mt == "text" {
             return nil
         }
+        var candidate: URL?
         // Progressive MP4 only (Bunny CDN / R2). Skip Stream HLS.
         if let payload = post.mediaPayload {
             let types = payload.types.map { $0.lowercased() }
@@ -71,45 +72,56 @@ enum MediaURLResolver {
                 if let resolved = resolve(url),
                    !isImageURL(resolved),
                    !isCloudflareStreamURL(resolved) {
-                    return resolved
+                    candidate = resolved
+                    break
                 }
             }
-            if post.hasVideo || post.isReel || post.isSpark {
+            if candidate == nil, post.hasVideo || post.isReel || post.isSpark {
                 for url in payload.urls {
                     if let resolved = resolve(url),
                        !isImageURL(resolved),
                        !isCloudflareStreamURL(resolved) {
-                        return resolved
+                        candidate = resolved
+                        break
                     }
                 }
             }
         }
 
         // Plain mediaURL (Bunny / R2 / Supabase sparks land here).
-        if post.hasVideo || post.isReel || post.isSpark {
+        if candidate == nil, post.hasVideo || post.isReel || post.isSpark {
             if let media = resolve(post.mediaURL),
                !isImageURL(media),
                !isCloudflareStreamURL(media) {
-                return media
-            }
-            if let primary = resolve(post.primaryMediaURL),
+                candidate = media
+            } else if let primary = resolve(post.primaryMediaURL),
                !isImageURL(primary),
-               !isCloudflareStreamURL(primary) {
-                if isVideoURL(primary) || post.hasVideo || post.isReel { return primary }
-            }
-            if let thumb = resolve(post.thumbURL),
+               !isCloudflareStreamURL(primary),
+               isVideoURL(primary) || post.hasVideo || post.isReel {
+                candidate = primary
+            } else if let thumb = resolve(post.thumbURL),
                isVideoURL(thumb),
                !isCloudflareStreamURL(thumb) {
-                return thumb
+                candidate = thumb
             }
         }
 
-        if let media = resolve(post.mediaURL),
+        if candidate == nil,
+           let media = resolve(post.mediaURL),
            isVideoURL(media),
            !isCloudflareStreamURL(media) {
-            return media
+            candidate = media
         }
-        return nil
+        guard var play = candidate else { return nil }
+        if bunnyOnlyNoR2Backup, let bunny = bunnyCDNURL(rewriting: play) {
+            play = bunny
+        }
+        if applyHotPathGate,
+           bunnyOnlyNoR2Backup,
+           BunnyHotPathGate.shared.isMissing(url: play) {
+            return nil
+        }
+        return play
     }
 
     static func imageURL(for post: CountryPost) -> URL? {
