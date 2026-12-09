@@ -1229,22 +1229,25 @@ struct VideoPlayerView: View {
 
         if player == nil {
             loadFailed = false
-            // Always prefer a prerolled warm claim. Cold install used to markInUse
-            // first and block the warm → black void until the user stopped / play().
             var installedClaim = false
             if let claimed = claimHandoffPlayer() {
                 installClaimedPlayer(claimed)
                 installedClaim = true
             }
-            if !installedClaim, let postID {
+            // Focus: sync claim/adopt only — zero await before film attaches.
+            if !installedClaim, liveGate.isActive, let postID {
+                if let claimed = SparkWarmPool.shared.claimReadyOrAdopt(postID: postID) {
+                    installClaimedPlayer(claimed)
+                    installedClaim = true
+                }
+            }
+            if !installedClaim, let postID, !liveGate.isActive {
                 if let claimed = await SparkWarmPool.shared.claimWhenReady(
                     postID: postID,
                     sourceURL: url,
-                    // Active: ≤200ms then adopt/cold — never sit blank for seconds.
-                    timeout: liveGate.isActive ? 0.2 : 0.9
+                    timeout: 0.9
                 ) {
-                    // Still on this page after await?
-                    guard liveGate.isActive || preloadsWhenInactive else {
+                    guard preloadsWhenInactive else {
                         SparkWarmPool.shared.park(postID: postID, player: claimed)
                         return
                     }
@@ -1260,26 +1263,28 @@ struct VideoPlayerView: View {
                     }
                     return
                 }
-                // claimWhenReady already waited — if still miss (extreme fling), cold-install
-                // + forcePausedLayerPaint beats an endless black void on Feed.
-                if feedInstantFilm, let postID {
+                if let postID {
                     SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
+                    SparkWarmPool.shared.markInUse(postID: postID)
                 }
-                if let postID { SparkWarmPool.shared.markInUse(postID: postID) }
-                // Play direct when URL is still valid. API re-sign only if near/past expiry.
-                let configuration = await MediaURLResolver.playbackConfiguration(
-                    for: url,
-                    postID: postID
-                )
-                // After await: user may have swiped away — never install audible on a dead page.
-                guard liveGate.isActive || preloadsWhenInactive else {
-                    if let postID { SparkWarmPool.shared.release(postID: postID) }
-                    return
+                // Bunny-only / already-CDN: install sync — no await playbackConfiguration.
+                let playURL = MediaURLResolver.bunnyCDNURL(rewriting: url)
+                    ?? (MediaURLResolver.looksLikeBunnyCDNURL(url) ? url : nil)
+                if let playURL {
+                    if playURL != url { configuredURL = playURL }
+                    installPlayer(using: MediaPlaybackConfiguration(url: playURL, headers: nil))
+                } else {
+                    let configuration = await MediaURLResolver.playbackConfiguration(
+                        for: url,
+                        postID: postID
+                    )
+                    guard liveGate.isActive || preloadsWhenInactive else {
+                        if let postID { SparkWarmPool.shared.release(postID: postID) }
+                        return
+                    }
+                    if configuration.url != url { configuredURL = configuration.url }
+                    installPlayer(using: configuration)
                 }
-                if configuration.url != url {
-                    configuredURL = configuration.url
-                }
-                installPlayer(using: configuration)
             }
         }
 
@@ -1550,15 +1555,19 @@ struct VideoPlayerView: View {
         // Sparks short clips: tight forward buffer + soft peak.
         // Feed Hubs / LongForm: much deeper buffer — short preroll rebuffered mid-clip
         // and blanked the layer (white card flash) while bytes caught up.
+        // First-frame first — short preferredForward; deepen after ready/play (LongForm/Hubs).
         if MediaURLResolver.isLongFormPlaybackURL(configuration.url)
             || (sharesFeedMute && loops && !fillsFrame) {
-            item.preferredForwardBufferDuration = SparkWarmPool.MediaBudget.isConstrained ? 8 : 14
+            item.preferredForwardBufferDuration = SparkWarmPool.MediaBudget.forwardBufferDeep
             item.preferredPeakBitRate = SparkWarmPool.MediaBudget.peakBitRateDeep
         } else if sparksSnapReveal {
-            item.preferredForwardBufferDuration = SparkWarmPool.MediaBudget.forwardBufferDeep + 1
+            item.preferredForwardBufferDuration = SparkWarmPool.MediaBudget.forwardBufferDeep
             item.preferredPeakBitRate = SparkWarmPool.MediaBudget.peakBitRateDeep
+        } else if feedInstantFilm {
+            item.preferredForwardBufferDuration = SparkWarmPool.MediaBudget.forwardBufferLight
+            item.preferredPeakBitRate = SparkWarmPool.MediaBudget.peakBitRateLight
         } else {
-            item.preferredForwardBufferDuration = (liveGate.isActive || preloadsWhenInactive) ? 6 : 3
+            item.preferredForwardBufferDuration = (liveGate.isActive || preloadsWhenInactive) ? 2 : 1.25
         }
         item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
         let newPlayer = AVPlayer(playerItem: item)
@@ -3048,9 +3057,12 @@ struct InFrameVideoPlayer: View {
             syncPlayGate(immediate: true)
         }
         .task(id: "\(postID ?? url.absoluteString)-instant") {
-            // Poll warm readiness; after ~1.2s allow cold mount so fling never sticks black.
+            // Instant film: allow cold mount immediately on playGate (no ~1s poll gate).
             guard !showsPosterUnderlay else { return }
-            for i in 0..<40 {
+            if playGate || preloadGate {
+                playGateAllowCold = true
+            }
+            for i in 0..<20 {
                 if warmFirstFrameReady, framesReady { return }
                 if let postID, SparkWarmPool.shared.isReadyAtStart(postID: postID) {
                     preloadGate = true
@@ -3063,11 +3075,12 @@ struct InFrameVideoPlayer: View {
                    !SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
                     SparkWarmPool.shared.warmSingle(postID: postID, url: url, deep: true)
                 }
-                try? await Task.sleep(nanoseconds: 40_000_000)
-                if i == 24, playGate || preloadGate {
+                if playGate || preloadGate {
                     playGateAllowCold = true
                     framesReady = true
                 }
+                try? await Task.sleep(nanoseconds: 40_000_000)
+                if i == 0 { continue }
             }
             if playGate || preloadGate {
                 playGateAllowCold = true

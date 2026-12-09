@@ -76,9 +76,10 @@ final class SparkWarmPool {
             if isMid { return 3 }
             return 3
         }
-        // Short first-frame buffers — Instagram starts on ~1s then deepens on play.
-        static var forwardBufferDeep: Double { isConstrained ? 1.5 : 2.5 }
-        static var forwardBufferLight: Double { isConstrained ? 0.75 : 1.25 }
+        // Ultra-short warm buffers — readyToPlay ASAP; deepen only after claim/play.
+        // Old 1.5–2.5s preferredForward + preroll made every ahead warm take seconds.
+        static var forwardBufferDeep: Double { isConstrained ? 0.45 : 0.65 }
+        static var forwardBufferLight: Double { isConstrained ? 0.3 : 0.45 }
         static var peakBitRateDeep: Double { isConstrained ? 2_000_000 : 3_500_000 }
         static var peakBitRateLight: Double { isConstrained ? 1_200_000 : 2_200_000 }
         /// Mid-fling destination band — LazyVStack skips cells; warm far ahead of tip.
@@ -591,6 +592,12 @@ final class SparkWarmPool {
             evict(postID)
         }
         return nil
+    }
+
+    /// Sync claim for focus: ready slot, else adopt in-flight warm (0 await).
+    func claimReadyOrAdopt(postID: String) -> AVPlayer? {
+        if let hit = claim(postID: postID) { return hit }
+        return adoptInFlightWarm(postID: postID)
     }
 
     /// Hand a still-loading warm slot to the focus cell (not failed). Cell attaches
@@ -1343,47 +1350,30 @@ final class SparkWarmPool {
                     guard stillOwned() else { return true }
                 }
 
-                // Preroll buffers from t=0 without leaving the start (unlike play()+sleep).
-                await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-                    player.preroll(atRate: 1.0) { _ in
-                        cont.resume()
-                    }
-                }
-                guard stillOwned() else { return true }
-                if player.status == .failed || player.currentItem?.status == .failed {
-                    onDead()
-                    return false
-                }
-
+                // Claimable on readyToPlay — do NOT await preroll (that was multi-second
+                // Bunny Range before any Feed card could claim). Deepen after claim/play.
                 player.pause()
                 player.rate = 0
                 player.isMuted = true
                 player.volume = 0
-                // Only re-seek if preroll drifted off the head (≥ ~0.08s).
-                let head = player.currentTime().seconds
-                if head.isFinite, head >= 0.08 {
-                    _ = await player.seek(
-                        to: .zero,
-                        toleranceBefore: .zero,
-                        toleranceAfter: .zero
-                    )
-                    guard stillOwned() else { return true }
-                    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-                        player.preroll(atRate: 1.0) { _ in
-                            cont.resume()
-                        }
-                    }
-                    player.pause()
-                    player.rate = 0
-                    player.isMuted = true
-                    player.volume = 0
-                }
                 // Seed Spark feed card height before the cell paints (landscape → 16:9).
                 if let item = player.currentItem {
                     let size = item.presentationSize
                     if size.width > 2, size.height > 2 {
                         SparkFeedAspectCache.store(postID, aspect: size.width / size.height)
                     }
+                }
+                // Optional background preroll — never blocks claimWhenReady / adopt.
+                let captured = player
+                Task { @MainActor in
+                    guard stillOwned() else { return }
+                    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                        captured.preroll(atRate: 1.0) { _ in cont.resume() }
+                    }
+                    captured.pause()
+                    captured.rate = 0
+                    captured.isMuted = true
+                    captured.volume = 0
                 }
                 return true
             }
