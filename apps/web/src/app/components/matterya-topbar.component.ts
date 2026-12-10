@@ -9,14 +9,19 @@ import { NotificationsUiService } from '../core/services/notifications-ui.servic
   standalone: true,
   imports: [CommonModule],
   template: `
-    <header class="matterya-topbar" [class.over-globe]="overGlobe">
+    <header
+      class="matterya-topbar"
+      [class.over-globe]="overGlobe"
+      [class.brand-dup]="isBrandTitle"
+    >
       <button type="button" class="topbar-icon" aria-label="Menu" (click)="onMenu()">
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7">
           <path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round" />
         </svg>
       </button>
 
-      <div class="topbar-title">{{ title }}</div>
+      <!-- Mobile keeps banner brand; desktop left rail already says Matterya. -->
+      <div class="topbar-title" [class.is-brand]="isBrandTitle">{{ title }}</div>
 
       <div class="topbar-actions">
         <button
@@ -127,7 +132,7 @@ import { NotificationsUiService } from '../core/services/notifications-ui.servic
         border-radius: 999px;
         background: var(--m-danger, #ea000b);
       }
-      /* Desktop content header — rail owns nav; circular icon buttons */
+      /* Desktop content header — rail owns nav + brand; circular icon buttons */
       @media (min-width: 900px) {
         .matterya-topbar {
           min-height: 56px;
@@ -147,12 +152,20 @@ import { NotificationsUiService } from '../core/services/notifications-ui.servic
           padding-left: 4px;
           pointer-events: auto;
         }
+        /* Left rail already shows Matterya — drop duplicate banner brand */
+        .topbar-title.is-brand {
+          display: none;
+        }
+        .matterya-topbar.brand-dup {
+          grid-template-columns: 1fr auto;
+        }
         .topbar-icon[aria-label='Menu'] {
           display: none;
         }
         .topbar-actions {
           min-width: 0;
           gap: 8px;
+          margin-left: auto;
         }
         .topbar-icon {
           width: var(--m-icon-btn, 40px);
@@ -192,6 +205,13 @@ export class MatteryaTopbarComponent {
   @Output() search = new EventEmitter<void>();
   @Output() notifications = new EventEmitter<void>();
   @Output() menu = new EventEmitter<void>();
+
+  /** True when title is only the product brand (duplicates left-rail wordmark). */
+  get isBrandTitle(): boolean {
+    return String(this.title || '')
+      .trim()
+      .toLowerCase() === 'matterya';
+  }
 
   constructor(
     private router: Router,
