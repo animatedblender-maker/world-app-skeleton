@@ -6,6 +6,7 @@ import type { Request, Response } from 'express';
 import { hasOpsAccess, handleOpsLogin } from './ops-page.js';
 import { getMindStatus, readMindDoc } from './mind-status.js';
 import { getUserDossier, searchPeople } from './mind-people.js';
+import { getNewUsersReport } from '../admin/admin.service.js';
 
 function escapeHtml(s: string): string {
   return s
@@ -175,6 +176,25 @@ function mindHtml(): string {
     table.gap { width:100%; border-collapse:collapse; font-size:13px; }
     table.gap th, table.gap td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--border); vertical-align:top; }
     table.gap th { font-size:11px; text-transform:uppercase; letter-spacing:0.04em; color:var(--muted); }
+    .users-tools { display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end; margin-top:12px; }
+    .users-tools label { display:flex; flex-direction:column; gap:6px; font-size:12px; color:var(--muted); }
+    .users-tools select, .users-tools button {
+      padding:10px 12px; border-radius:10px; border:1px solid var(--border);
+      background:var(--surface); color:var(--ink); font-size:14px; cursor:pointer;
+    }
+    .users-tools button.primary { background:var(--accent); color:#fff; border-color:var(--accent); font-weight:600; }
+    .bar-chart {
+      display:flex; align-items:flex-end; gap:4px; min-height:180px; padding:12px 8px 8px;
+      border:1px solid var(--border); border-radius:12px; background:rgba(0,0,0,0.12); overflow-x:auto; margin-top:12px;
+    }
+    .bar-col { flex:1 0 16px; min-width:12px; max-width:36px; height:160px; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; gap:4px; }
+    .bar-col .v { font-size:10px; color:var(--muted); min-height:12px; }
+    .bar-col .b { width:100%; min-height:2px; border-radius:6px 6px 2px 2px; background:linear-gradient(180deg,#14b8a6,#0f766e); }
+    .bar-col .d { font-size:9px; color:var(--muted); white-space:nowrap; }
+    table.users { width:100%; border-collapse:collapse; font-size:13px; margin-top:16px; }
+    table.users th, table.users td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--border); vertical-align:top; }
+    table.users th { font-size:11px; text-transform:uppercase; letter-spacing:0.04em; color:var(--muted); }
+    table.users .mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; word-break:break-all; }
     .dot { width:10px; height:10px; border-radius:50%; display:inline-block; margin-right:6px; }
     .dot.g { background:#16a34a; } .dot.a { background:#d97706; } .dot.m { background:#a8a29e; }
     #liveLog, #docBody {
@@ -214,6 +234,7 @@ function mindHtml(): string {
   <div class="tabs">
     <button type="button" class="tab active" data-tab="overview">Overview</button>
     <button type="button" class="tab" data-tab="live">Live system</button>
+    <button type="button" class="tab" data-tab="users">Users</button>
     <button type="button" class="tab" data-tab="people">People</button>
     <button type="button" class="tab" data-tab="arch">Architecture</button>
     <button type="button" class="tab" data-tab="gaps">Gap matrix</button>
@@ -298,6 +319,30 @@ function mindHtml(): string {
         <h2>Live feedback</h2>
         <p class="muted">Recent sanitized delivery + decision lines (no emails / tokens).</p>
         <div id="liveLog">Waiting for status…</div>
+      </div>
+    </section>
+
+    <section class="panel" id="panel-users">
+      <div class="card">
+        <h2>New users report</h2>
+        <p class="muted">Signups by date with daily diagram. Every new account also emails <code>info@matterya.com</code> with details (create only — not confirm reissue).</p>
+        <div class="users-tools">
+          <label>
+            Period
+            <select id="usersPeriod">
+              <option value="7d">Last 7 days</option>
+              <option value="30d" selected>Last 30 days</option>
+              <option value="90d">Last 90 days</option>
+              <option value="365d">Last 365 days</option>
+              <option value="all">All time</option>
+            </select>
+          </label>
+          <button type="button" class="primary" id="usersReportBtn">Generate report</button>
+          <span class="muted" id="usersMeta"></span>
+        </div>
+        <p class="err" id="usersError" style="display:none;margin-top:10px"></p>
+        <div id="usersChart"></div>
+        <div id="usersTableWrap"></div>
       </div>
     </section>
 
@@ -480,8 +525,97 @@ document.querySelectorAll('.tab').forEach(btn => {
     if (btn.dataset.tab === 'people' && !$('peopleHits').dataset.loaded) {
       void searchPeople('');
     }
+    if (btn.dataset.tab === 'users' && !$('usersChart').dataset.loaded) {
+      void generateUsersReport();
+    }
   });
 });
+
+function fmtWhen(iso){
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleString(undefined, { year:'numeric', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' });
+}
+
+async function generateUsersReport(){
+  const period = ($('usersPeriod')?.value || '30d');
+  $('usersError').style.display = 'none';
+  $('usersError').textContent = '';
+  $('usersMeta').textContent = 'Generating…';
+  $('usersChart').innerHTML = '<p class="muted">Loading chart…</p>';
+  $('usersTableWrap').innerHTML = '';
+  try {
+    const res = await fetch('/mind/api/users/report?period=' + encodeURIComponent(period), { credentials:'same-origin' });
+    if (res.status === 401) { location.reload(); return; }
+    const data = await res.json();
+    if (!data.ok || !data.report) {
+      $('usersError').textContent = data.error || 'failed';
+      $('usersError').style.display = 'block';
+      $('usersMeta').textContent = '';
+      $('usersChart').innerHTML = '';
+      return;
+    }
+    const r = data.report;
+    $('usersChart').dataset.loaded = '1';
+    let meta = 'Total in period: <strong>' + fmt(r.total) + '</strong>';
+    if (r.from) meta += ' · from ' + esc(fmtWhen(r.from));
+    meta += ' · to ' + esc(fmtWhen(r.to));
+    $('usersMeta').innerHTML = meta;
+
+    const days = r.by_day || [];
+    if (!days.length) {
+      $('usersChart').innerHTML = '<p class="muted">No signup days in this period.</p>';
+    } else {
+      const max = Math.max(1, ...days.map(d => Number(d.count) || 0));
+      $('usersChart').innerHTML =
+        '<div class="mark" style="margin-top:8px">Signups per day</div>'
+        + '<div class="bar-chart">'
+        + days.map(d => {
+            const n = Number(d.count) || 0;
+            const h = n <= 0 ? 2 : Math.max(4, Math.round((n / max) * 100));
+            const label = String(d.date || '').length >= 10 ? String(d.date).slice(5) : String(d.date || '');
+            return '<div class="bar-col" title="'+esc(d.date)+': '+n+'">'
+              + '<div class="v">'+(n || '')+'</div>'
+              + '<div class="b" style="height:'+h+'%"></div>'
+              + '<div class="d">'+esc(label)+'</div>'
+              + '</div>';
+          }).join('')
+        + '</div>';
+    }
+
+    const users = r.users || [];
+    if (!users.length) {
+      $('usersTableWrap').innerHTML = '<p class="muted">No users in this period.</p>';
+    } else {
+      let html = '<table class="users"><thead><tr>'
+        + '<th>Created</th><th>Email</th><th>Name</th><th>Country</th><th>Birthdate</th>'
+        + '</tr></thead><tbody>';
+      html += users.map(u =>
+        '<tr>'
+        + '<td>'+esc(fmtWhen(u.created_at))+'</td>'
+        + '<td class="mono">'+esc(u.email || '—')+'</td>'
+        + '<td>'+esc(u.display_name || u.username || '—')+'</td>'
+        + '<td>'+esc(u.country_name || '—')+'</td>'
+        + '<td>'+esc(u.birthdate || '—')+'</td>'
+        + '</tr>'
+      ).join('');
+      html += '</tbody></table>';
+      if (r.total > users.length) {
+        html += '<p class="muted">Showing latest '+fmt(users.length)+' of '+fmt(r.total)+' users.</p>';
+      }
+      $('usersTableWrap').innerHTML = html;
+    }
+  } catch (err) {
+    $('usersError').textContent = err?.message || 'failed';
+    $('usersError').style.display = 'block';
+    $('usersMeta').textContent = '';
+    $('usersChart').innerHTML = '';
+  }
+}
+
+$('usersReportBtn')?.addEventListener('click', () => void generateUsersReport());
+$('usersPeriod')?.addEventListener('change', () => void generateUsersReport());
 
 function chipList(items, empty){
   if (!items || !items.length) return '<p class="muted">'+(empty||'None yet')+'</p>';
@@ -903,6 +1037,24 @@ export async function handleMindStream(req: Request, res: Response): Promise<voi
     void tick();
   }, 8000);
   req.on('close', () => clearInterval(iv));
+}
+
+/** GET /mind/api/users/report?period=7d|30d|90d|365d|all — new signups chart + table (Ops). */
+export async function handleMindUsersReport(
+  req: Request,
+  res: Response
+): Promise<void> {
+  if (!hasOpsAccess(req)) {
+    res.status(401).json({ ok: false, error: 'unauthorized' });
+    return;
+  }
+  try {
+    const report = await getNewUsersReport(req.query.period);
+    res.json({ ok: true, report });
+  } catch (err: any) {
+    console.error('[mind/users/report]', err?.message ?? err);
+    res.status(500).json({ ok: false, error: err?.message ?? 'users_report_failed' });
+  }
 }
 
 /** GET /mind/api/people?q= — search real users (Ops). */

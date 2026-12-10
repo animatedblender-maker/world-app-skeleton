@@ -133,6 +133,7 @@ import {
   handleMindStream,
   handleMindPeopleSearch,
   handleMindPersonDossier,
+  handleMindUsersReport,
 } from './ops/mind-page.js';
 import { MIND_POLICY_VERSION } from './recommendation/mind-contracts.js';
 import {
@@ -472,6 +473,9 @@ app.get('/mind/api/docs/:slug', (req, res) => {
 app.get('/mind/api/handbook', (req, res) => {
   (req.params as Record<string, string>).slug = 'handbook';
   void handleMindDoc(req, res);
+});
+app.get('/mind/api/users/report', (req, res) => {
+  void handleMindUsersReport(req, res);
 });
 app.get('/mind/api/people', (req, res) => {
   void handleMindPeopleSearch(req, res);

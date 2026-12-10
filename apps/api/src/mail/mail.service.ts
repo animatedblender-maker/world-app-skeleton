@@ -375,7 +375,7 @@ export function buildOpsNewUserEmailHtml(opts: OpsNewUserEmailInput): string {
             <td align="center" style="padding:20px 28px;">
               <a href="${escapeHtml(adminUrl)}"
                  style="display:inline-block;background:#0f766e;color:#ffffff;text-decoration:none;font-weight:700;font-size:15px;padding:14px 28px;border-radius:12px;">
-                Open Admin Hub
+                Open MIND Ops
               </a>
             </td>
           </tr>
@@ -406,7 +406,7 @@ export function buildOpsNewUserEmailText(opts: OpsNewUserEmailInput): string {
     `Username: ${opts.username || '—'}`,
     `Created at: ${opts.createdAt || new Date().toISOString()}`,
     '',
-    `Admin Hub: ${adminUrl}`,
+    `MIND Ops: ${adminUrl}`,
     '',
     '— Matterya ops',
   ].join('\n');

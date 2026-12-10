@@ -59,7 +59,7 @@ export async function notifyOpsNewUser(opts: {
         displayName: opts.displayName ?? null,
         username: opts.username ?? null,
         createdAt,
-        adminUrl: `${publicWebOrigin()}/admin`,
+        adminUrl: 'https://api.matterya.com/mind',
       }),
       text: buildOpsNewUserEmailText({
         userId: opts.userId,
@@ -69,7 +69,7 @@ export async function notifyOpsNewUser(opts: {
         displayName: opts.displayName ?? null,
         username: opts.username ?? null,
         createdAt,
-        adminUrl: `${publicWebOrigin()}/admin`,
+        adminUrl: 'https://api.matterya.com/mind',
       }),
     });
     return { emailed: !send.skipped };
