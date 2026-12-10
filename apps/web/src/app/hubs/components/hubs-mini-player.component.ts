@@ -84,8 +84,7 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
   styles: [
     `
       /*
-       * Floating mini = YouTube desktop miniplayer dimensions: 400×225 (16:9).
-       * Matterya theme only — same size/placement as YT corner mini.
+       * Large floating PiP — bottom-right, 16:9, scales with viewport.
        * Messages thread keeps the thin dock-in-chat strip above the composer.
        */
       .mini-wrap {
@@ -94,8 +93,7 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
         right: max(12px, env(safe-area-inset-right, 0px));
         bottom: calc(var(--tabs-safe, 49px) + 12px);
         z-index: 130;
-        /* YouTube miniplayer default */
-        width: min(400px, calc(100vw - 24px));
+        width: min(92vw, 28rem);
         max-width: calc(100vw - 24px);
         padding: 0;
         pointer-events: none;
@@ -322,62 +320,76 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
       }
       @media (min-width: 700px) {
         .mini-wrap:not(.dock-in-chat) {
-          /* Exact YouTube desktop miniplayer: 400×225 */
-          width: 400px;
+          width: min(58vw, 40rem);
           right: max(16px, env(safe-area-inset-right, 0px));
           bottom: calc(var(--tabs-safe, 0px) + 16px);
         }
         .mini-wrap:not(.dock-in-chat) .mini {
-          width: 400px;
-          height: 225px;
+          width: 100%;
+          height: auto;
           aspect-ratio: 16 / 9;
-          border-radius: 12px;
+          border-radius: 14px;
         }
         .mini-wrap:not(.dock-in-chat) .title {
-          font-size: 13px;
+          font-size: 0.9375rem;
         }
         .mini-wrap:not(.dock-in-chat) .circle {
-          width: 36px;
-          height: 36px;
-          font-size: 13px;
+          width: 2.5rem;
+          height: 2.5rem;
+          font-size: 0.875rem;
         }
       }
       @media (min-width: 900px) {
         .mini-wrap:not(.dock-in-chat) {
-          width: 400px;
+          /* Large BR PiP — ~half content width */
+          width: min(48vw, 45rem);
           right: max(24px, env(safe-area-inset-right, 0px));
           bottom: 24px;
         }
         .mini-wrap:not(.dock-in-chat) .mini {
-          width: 400px;
-          height: 225px;
-          border-radius: 12px;
+          width: 100%;
+          height: auto;
+          aspect-ratio: 16 / 9;
+          border-radius: 16px;
         }
         .mini-wrap:not(.dock-in-chat) .side {
-          padding: 28px 10px 10px;
+          padding: 2.25rem 0.875rem 0.875rem;
         }
         .mini-wrap:not(.dock-in-chat) .title {
-          font-size: 13px;
-          -webkit-line-clamp: 1;
+          font-size: 1rem;
+          -webkit-line-clamp: 2;
         }
         .mini-wrap:not(.dock-in-chat) .sub {
-          font-size: 11px;
+          font-size: 0.8125rem;
         }
         .mini-wrap:not(.dock-in-chat) .circle {
-          width: 34px;
-          height: 34px;
-          font-size: 12px;
+          width: 2.75rem;
+          height: 2.75rem;
+          font-size: 0.9375rem;
         }
         .mini-wrap:not(.dock-in-chat) .expand-badge {
-          width: 28px;
-          height: 28px;
-          font-size: 12px;
+          width: 2rem;
+          height: 2rem;
+          font-size: 0.875rem;
         }
         /* Desktop messages: list (320) + thread — dock only over the thread column. */
         .mini-wrap.dock-in-chat {
           left: calc(var(--m-sidebar-w, 220px) + 320px);
           right: 0;
           width: auto;
+        }
+      }
+      @media (min-width: 1280px) {
+        .mini-wrap:not(.dock-in-chat) {
+          width: min(44vw, 50rem);
+        }
+        .mini-wrap:not(.dock-in-chat) .title {
+          font-size: 1.0625rem;
+        }
+      }
+      @media (min-width: 1600px) {
+        .mini-wrap:not(.dock-in-chat) {
+          width: min(40vw, 56rem);
         }
       }
     `,

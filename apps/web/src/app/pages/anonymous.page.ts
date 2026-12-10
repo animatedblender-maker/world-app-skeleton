@@ -900,15 +900,18 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         min-height: 100%;
         background: var(--m-paper, #f8f6f2);
         color: var(--m-ink, #2c2825);
-        /* Fluid Masquerade column — relative to content pane, not a skinny fixed strip */
-        --masq-col: min(100%, clamp(22rem, 100%, 40rem));
-        --masq-pad: clamp(0.75rem, 2.5vw, 1.25rem);
-        --masq-title: clamp(1.25rem, 4.2vw, 1.5rem);
-        --masq-body: clamp(0.875rem, 2.4vw, 1rem);
-        --masq-meta: clamp(0.6875rem, 2vw, 0.8125rem);
-        --masq-card-pad: clamp(0.875rem, 2.2vw, 1.125rem);
-        --masq-card-radius: clamp(0.75rem, 1.5vw, 1rem);
-        --masq-gap: clamp(0.625rem, 1.5vw, 0.875rem);
+        /* Content width relative to pane beside the left rail */
+        --masq-pane: calc(100vw - var(--m-sidebar-w, 0px));
+        --masq-col: 100%;
+        --masq-pad: clamp(0.875rem, 3vw, 1.25rem);
+        --masq-title: clamp(1.35rem, 4.5vw, 1.625rem);
+        --masq-body: clamp(0.9375rem, 2.6vw, 1.0625rem);
+        --masq-meta: clamp(0.75rem, 2.1vw, 0.875rem);
+        --masq-card-pad: clamp(1rem, 2.5vw, 1.25rem);
+        --masq-card-radius: clamp(0.875rem, 1.8vw, 1.125rem);
+        --masq-gap: clamp(0.75rem, 1.8vw, 1rem);
+        --masq-tab: clamp(0.75rem, 2.2vw, 0.8125rem);
+        --masq-post-title: clamp(1.0625rem, 2.8vw, 1.1875rem);
       }
       .anon-shell {
         min-height: 100vh;
@@ -1090,9 +1093,9 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       }
       .shell-tabs {
         display: flex;
-        gap: 4px;
+        gap: 0.35rem;
         overflow-x: auto;
-        padding: 0 12px 10px;
+        padding: 0 var(--masq-pad) 0.75rem;
         scrollbar-width: none;
       }
       .shell-tabs::-webkit-scrollbar {
@@ -1103,10 +1106,11 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         border: 0;
         background: transparent;
         color: var(--m-ink-muted, #948b82);
-        font-size: 12px;
+        font-size: var(--masq-tab);
         font-weight: 700;
+        letter-spacing: 0.04em;
         text-transform: uppercase;
-        padding: 8px 12px;
+        padding: 0.55rem 0.85rem;
         cursor: pointer;
         position: relative;
       }
@@ -1116,10 +1120,10 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       .shell-tab.active::after {
         content: '';
         position: absolute;
-        left: 12px;
-        right: 12px;
-        bottom: 2px;
-        height: 1px;
+        left: 0.85rem;
+        right: 0.85rem;
+        bottom: 0.125rem;
+        height: 1.5px;
         background: var(--m-ink, #2c2825);
       }
       .anon-body {
@@ -1382,7 +1386,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       }
       .space-title,
       .post-title {
-        font-size: clamp(1rem, 2.6vw, 1.125rem);
+        font-size: var(--masq-post-title);
         font-weight: 650;
         color: var(--m-ink, #2c2825);
         margin: 0;
@@ -1434,29 +1438,29 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       .post-actions {
         display: flex;
         align-items: center;
-        gap: 8px;
-        margin-top: 10px;
+        gap: 0.5rem;
+        margin-top: 0.75rem;
       }
       .vote {
         border: 0;
         background: transparent;
         color: var(--m-ink-muted, #948b82);
         cursor: pointer;
-        font-size: 14px;
-        padding: 4px 6px;
+        font-size: var(--masq-body);
+        padding: 0.35rem 0.45rem;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        min-width: 32px;
-        min-height: 32px;
+        min-width: 2.25rem;
+        min-height: 2.25rem;
       }
       .vote.on {
         color: var(--m-ink, #2c2825);
       }
       /* iOS MatteryaThumbIcon — hand.thumbsup / rotated for dislike */
       .vote .thumb {
-        width: 18px;
-        height: 18px;
+        width: 1.25rem;
+        height: 1.25rem;
         display: block;
       }
       .vote .thumb-down {
@@ -1464,7 +1468,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       }
       .score,
       .comments {
-        font-size: 13px;
+        font-size: var(--masq-meta);
         color: var(--m-ink-secondary, #6b645d);
       }
       .linkish {
@@ -1689,24 +1693,24 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         padding: 6px 10px;
         font-size: 11px;
       }
+      /* Desktop: wide relative column + larger chrome/cards/type */
       @media (min-width: 900px) {
         :host {
-          /* Fill most of the content pane beside the left rail — relative, not a skinny island */
-          --masq-col: min(100%, clamp(36rem, 72cqi, 48rem));
-          --masq-pad: clamp(1rem, 1.6vw, 1.5rem);
-          --masq-title: clamp(1.35rem, 1.4vw, 1.6rem);
-          --masq-body: clamp(0.9375rem, 1vw, 1.0625rem);
-          --masq-meta: clamp(0.75rem, 0.85vw, 0.8125rem);
-          --masq-card-pad: clamp(1rem, 1.2vw, 1.25rem);
-          --masq-card-radius: 1rem;
-          --masq-gap: clamp(0.75rem, 1vw, 1rem);
+          --masq-pane: calc(100vw - var(--m-sidebar-w, 244px));
+          --masq-col: min(100%, clamp(40rem, calc(var(--masq-pane) * 0.78), 50rem));
+          --masq-pad: clamp(1.125rem, 1.5vw, 1.75rem);
+          --masq-title: clamp(1.5rem, 1.5vw, 1.75rem);
+          --masq-body: clamp(1rem, 1.05vw, 1.125rem);
+          --masq-meta: clamp(0.8125rem, 0.9vw, 0.9375rem);
+          --masq-card-pad: clamp(1.125rem, 1.3vw, 1.375rem);
+          --masq-card-radius: 1.125rem;
+          --masq-gap: clamp(0.875rem, 1.1vw, 1.125rem);
+          --masq-tab: clamp(0.8125rem, 0.9vw, 0.875rem);
+          --masq-post-title: clamp(1.125rem, 1.15vw, 1.25rem);
         }
         .anon-shell {
           padding-bottom: 3rem;
           background: transparent;
-          /* Container for cqi column sizing */
-          container-type: inline-size;
-          container-name: masq;
         }
         .anon-top {
           max-width: var(--masq-col);
@@ -1727,24 +1731,33 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         }
         .anon-top-leading,
         .anon-top-actions {
-          width: clamp(4.5rem, 8cqi, 6rem);
+          width: clamp(5rem, 9vw, 6.5rem);
         }
         .inbox-split {
           display: grid;
           grid-template-columns: 1fr 1fr;
-          gap: clamp(1rem, 1.5vw, 1.5rem);
+          gap: clamp(1.125rem, 1.5vw, 1.75rem);
           align-items: start;
         }
       }
       @media (min-width: 1280px) {
         :host {
-          --masq-col: min(100%, clamp(40rem, 68cqi, 52rem));
+          --masq-col: min(100%, clamp(44rem, calc(var(--masq-pane) * 0.72), 54rem));
+          --masq-post-title: 1.25rem;
+          --masq-body: 1.0625rem;
         }
       }
       @media (min-width: 1600px) {
         :host {
-          --masq-col: min(100%, clamp(42rem, 62cqi, 56rem));
-          --masq-pad: clamp(1.125rem, 1.4vw, 1.75rem);
+          --masq-col: min(100%, clamp(48rem, calc(var(--masq-pane) * 0.65), 58rem));
+          --masq-pad: clamp(1.25rem, 1.4vw, 2rem);
+          --masq-title: 1.875rem;
+          --masq-post-title: 1.3125rem;
+        }
+      }
+      @media (min-width: 1920px) {
+        :host {
+          --masq-col: min(100%, clamp(50rem, calc(var(--masq-pane) * 0.58), 62rem));
         }
       }
     `,
