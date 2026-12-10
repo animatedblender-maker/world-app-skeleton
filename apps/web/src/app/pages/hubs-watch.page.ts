@@ -578,8 +578,9 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
         margin: 0;
       }
       /*
-       * Desktop watch ≈ YouTube watch (Matterya paper/ink):
-       * Large width-driven 16:9 player · related rail ~402px · meta under film.
+       * Desktop watch ≈ YouTube / Dailymotion proportions (Matterya paper/ink theme):
+       * Fill the content pane edge-to-edge · 16:9 player · fixed ~402px related rail.
+       * No centered max-width gutters beside the left menu or beyond the related column.
        */
       @media (min-width: 900px) {
         :host {
@@ -590,11 +591,11 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           max-height: none;
           overflow: visible;
           --watch-gap: 24px;
-          --watch-pad-x: var(--m-page-padding, 20px);
-          --watch-pad-y: 20px;
+          --watch-pad-x: 24px;
+          --watch-pad-y: 24px;
           --watch-sticky-top: 0px;
-          --watch-side: clamp(340px, 26vw, 402px);
-          /* Width-first theater — YouTube scale, soft cap on ultrawide */
+          --watch-side: 402px;
+          /* Height cap only — width fills remaining space after rail + related */
           --watch-player-max-h: min(78vh, 810px);
           --watch-title: 20px;
           --watch-body: 14px;
@@ -603,7 +604,7 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           --watch-comment-name: 13px;
           --watch-related-title: 14px;
           --watch-related-sub: 12px;
-          --watch-thumb: clamp(168px, 11vw, 168px);
+          --watch-thumb: 168px;
         }
         .watch-shell {
           height: auto;
@@ -622,22 +623,25 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           height: auto;
           min-height: 0;
           width: 100%;
-          max-width: min(1800px, 100%);
-          margin: 0 auto;
-          display: grid;
-          grid-template-columns: minmax(0, 1fr) var(--watch-side);
-          grid-template-rows: auto;
-          column-gap: var(--watch-gap);
-          row-gap: 0;
-          align-items: start;
+          max-width: none;
+          margin: 0;
+          /* Flex pack — player + related hug the left rail (YouTube/Dailymotion). */
+          display: flex;
+          flex-wrap: wrap;
+          justify-content: flex-start;
+          align-items: flex-start;
+          gap: var(--watch-gap);
           padding: var(--watch-pad-y) var(--watch-pad-x) 0;
           box-sizing: border-box;
         }
         .primary {
           display: block;
-          min-width: 0;
+          flex: 1 1 640px;
+          min-width: min(100%, 480px);
+          /* Cap primary to the 16:9 height budget so the stage never letterboxes wide. */
+          max-width: min(100%, calc(var(--watch-player-max-h) * 16 / 9));
           min-height: 0;
-          width: 100%;
+          width: auto;
           height: auto;
           max-height: none;
           background: transparent;
@@ -695,6 +699,7 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
         }
         .secondary {
           display: block;
+          flex: 0 0 var(--watch-side);
           width: var(--watch-side);
           min-width: var(--watch-side);
           max-width: var(--watch-side);
@@ -704,13 +709,11 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           top: var(--watch-sticky-top);
           max-height: calc(100dvh - var(--watch-sticky-top));
           overflow: auto;
-          padding: 0 4px 24px 0;
+          padding: 0 0 24px;
           overscroll-behavior: contain;
           align-self: start;
           border-left: none;
           background: transparent;
-          /* Solid YouTube-desktop related rail — never collapse */
-          flex-shrink: 0;
         }
         .related {
           display: flex !important;
@@ -844,7 +847,7 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
       @media (min-width: 1280px) {
         :host {
           --watch-gap: 24px;
-          --watch-pad-x: var(--m-page-padding, 24px);
+          --watch-pad-x: 24px;
           --watch-pad-y: 24px;
           --watch-side: 402px;
           --watch-player-max-h: min(82vh, 900px);
@@ -855,14 +858,11 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           --watch-related-sub: 12px;
           --watch-thumb: 168px;
         }
-        .watch-layout {
-          max-width: min(1850px, 100%);
-        }
       }
       @media (min-width: 1600px) {
         :host {
-          --watch-gap: 28px;
-          --watch-pad-x: var(--m-page-padding, 28px);
+          --watch-gap: 24px;
+          --watch-pad-x: 32px;
           --watch-side: 402px;
           --watch-player-max-h: min(84vh, 960px);
           --watch-title: 22px;
@@ -871,9 +871,6 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           --watch-related-title: 14px;
           --watch-related-sub: 12px;
           --watch-thumb: 168px;
-        }
-        .watch-layout {
-          max-width: min(1920px, 100%);
         }
       }
       .title-row {

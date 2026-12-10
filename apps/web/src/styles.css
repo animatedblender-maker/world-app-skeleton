@@ -140,23 +140,9 @@ body::before{
  * DESKTOP LAYOUT (≥900px)
  * Compact left rail + wide main content (no huge empty side gutters).
  * Post media still uses FB ratios (4:5 / 16:9) inside full-width cards.
- * Hubs watch can widen the left rail for player balance.
+ * Hubs watch keeps the same rail width as the rest of the app (YouTube/Dailymotion
+ * proportions come from the watch grid, not a fat sidebar).
  */
-@media (min-width: 900px) {
-  html.hubs-watch-desktop {
-    --m-sidebar-w: clamp(240px, 18vw, 320px);
-  }
-}
-@media (min-width: 1280px) {
-  html.hubs-watch-desktop {
-    --m-sidebar-w: clamp(260px, 16vw, 340px);
-  }
-}
-@media (min-width: 1600px) {
-  html.hubs-watch-desktop {
-    --m-sidebar-w: clamp(280px, 14vw, 360px);
-  }
-}
 
 @media (min-width: 900px) {
   :root {

@@ -143,10 +143,11 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
 
           <div class="feed-more" *ngIf="!loading && posts.length">
             <div class="feed-state" *ngIf="loadingMore">Loading more…</div>
+            <!-- Rare: only when content does not fill the viewport (scroll never triggers). -->
             <button
               type="button"
               class="feed-more-btn"
-              *ngIf="!loadingMore && feedCursor"
+              *ngIf="!loadingMore && feedCursor && showManualLoadMore"
               (click)="loadMore()"
             >
               See more posts
@@ -1436,6 +1437,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
           (p) => !this.postsService.isMoment(p) && !isAdultPost(p)
         );
       }
+      let needsMixEnrich = false;
       if (!feed.length && !hadCachedPaint) {
         this.usingThinFeed = false;
         const [sparksPage, hubsPage] = await Promise.all([
@@ -1452,6 +1454,9 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         }
         feed = topUp;
         this.feedSurface = feed.length ? 'home_topup' : this.feedSurface;
+      } else if (feed.length && !hadCachedPaint) {
+        // Paint thin first; enrich Sparks/Hubs after so Home does not wait on extra round-trips.
+        needsMixEnrich = true;
       }
 
       // Soft-merge when already painted (cache / Sparks return); full replace only on cold empty.
@@ -1462,7 +1467,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
             : Math.min(this.posts.length, 12);
         this.posts = this.contentCache.softMergePreservingHead(this.posts, feed, pin);
       } else if (feed.length) {
-        this.posts = feed;
+        this.posts = this.weaveHomeMix(feed);
         this.focusPostId = null;
         this.autoplayUnlocked = false;
         this.ratios.clear();
@@ -1494,10 +1499,10 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       // iOS WorldAppApp → unlockAutoplayAfterFirstPaint(100) after splash settle.
       this.scheduleAutoplayUnlock();
 
-      // After first paint: Frame0 thumbs + freshen head media (expired R2 images /
-      // LongForm Bunny 404s were making the feed look image-only / broken).
+      // After first paint: Frame0 thumbs + light freshen + Sparks/Hubs weave top-up.
       void this.warmPostersAfterPaint();
       void this.freshenFeedHead();
+      if (needsMixEnrich) void this.enrichHomeMixAfterPaint();
       void this.loadContinueWatching();
       void this.loadSecondary(authorId, countryCode, followingIds);
     } catch (e: any) {
@@ -1518,8 +1523,8 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   /** Thumbs / Frame0 only — mirrors iOS warmHead(lite). */
   private async warmPostersAfterPaint(): Promise<void> {
     try {
-      const videoIds = this.posts.filter((p) => this.isVideo(p)).slice(0, 24).map((p) => p.id);
-      const railIds = this.sparksRail.map((p) => p.id);
+      const videoIds = this.posts.filter((p) => this.isVideo(p)).slice(0, 10).map((p) => p.id);
+      const railIds = this.sparksRail.slice(0, 8).map((p) => p.id);
       await this.frame0.prefetch([...railIds, ...videoIds]);
       this.paint();
     } catch {
@@ -1530,9 +1535,10 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   /** Resolve signed play/image URLs for the visible head via /v1/playback. */
   private async freshenFeedHead(): Promise<void> {
     try {
-      const head = this.posts.slice(0, 16);
+      // Keep this small — 16 parallel /v1/playback calls made Home feel frozen.
+      const head = this.posts.slice(0, 6);
       if (!head.length) return;
-      const freshened = await this.playback.freshenPosts(head, 16);
+      const freshened = await this.playback.freshenPosts(head, 6);
       const byId = new Map(freshened.map((p) => [p.id, p]));
       let changed = false;
       this.posts = this.posts.map((p) => {
@@ -1545,6 +1551,146 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     } catch {
       // best-effort
     }
+  }
+
+  /** Only when content does not fill the viewport (infinite scroll never fires). */
+  get showManualLoadMore(): boolean {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return false;
+    return document.documentElement.scrollHeight <= window.innerHeight + 240;
+  }
+
+  private isHubPost(post: CountryPost): boolean {
+    if (this.postsService.isSpark(post) || this.postsService.isMoment(post)) return false;
+    if (this.catalog.isLongForm(post)) return true;
+    if (String(post.external_ref_type || '').toLowerCase() === 'hub') return true;
+    const raw = String(post.media_url || '').toLowerCase();
+    return raw.includes('/longform/') || raw.includes('longform');
+  }
+
+  private homeKind(post: CountryPost): 'shortform' | 'hub' | 'image' | 'text' {
+    if (this.postsService.isSpark(post)) return 'shortform';
+    if (this.isHubPost(post)) return 'hub';
+    if (this.isImage(post)) return 'image';
+    if (this.isVideo(post)) return 'hub';
+    return 'text';
+  }
+
+  /** After first paint: pull Sparks + Hubs and re-weave when the head is photo-heavy. */
+  private async enrichHomeMixAfterPaint(): Promise<void> {
+    try {
+      const head = this.posts.slice(0, 12);
+      const sparks = head.filter((p) => this.postsService.isSpark(p)).length;
+      const hubs = head.filter((p) => this.isHubPost(p)).length;
+      if (sparks >= 3 && hubs >= 2) return;
+
+      const [sparksPage, hubsPage] = await Promise.all([
+        sparks < 4
+          ? this.withTimeout(this.surface.fetchSparks(12), 4000, 'sparksEnrich').catch(() => null)
+          : Promise.resolve(null),
+        hubs < 3
+          ? this.withTimeout(this.surface.fetchHubsForYou(12), 4000, 'hubsEnrich').catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      const seen = new Set(this.posts.map((p) => p.id));
+      const extra: CountryPost[] = [];
+      for (const p of [...(sparksPage?.items || []), ...(hubsPage?.items || [])]) {
+        if (!p?.id || seen.has(p.id)) continue;
+        if (this.postsService.isMoment(p) || isAdultPost(p)) continue;
+        seen.add(p.id);
+        extra.push(p);
+      }
+      if (!extra.length) return;
+      // Keep current head (first 6) stable; weave newcomers into the rest.
+      const pin = this.posts.slice(0, 6);
+      const rest = this.weaveHomeMix([...this.posts.slice(6), ...extra]);
+      this.posts = [...pin, ...rest.filter((p) => !pin.some((h) => h.id === p.id))];
+      const railFromFeed = this.preferUnwatched(
+        this.posts.filter((p) => this.postsService.isSpark(p) && !isAdultPost(p))
+      ).slice(0, 12);
+      if (railFromFeed.length) {
+        this.sparksRail = this.contentCache
+          .softMergePreservingHead(this.sparksRail, railFromFeed, this.sparksRail.length || 4)
+          .slice(0, 12);
+      }
+      this.persistHomeCache();
+      this.paint();
+    } catch {
+      // best-effort
+    }
+  }
+
+  /** Variety weave — Sparks / Hubs / image / text; cap photos in the first 12. */
+  private weaveHomeMix(posts: CountryPost[]): CountryPost[] {
+    if (posts.length <= 1) return posts;
+    const shortform: CountryPost[] = [];
+    const hub: CountryPost[] = [];
+    const image: CountryPost[] = [];
+    const text: CountryPost[] = [];
+    for (const p of posts) {
+      switch (this.homeKind(p)) {
+        case 'shortform':
+          shortform.push(p);
+          break;
+        case 'hub':
+          hub.push(p);
+          break;
+        case 'image':
+          image.push(p);
+          break;
+        default:
+          text.push(p);
+      }
+    }
+    const hasMedia = shortform.length + hub.length > 0;
+    const queues: Record<string, CountryPost[]> = {
+      shortform: shortform.slice(),
+      hub: hub.slice(),
+      image: image.slice(),
+      text: text.slice(),
+    };
+    const rotation = hasMedia
+      ? (['shortform', 'hub', 'shortform', 'image', 'hub', 'text'] as const)
+      : (['image', 'text'] as const);
+    const out: CountryPost[] = [];
+    let rot = 0;
+    let imagesInHead = 0;
+    let guard = 0;
+    let prev = '';
+    const take = (kind: string): CountryPost | null => {
+      const q = queues[kind];
+      if (!q?.length) return null;
+      return q.shift() || null;
+    };
+    while (out.length < posts.length && guard < posts.length * 10) {
+      guard += 1;
+      const prefer = rotation[rot % rotation.length];
+      rot += 1;
+      let picked: CountryPost | null = null;
+      const canImage = !(out.length < 12 && hasMedia && imagesInHead >= 2) && prev !== 'image';
+      if (prefer !== prev && (prefer !== 'image' || canImage)) {
+        picked = take(prefer);
+      }
+      if (!picked) {
+        for (const kind of ['shortform', 'hub', 'text', 'image']) {
+          if (kind === prev) continue;
+          if (kind === 'image' && !canImage) continue;
+          picked = take(kind);
+          if (picked) break;
+        }
+      }
+      if (!picked) {
+        for (const kind of ['shortform', 'hub', 'text', 'image']) {
+          picked = take(kind);
+          if (picked) break;
+        }
+      }
+      if (!picked) break;
+      const kind = this.homeKind(picked);
+      if (kind === 'image' && out.length < 12) imagesInHead += 1;
+      prev = kind;
+      out.push(picked);
+    }
+    return out.length ? out : posts;
   }
 
   private async loadSecondary(
@@ -1621,7 +1767,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     if (this.loading || this.loadingMore || !this.feedCursor || !this.usingThinFeed) return;
     const doc = document.documentElement;
     const remaining = doc.scrollHeight - (window.scrollY + window.innerHeight);
-    if (remaining < 1400) {
+    if (remaining < 1800) {
       void this.loadMore();
     }
   }

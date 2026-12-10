@@ -78,15 +78,18 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
     <div class="anon-shell m-social-shell">
       <header class="anon-top">
         <div class="anon-top-row">
-          <button
-            *ngIf="view.kind !== 'shell'"
-            type="button"
-            class="icon-btn"
-            aria-label="Back"
-            (click)="goBack()"
-          >
-            ‹
-          </button>
+          <!-- Leading slot always reserved so brand stays centered and actions never overlay. -->
+          <div class="anon-top-leading">
+            <button
+              *ngIf="view.kind !== 'shell'"
+              type="button"
+              class="icon-btn"
+              aria-label="Back"
+              (click)="goBack()"
+            >
+              ‹
+            </button>
+          </div>
           <div class="anon-brand">
             <!-- iOS MasqueradeBrandMark: same MatteryaMasqueradeLogoView + wordmark. -->
             <div class="anon-title-row" *ngIf="view.kind === 'shell' && phase === 'ready'; else plainTitle">
@@ -145,7 +148,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
             </button>
           </div>
           <ng-template #topActionsSpacer>
-            <div class="icon-btn" aria-hidden="true"></div>
+            <div class="anon-top-actions" aria-hidden="true"></div>
           </ng-template>
         </div>
 
@@ -432,14 +435,14 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
           </div>
         </article>
 
+        <div class="feed-state soft" *ngIf="feedLoading && feedPosts.length">Loading more…</div>
         <button
           type="button"
           class="btn ghost load-more"
-          *ngIf="feedCursor"
-          [disabled]="feedLoading"
+          *ngIf="feedCursor && !feedLoading && showManualLoadMore"
           (click)="loadMoreFeed()"
         >
-          {{ feedLoading ? 'Loading…' : 'Load more' }}
+          Load more
         </button>
       </main>
 
@@ -917,17 +920,28 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         box-sizing: border-box;
       }
       .anon-top-row {
-        display: grid;
-        grid-template-columns: 44px 1fr auto;
+        display: flex;
         align-items: center;
-        gap: 4px;
+        gap: 8px;
         padding: 8px 12px;
         padding-top: calc(8px + env(safe-area-inset-top));
+        min-height: 52px;
+        box-sizing: border-box;
       }
+      .anon-top-leading,
       .anon-top-actions {
+        flex: 0 0 auto;
+        width: 88px;
+        min-height: 40px;
         display: inline-flex;
         align-items: center;
         gap: 2px;
+      }
+      .anon-top-leading {
+        justify-content: flex-start;
+      }
+      .anon-top-actions {
+        justify-content: flex-end;
       }
       .icon-dot,
       .tab-dot {
@@ -993,8 +1007,10 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         background: var(--m-canvas-muted, #f2f0ec);
       }
       .anon-brand {
+        flex: 1 1 auto;
         text-align: center;
         min-width: 0;
+        overflow: hidden;
       }
       .anon-title-row {
         display: inline-flex;
@@ -1015,6 +1031,9 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         color: var(--m-ink, #2c2825);
         line-height: 1.15;
         min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
       .anon-chip {
         display: inline-block;
@@ -2289,6 +2308,12 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
     void this.loadFeed(false);
   }
 
+  /** Only when the page is shorter than the viewport (scroll never fires). */
+  get showManualLoadMore(): boolean {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return false;
+    return document.documentElement.scrollHeight <= window.innerHeight + 240;
+  }
+
   @HostListener('window:scroll')
   onWindowScroll(): void {
     if (
@@ -2302,7 +2327,7 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
     }
     const doc = document.documentElement;
     const remaining = doc.scrollHeight - (window.scrollY + window.innerHeight);
-    if (remaining < 1200) this.loadMoreFeed();
+    if (remaining < 1600) this.loadMoreFeed();
   }
 
   get inboxUnreadTotal(): number {
