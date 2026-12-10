@@ -471,12 +471,13 @@ import { VideoPlayerComponent } from './video-player.component';
       }
       /*
        * Facebook news-feed media (FacebookMediaLayout / FB feed):
-       *  - column width ~680px (parent)
+       *  - column width ~680–900px (parent --m-feed-col-px)
        *  - photo: full card width; height = natural within max 4:5 and 520px
        *  - never crop (object-fit: contain)
        *  - landscape ~1.91:1; square 1:1; portrait max 4:5
        *  - in-feed video: 16:9 of card width
-       *  - reel/spark: 9:16 capped
+       *  - reel/spark: FULL width + iOS sparkFeedCardHeight (near 9:16 immersion,
+       *    floor ~52dvh/520, ceil ~70dvh/680) — never a skinny centered phone frame
        */
       .media {
         position: relative;
@@ -522,13 +523,19 @@ import { VideoPlayerComponent } from './video-player.component';
         height: auto;
         max-height: min(520px, 68vh);
       }
+      /* iOS SparkFeedCard / FacebookMediaLayout.sparkFeedCardHeight — full-width tall stage */
       .media.reel {
-        width: min(100%, calc(min(520px, 68vh) * 9 / 16));
-        margin-left: auto;
-        margin-right: auto;
-        aspect-ratio: 9 / 16;
-        height: auto;
-        max-height: min(520px, 68vh);
+        width: 100%;
+        margin-left: 0;
+        margin-right: 0;
+        aspect-ratio: unset;
+        height: clamp(
+          min(52dvh, 520px),
+          min(calc(100cqw * 16 / 9), min(70dvh, 680px)),
+          min(70dvh, 680px)
+        );
+        max-height: min(70dvh, 680px);
+        min-height: min(52dvh, 520px);
       }
       .poster-floor {
         position: absolute;
