@@ -16,6 +16,7 @@ import {
   showsVerifiedBadge,
   type Profile,
 } from '../core/services/profile.service';
+import { isAdultPost } from '../core/utils/content-sanitize';
 import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util';
 import { NotificationsUiService } from '../core/services/notifications-ui.service';
 import { HubsCatalogService } from '../hubs/hubs-catalog.service';
@@ -680,7 +681,10 @@ export class OwnerProfilePageComponent implements OnInit {
         this.follow.counts(this.profile.user_id).catch(() => ({ followers: 0, following: 0 })),
       ]);
       this.posts = (posts || []).filter(
-        (p) => !this.postsService.isMoment(p) && !this.postsService.isSpark(p)
+        (p) =>
+          !this.postsService.isMoment(p) &&
+          !this.postsService.isSpark(p) &&
+          !isAdultPost(p)
       );
       this.followers = counts.followers;
       this.following = counts.following;

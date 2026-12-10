@@ -20,7 +20,8 @@ import { BottomTabsComponent } from '../components/bottom-tabs.component';
 import { VerifiedBadgeComponent } from '../components/verified-badge.component';
 import { SUPABASE_URL } from '../config/supabase.config';
 import type { CountryPost, PostComment, PostLike } from '../core/models/post.model';
-import { resolveAvatarUrl } from '../core/utils/media-url.util';
+import { isAdultPost } from '../core/utils/content-sanitize';
+import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util';
 
 type SearchScope = 'top' | 'people' | 'content';
 
@@ -287,33 +288,66 @@ type SearchScope = 'top' | 'people' | 'content';
                         alt="post media"
                         (click)="openImageLightbox(mediaUrls[0]); $event.stopPropagation()"
                       />
-                      <app-video-player
-                        *ngIf="mediaTypes[0] === 'video'"
-                        [src]="mediaUrls[0]"
-                        [adPlacement]="postIsReel(post) ? 'reel' : 'video'"
-                        [adCountryCode]="post.country_code"
-                        [adContentCountryCode]="post.country_code"
-                        [adPostId]="post.id"
-                        [tapBehavior]="postIsReel(post) ? 'emit' : 'toggle'"
-                        (viewed)="recordView(post)"
-                        (videoTap)="onPostVideoTap(post)"
-                      ></app-video-player>
+                      <!-- Poster-first: only one live player at a time (no AV storm). -->
+                      <ng-container *ngIf="mediaTypes[0] === 'video'">
+                        <app-video-player
+                          *ngIf="playingSearchPostId === post.id"
+                          [src]="mediaUrls[0]"
+                          [adPlacement]="postIsReel(post) ? 'reel' : 'video'"
+                          [adCountryCode]="post.country_code"
+                          [adContentCountryCode]="post.country_code"
+                          [adPostId]="post.id"
+                          [tapBehavior]="postIsReel(post) ? 'emit' : 'toggle'"
+                          (viewed)="recordView(post)"
+                          (videoTap)="onPostVideoTap(post)"
+                        ></app-video-player>
+                        <button
+                          *ngIf="playingSearchPostId !== post.id"
+                          type="button"
+                          class="search-video-poster"
+                          (click)="openSearchVideo(post); $event.stopPropagation()"
+                          aria-label="Play video"
+                        >
+                          <img
+                            *ngIf="searchVideoPoster(post, mediaUrls[0]) as poster"
+                            [src]="poster"
+                            alt=""
+                          />
+                          <span class="search-video-play" aria-hidden="true">▶</span>
+                        </button>
+                      </ng-container>
                     </ng-container>
                     <ng-template #mediaGallery>
                       <div class="media-gallery">
                         <div class="media-strip" (scroll)="onPostMediaScroll(post, $event)">
                           <div class="media-item" *ngFor="let url of mediaUrls; let idx = index">
-                            <app-video-player
-                              *ngIf="mediaTypes[idx] === 'video'"
-                              [src]="url"
-                              [adPlacement]="postIsReel(post) ? 'reel' : 'video'"
-                              [adCountryCode]="post.country_code"
-                              [adContentCountryCode]="post.country_code"
-                              [adPostId]="post.id"
-                              [tapBehavior]="postIsReel(post) ? 'emit' : 'toggle'"
-                              (viewed)="recordView(post)"
-                              (videoTap)="onPostVideoTap(post)"
-                            ></app-video-player>
+                            <ng-container *ngIf="mediaTypes[idx] === 'video'">
+                              <app-video-player
+                                *ngIf="playingSearchPostId === post.id && playingSearchMediaIdx === idx"
+                                [src]="url"
+                                [adPlacement]="postIsReel(post) ? 'reel' : 'video'"
+                                [adCountryCode]="post.country_code"
+                                [adContentCountryCode]="post.country_code"
+                                [adPostId]="post.id"
+                                [tapBehavior]="postIsReel(post) ? 'emit' : 'toggle'"
+                                (viewed)="recordView(post)"
+                                (videoTap)="onPostVideoTap(post)"
+                              ></app-video-player>
+                              <button
+                                *ngIf="!(playingSearchPostId === post.id && playingSearchMediaIdx === idx)"
+                                type="button"
+                                class="search-video-poster"
+                                (click)="openSearchVideo(post, idx); $event.stopPropagation()"
+                                aria-label="Play video"
+                              >
+                                <img
+                                  *ngIf="searchVideoPoster(post, url) as poster"
+                                  [src]="poster"
+                                  alt=""
+                                />
+                                <span class="search-video-play" aria-hidden="true">▶</span>
+                              </button>
+                            </ng-container>
                             <img
                               *ngIf="mediaTypes[idx] === 'image'"
                               class="zoomable"
@@ -909,6 +943,35 @@ type SearchScope = 'top' | 'people' | 'content';
         object-fit: contain;
         background: #000;
       }
+      .search-video-poster {
+        position: relative;
+        display: block;
+        width: 100%;
+        border: 0;
+        padding: 0;
+        margin: 0;
+        background: #111;
+        cursor: pointer;
+        min-height: 180px;
+      }
+      .search-video-poster img {
+        display: block;
+        width: 100%;
+        max-height: 420px;
+        min-height: 180px;
+        object-fit: cover;
+        background: #111;
+      }
+      .search-video-play {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        font-size: 28px;
+        color: #fff;
+        text-shadow: 0 1px 8px rgba(0, 0, 0, 0.55);
+        pointer-events: none;
+      }
       .media-gallery {
         position: relative;
         width: 100%;
@@ -1237,6 +1300,9 @@ export class SearchPageComponent implements OnInit, OnDestroy {
   countryResults: CountryModel[] = [];
   peopleResults: Profile[] = [];
   postResults: CountryPost[] = [];
+  /** Single search-result video mount — poster cells elsewhere stay silent. */
+  playingSearchPostId: string | null = null;
+  playingSearchMediaIdx = 0;
   lightboxUrl: string | null = null;
 
   meId: string | null = null;
@@ -1374,8 +1440,12 @@ export class SearchPageComponent implements OnInit, OnDestroy {
         this.profiles.searchProfilesReal(term, 20),
       ]);
       if (seq !== this.searchSeq) return;
-      this.postResults = posts ?? [];
+      this.postResults = (posts ?? []).filter(
+        (p) => !this.postsService.isMoment(p) && !isAdultPost(p)
+      );
       this.peopleResults = people.searchProfiles ?? [];
+      this.playingSearchPostId = null;
+      this.playingSearchMediaIdx = 0;
     } catch (e: any) {
       if (seq !== this.searchSeq) return;
       this.searchError = e?.message ?? 'Search failed.';
@@ -1698,6 +1768,28 @@ export class SearchPageComponent implements OnInit, OnDestroy {
     if (this.postIsReel(post)) {
       this.openReels(post);
     }
+  }
+
+  openSearchVideo(post: CountryPost, mediaIdx = 0): void {
+    if (!post?.id) return;
+    if (this.postIsReel(post)) {
+      this.openReels(post);
+      return;
+    }
+    this.playingSearchPostId = post.id;
+    this.playingSearchMediaIdx = Math.max(0, mediaIdx | 0);
+  }
+
+  searchVideoPoster(post: CountryPost, mediaUrl?: string | null): string | null {
+    const thumb = resolveMediaUrl(post?.thumb_url || '');
+    if (thumb) return thumb;
+    const url = String(mediaUrl || post?.media_url || '').trim();
+    if (!url) return null;
+    const yt =
+      url.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|shorts\/))([A-Za-z0-9_-]{6,})/) ||
+      url.match(/[?&]v=([A-Za-z0-9_-]{6,})/);
+    if (yt?.[1]) return `https://i.ytimg.com/vi/${yt[1]}/hqdefault.jpg`;
+    return null;
   }
 
   openReels(post: CountryPost): void {

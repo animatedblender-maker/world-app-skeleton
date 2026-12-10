@@ -10,6 +10,7 @@ import { FollowService } from '../core/services/follow.service';
 import { NewsService } from '../core/services/news.service';
 import { PostsService } from '../core/services/posts.service';
 import { ProfileService } from '../core/services/profile.service';
+import { isAdultPost } from '../core/utils/content-sanitize';
 import { CountriesService, type CountryModel } from '../data/countries.service';
 import type { ExternalNewsItem } from '@world/shared';
 
@@ -523,8 +524,10 @@ export class CountryFeedPageComponent implements OnInit {
         demoLimit: 40,
         skipComments: true,
       });
-      // iOS CountryFeedView keeps Sparks (tap → full Sparks player); Moments stay off.
-      this.posts = (list || []).filter((p) => !this.postsService.isMoment(p));
+      // iOS CountryFeedView keeps Sparks (tap → full Sparks player); Moments + adult stay off.
+      this.posts = (list || []).filter(
+        (p) => !this.postsService.isMoment(p) && !isAdultPost(p)
+      );
     } catch (e: any) {
       this.loadError = e?.message || 'Posts unavailable';
       this.posts = [];
@@ -548,7 +551,7 @@ export class CountryFeedPageComponent implements OnInit {
       for (const batch of batches) {
         for (const p of batch) {
           if (!p?.id || seen.has(p.id)) continue;
-          if (this.postsService.isMoment(p)) continue;
+          if (this.postsService.isMoment(p) || isAdultPost(p)) continue;
           seen.add(p.id);
           merged.push(p);
         }

@@ -16,6 +16,7 @@ import {
   showsVerifiedBadge,
   type Profile,
 } from '../core/services/profile.service';
+import { isAdultPost } from '../core/utils/content-sanitize';
 import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util';
 import { HubsCatalogService } from '../hubs/hubs-catalog.service';
 
@@ -691,7 +692,10 @@ export class PublicProfilePageComponent implements OnInit {
           : Promise.resolve(false),
       ]);
       this.posts = (posts || []).filter(
-        (p) => !this.postsService.isMoment(p) && !this.postsService.isSpark(p)
+        (p) =>
+          !this.postsService.isMoment(p) &&
+          !this.postsService.isSpark(p) &&
+          !isAdultPost(p)
       );
       this.followers = counts.followers;
       this.following = counts.following;
