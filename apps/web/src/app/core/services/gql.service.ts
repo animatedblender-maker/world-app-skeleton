@@ -10,7 +10,8 @@ export class GqlService {
 
   async request<T>(query: string, variables?: any, opts?: { timeoutMs?: number }): Promise<T> {
     const token = await this.safeGetToken();
-    const timeoutMs = Math.max(2000, opts?.timeoutMs ?? 10000);
+    // Surface paths should pass shorter budgets; default 4s keeps the UI alive.
+    const timeoutMs = Math.max(1500, opts?.timeoutMs ?? 4000);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 

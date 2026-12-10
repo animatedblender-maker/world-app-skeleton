@@ -664,6 +664,8 @@ export class MatteryaPostCardComponent implements OnChanges {
   @Output() liked = new EventEmitter<CountryPost>();
   @Output() changed = new EventEmitter<CountryPost>();
   @Output() requestPlay = new EventEmitter<CountryPost>();
+  /** Parent (Feed) owns Sparks navigation — return scroll + continueAt handoff. */
+  @Output() openSpark = new EventEmitter<CountryPost>();
 
   saved = false;
   /** iOS expandsCommentsInline — stay on the feed card */
@@ -893,14 +895,22 @@ export class MatteryaPostCardComponent implements OnChanges {
 
   openPost(): void {
     if (this.posts.isSpark(this.post)) {
-      const country = this.post.country_code || 'WORLD';
-      void this.router.navigate(['/sparks', country], {
-        queryParams: { post: this.post.id },
-        state: { seedPosts: [this.post] },
-      });
+      this.emitOpenSpark();
       return;
     }
     void this.router.navigate(['/post', this.post.id]);
+  }
+
+  private emitOpenSpark(): void {
+    if ((this.openSpark as any).observed || (this.openSpark as any).observers?.length) {
+      this.openSpark.emit(this.post);
+      return;
+    }
+    const country = this.post.country_code || 'WORLD';
+    void this.router.navigate(['/sparks', country], {
+      queryParams: { post: this.post.id },
+      state: { seedPosts: [this.post], seedPost: this.post },
+    });
   }
 
   openHubs(ev: Event): void {
@@ -931,13 +941,13 @@ export class MatteryaPostCardComponent implements OnChanges {
   }
 
   onVideoTap(): void {
-    if (this.posts.isSpark(this.post)) this.openPost();
+    if (this.posts.isSpark(this.post)) this.emitOpenSpark();
     else if (this.isLongFormHub) this.openHubsWatch();
   }
 
   onPosterTap(): void {
     if (this.posts.isSpark(this.post)) {
-      this.openPost();
+      this.emitOpenSpark();
       return;
     }
     if (this.isLongFormHub) {

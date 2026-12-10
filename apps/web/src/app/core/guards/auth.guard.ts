@@ -14,22 +14,33 @@ export const authGuard: CanActivateFn = async (_route, state) => {
     return true;
   }
 
-  const user = await auth.getUser();
+  // Hard budget so a hung Supabase call never freezes every tab navigation.
+  const user = await auth.getUser(2500);
   if (!user) return router.parseUrl('/auth');
 
   if (url.startsWith('/profile-setup')) return true;
 
   try {
-    const { meProfile } = await profiles.meProfile();
+    const profileRace = Promise.race([
+      profiles.meProfile(),
+      new Promise<{ meProfile: null }>((resolve) =>
+        setTimeout(() => resolve({ meProfile: null }), 3500)
+      ),
+    ]);
+    const { meProfile } = await profileRace;
     if (meProfile) {
-      // Existing users missing birthdate (or core identity) must finish setup.
       if (!profiles.isComplete(meProfile)) {
         return router.parseUrl('/profile-setup');
       }
       return true;
     }
 
-    const byId = await profiles.profileById(user.id);
+    const byId = await Promise.race([
+      profiles.profileById(user.id),
+      new Promise<{ profileById: null }>((resolve) =>
+        setTimeout(() => resolve({ profileById: null }), 2500)
+      ),
+    ]);
     if (byId.profileById) {
       if (!profiles.isComplete(byId.profileById)) {
         return router.parseUrl('/profile-setup');
@@ -37,8 +48,9 @@ export const authGuard: CanActivateFn = async (_route, state) => {
       return true;
     }
 
-    // No profile row yet — send to setup (full form for new users).
-    return router.parseUrl('/profile-setup');
+    // Timed out or no row — allow through rather than trapping the user.
+    // Incomplete profiles still hit /profile-setup on next successful profile read.
+    return true;
   } catch (e) {
     console.warn('[authGuard] meProfile failed, allowing navigation:', e);
     return true;

@@ -1339,18 +1339,21 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
       const detail = (event as CustomEvent<{ ownerId: string | null; active: boolean }>).detail;
       if (!detail) return;
       if (detail.active) {
-        if (!detail.ownerId || detail.ownerId === this.playerInstanceId) return;
+        // MediaSession claims with content/post id; players also have vp-N instance ids.
+        const postKey = String(this.adPostId || '').trim();
+        const mine =
+          !detail.ownerId ||
+          detail.ownerId === this.playerInstanceId ||
+          (!!postKey && detail.ownerId === postKey);
+        if (mine) return;
         if (!video.paused && !video.ended) {
           this.autoPaused = true;
           video.pause();
         }
         return;
       }
-      if (!this.isInView) return;
-      if (!video.paused || video.ended) return;
-      if (this.userPaused) return;
-      if (this.isAnotherContentActive()) return;
-      this.requestAutoplay(video);
+      // Session release: do not stampede autoplay. Feed playGate / Sparks claim reclaim.
+      return;
     };
     window.addEventListener('video-player-mute', this.muteHandler);
     window.addEventListener('video-player-ad-focus', this.adFocusHandler);

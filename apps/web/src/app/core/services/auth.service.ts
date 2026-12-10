@@ -83,15 +83,45 @@ export class AuthService {
     if (error) throw error;
   }
 
-  async getUser(): Promise<User | null> {
-    const { data, error } = await supabase.auth.getUser();
-    if (error) return null;
-    return data.user ?? null;
+  /**
+   * Never hang navigation on a slow Auth round-trip.
+   * Prefer getUser; on timeout/error fall back to cached session user.
+   */
+  async getUser(timeoutMs = 2500): Promise<User | null> {
+    try {
+      const raced = await Promise.race([
+        supabase.auth.getUser().then(({ data, error }) => (error ? null : data.user ?? null)),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), Math.max(800, timeoutMs))),
+      ]);
+      if (raced) return raced;
+      return this.sessionUser(Math.min(1500, timeoutMs));
+    } catch {
+      return this.sessionUser(1200);
+    }
   }
 
-  async getAccessToken(): Promise<string | null> {
-    const { data } = await supabase.auth.getSession();
-    return data.session?.access_token ?? null;
+  async getAccessToken(timeoutMs = 2500): Promise<string | null> {
+    try {
+      const session = await Promise.race([
+        supabase.auth.getSession().then(({ data }) => data.session ?? null),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), Math.max(800, timeoutMs))),
+      ]);
+      return session?.access_token ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async sessionUser(timeoutMs: number): Promise<User | null> {
+    try {
+      const session = await Promise.race([
+        supabase.auth.getSession().then(({ data }) => data.session ?? null),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), Math.max(500, timeoutMs))),
+      ]);
+      return session?.user ?? null;
+    } catch {
+      return null;
+    }
   }
 
   /**

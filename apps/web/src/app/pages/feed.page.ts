@@ -128,6 +128,7 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
               [playGate]="autoplayUnlocked && focusPostId === post.id && isVideoPost(post)"
               (changed)="onPostChanged($event)"
               (requestPlay)="onRequestPlay($event)"
+              (openSpark)="openSpark($event)"
             ></app-matterya-post-card>
           </div>
 
