@@ -16,6 +16,7 @@ import { Frame0PosterService } from '../core/services/frame0-poster.service';
 import { PostsService } from '../core/services/posts.service';
 import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util';
 import {
+  displayText,
   formatInlineBold,
   isAdultPost,
   rebrandCompetitorNames,
@@ -827,18 +828,7 @@ export class MatteryaPostCardComponent implements OnChanges {
   }
 
   get bodyText(): string {
-    let body = String(this.post.body || '');
-    body = body
-      .split('\n')
-      .filter(
-        (line) =>
-          !line.trim().startsWith('__story__|') &&
-          !line.trim().startsWith('__spark__|') &&
-          !line.trim().startsWith('__hub__|')
-      )
-      .join('\n')
-      .trim();
-    return rebrandCompetitorNames(body);
+    return displayText(this.post.body);
   }
 
   /** Single feed caption: body when present; headline only when body is empty. */
@@ -1061,14 +1051,35 @@ export class MatteryaPostCardComponent implements OnChanges {
 
   async share(): Promise<void> {
     const url = `${window.location.origin}/post/${this.post.id}`;
+    const title = this.headline || this.authorName || 'Matterya';
+    const kind = this.posts.isSpark(this.post)
+      ? 'reel'
+      : this.isLongFormHub
+        ? 'hub'
+        : 'post';
     try {
-      if (navigator.share) {
-        await navigator.share({ title: this.headline || this.authorName, url });
-      } else {
-        await navigator.clipboard.writeText(url);
-      }
+      sessionStorage.setItem(
+        'matterya.share.draft',
+        JSON.stringify({
+          postId: this.post.id,
+          kind,
+          title,
+          bodyText: this.post.body || null,
+          authorName: this.authorName || null,
+          authorId: this.post.author_id || this.post.author?.user_id || null,
+          mediaUrl: this.mediaSrc || this.post.media_url || null,
+          posterUrl: this.poster || this.post.thumb_url || null,
+          mediaType: this.post.media_type || null,
+          url,
+          text: title,
+          at: Date.now(),
+        })
+      );
     } catch {
-      // cancelled
+      // ignore
     }
+    void this.router.navigate(['/messages'], {
+      queryParams: { sharePost: this.post.id, shareText: title, shareUrl: url },
+    });
   }
 }

@@ -19,6 +19,7 @@ import { environment } from '../../envirnoments/envirnoment';
 import { BottomTabsComponent } from '../components/bottom-tabs.component';
 import { formatInlineBold, stripInlineBold } from '../core/utils/content-sanitize';
 import {
+  buildShareBody,
   isShareBody,
   isSparkShare,
   isVideoShare,
@@ -26,7 +27,9 @@ import {
   shareHeadline,
   sharePreviewLabel,
   type MessageShareInfo,
+  type MessageShareKind,
 } from '../core/utils/message-share.util';
+import { PostsService } from '../core/services/posts.service';
 import { HubsPlaybackService } from '../hubs/hubs-playback.service';
 
 @Component({
@@ -55,6 +58,15 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
                   <path d="M5 19l1.5-5.5L16.5 3.5a2.1 2.1 0 0 1 3 3L9.5 16.5 4 18z" stroke-linejoin="round"/>
                   <path d="M13.5 6.5l4 4" stroke-linecap="round"/>
                 </svg>
+              </button>
+            </div>
+            <div class="share-draft-banner" *ngIf="pendingShare">
+              <div class="share-draft-copy">
+                <div class="share-draft-title">Send shared content</div>
+                <div class="share-draft-sub">Pick a chat to send this {{ pendingShare.kind }}.</div>
+              </div>
+              <button type="button" class="share-draft-cancel" (click)="clearPendingShare()">
+                Cancel
               </button>
             </div>
             <!-- iOS MessagesView inboxPicker -->
@@ -94,127 +106,90 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
             <div
               class="conversation-block"
               *ngFor="let convo of conversations; trackBy: trackConversationById"
-              [class.swipe-open]="swipeOpenId === convo.id"
             >
-              <div
-                class="conversation-swipe"
-                (touchstart)="onConvoTouchStart($event, convo)"
-                (touchmove)="onConvoTouchMove($event, convo)"
-                (touchend)="onConvoTouchEnd($event, convo)"
-                (touchcancel)="onConvoTouchCancel()"
-              >
-                <div
-                  class="conversation-slide"
-                  [style.transform]="swipeOpenId === convo.id ? 'translateX(-148px)' : null"
+              <div class="conversation-row">
+                <button
+                  class="conversation"
+                  type="button"
+                  [class.active]="convo.id === activeConversationId"
+                  [class.unread]="isConversationUnread(convo)"
+                  (click)="onConversationRowClick(convo)"
                 >
-                  <button
-                    class="conversation"
-                    type="button"
-                    [class.active]="convo.id === activeConversationId"
-                    [class.unread]="isConversationUnread(convo)"
-                    (click)="onConversationRowClick(convo)"
-                  >
-                    <div class="avatar">
-                      <img
-                        *ngIf="otherMember(convo)?.avatar_url"
-                        [src]="otherMember(convo)?.avatar_url"
-                        alt=""
-                      />
-                      <div class="initials" *ngIf="!otherMember(convo)?.avatar_url">
-                        {{ initialsFor(otherMember(convo)) }}
-                      </div>
+                  <div class="avatar">
+                    <img
+                      *ngIf="otherMember(convo)?.avatar_url"
+                      [src]="otherMember(convo)?.avatar_url"
+                      alt=""
+                    />
+                    <div class="initials" *ngIf="!otherMember(convo)?.avatar_url">
+                      {{ initialsFor(otherMember(convo)) }}
                     </div>
-                    <div class="meta">
-                      <div class="name-row">
-                        <div class="name">{{ displayNameFor(otherMember(convo)) }}</div>
-                        <div class="time">{{ formatTime(convo.last_message_at || convo.updated_at) }}</div>
-                      </div>
-                      <div class="snippet">{{ conversationSnippet(convo) }}</div>
+                  </div>
+                  <div class="meta">
+                    <div class="name-row">
+                      <div class="name">{{ displayNameFor(otherMember(convo)) }}</div>
+                      <div class="time">{{ formatTime(convo.last_message_at || convo.updated_at) }}</div>
                     </div>
-                    <span class="conversation-unread" *ngIf="isConversationUnread(convo)" aria-hidden="true"></span>
-                  </button>
-                </div>
-                <div class="swipe-actions" aria-hidden="false">
-                  <button
-                    type="button"
-                    class="swipe-btn archive"
-                    *ngIf="inboxFolder === 'primary'"
-                    [disabled]="inboxBusyId === convo.id"
-                    (click)="archiveConversation(convo); $event.stopPropagation()"
-                  >
-                    Archive
-                  </button>
-                  <button
-                    type="button"
-                    class="swipe-btn delete"
-                    [disabled]="inboxBusyId === convo.id || requestBusyId === convo.id"
-                    (click)="onSwipeDelete(convo); $event.stopPropagation()"
-                  >
-                    Delete
-                  </button>
-                  <button
-                    type="button"
-                    class="swipe-btn accept"
-                    *ngIf="inboxFolder === 'requests'"
-                    [disabled]="requestBusyId === convo.id"
-                    (click)="acceptRequest(convo); $event.stopPropagation()"
-                  >
-                    Accept
-                  </button>
-                </div>
-              </div>
-              <div class="request-actions" *ngIf="inboxFolder === 'requests'">
-                <button
-                  type="button"
-                  class="request-btn accept"
-                  [disabled]="requestBusyId === convo.id"
-                  (click)="acceptRequest(convo); $event.stopPropagation()"
-                >
-                  Accept
+                    <div class="snippet">{{ conversationSnippet(convo) }}</div>
+                  </div>
+                  <span class="conversation-unread" *ngIf="isConversationUnread(convo)" aria-hidden="true"></span>
                 </button>
-                <button
-                  type="button"
-                  class="request-btn decline"
-                  [disabled]="requestBusyId === convo.id"
-                  (click)="declineRequest(convo); $event.stopPropagation()"
-                >
-                  Delete
-                </button>
-              </div>
-              <!-- iOS: Archive/Delete via swipe (mobile) or … menu (desktop) — never always-on chips. -->
-              <div class="inbox-more" *ngIf="inboxFolder === 'primary'">
-                <button
-                  type="button"
-                  class="inbox-more-btn"
-                  [attr.aria-expanded]="inboxMenuId === convo.id"
-                  aria-label="Conversation options"
-                  (click)="toggleInboxMenu(convo, $event)"
-                >
-                  ⋮
-                </button>
-                <div
-                  class="inbox-menu"
-                  *ngIf="inboxMenuId === convo.id"
-                  role="menu"
-                  (click)="$event.stopPropagation()"
-                >
+                <!-- Archive / Delete / Accept only behind ⋮ — never always-on chips. -->
+                <div class="inbox-more">
                   <button
                     type="button"
-                    role="menuitem"
-                    [disabled]="inboxBusyId === convo.id"
-                    (click)="archiveConversation(convo); closeInboxMenu()"
+                    class="inbox-more-btn"
+                    [attr.aria-expanded]="inboxMenuId === convo.id"
+                    aria-label="Conversation options"
+                    (click)="toggleInboxMenu(convo, $event)"
                   >
-                    Archive
+                    ⋮
                   </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    class="danger"
-                    [disabled]="inboxBusyId === convo.id"
-                    (click)="deleteConversation(convo); closeInboxMenu()"
+                  <div
+                    class="inbox-menu"
+                    *ngIf="inboxMenuId === convo.id"
+                    role="menu"
+                    (click)="$event.stopPropagation()"
                   >
-                    Delete
-                  </button>
+                    <ng-container *ngIf="inboxFolder === 'primary'; else requestMenu">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        [disabled]="inboxBusyId === convo.id"
+                        (click)="archiveConversation(convo); closeInboxMenu()"
+                      >
+                        Archive
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="danger"
+                        [disabled]="inboxBusyId === convo.id"
+                        (click)="deleteConversation(convo); closeInboxMenu()"
+                      >
+                        Delete
+                      </button>
+                    </ng-container>
+                    <ng-template #requestMenu>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        [disabled]="requestBusyId === convo.id"
+                        (click)="acceptRequest(convo); closeInboxMenu()"
+                      >
+                        Accept
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="danger"
+                        [disabled]="requestBusyId === convo.id"
+                        (click)="declineRequest(convo); closeInboxMenu()"
+                      >
+                        Delete
+                      </button>
+                    </ng-template>
+                  </div>
                 </div>
               </div>
             </div>
@@ -854,78 +829,59 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
       gap:0;
       position:relative;
     }
-    .conversation-swipe{
-      position:relative;
-      overflow:hidden;
-      touch-action:pan-y;
-    }
-    .conversation-slide{
-      position:relative;
-      z-index:1;
-      background:var(--m-paper, #f8f6f2);
-      transition:transform 0.18s ease-out;
-      will-change:transform;
-    }
-    .swipe-actions{
-      position:absolute;
-      inset:0 6px 0 auto;
-      display:none;
-      align-items:stretch;
-      gap:0;
-      z-index:0;
-      width:148px;
-      border-radius:14px;
-      overflow:hidden;
-    }
-    .conversation-block.swipe-open .swipe-actions{ display:flex; }
-    .swipe-btn{
-      flex:1;
-      border:0;
-      font:inherit;
-      font-size:12px;
-      font-weight:700;
-      cursor:pointer;
-      color:var(--m-paper, #f8f6f2);
-      padding:0 8px;
-    }
-    .swipe-btn:disabled{ opacity:0.55; cursor:default; }
-    .swipe-btn.archive{ background:var(--m-ink, #2c2825); }
-    .swipe-btn.accept{ background:var(--m-ink, #2c2825); }
-    .swipe-btn.delete{ background:var(--m-danger, #ea000b); }
-    .request-actions,
-    .inbox-actions{
+    .share-draft-banner{
       display:flex;
-      gap:8px;
-      padding:0 14px 10px 70px;
+      align-items:center;
+      justify-content:space-between;
+      gap:12px;
+      margin:0 12px 10px;
+      padding:10px 12px;
+      border-radius:12px;
+      background:var(--m-matte, #f0ebe4);
+      border:0.5px solid var(--m-border, #ddd8d1);
     }
-    .request-btn,
-    .inbox-btn{
+    .share-draft-copy{ min-width:0; }
+    .share-draft-title{
+      font-size:13px;
+      font-weight:700;
+      color:var(--m-ink, #2c2825);
+    }
+    .share-draft-sub{
+      font-size:12px;
+      color:var(--m-ink-muted, #948b82);
+      margin-top:2px;
+    }
+    .share-draft-cancel{
+      flex-shrink:0;
       border:0;
-      border-radius:10px;
+      border-radius:999px;
       padding:7px 12px;
       font:inherit;
       font-size:12px;
       font-weight:700;
       cursor:pointer;
-    }
-    .request-btn:disabled,
-    .inbox-btn:disabled{ opacity:0.5; cursor:default; }
-    .request-btn.accept,
-    .inbox-btn.archive{
-      background:var(--m-ink, #2c2825);
-      color:var(--m-paper, #f8f6f2);
-    }
-    .request-btn.decline,
-    .inbox-btn.delete{
       background:transparent;
-      color:var(--m-danger, #ea000b);
-      border:0.5px solid color-mix(in srgb, var(--m-danger, #ea000b) 35%, transparent);
+      color:var(--m-ink, #2c2825);
+    }
+    .share-draft-cancel:hover{ background:var(--m-surface, #fefdfb); }
+    .conversation-row{
+      position:relative;
+      display:grid;
+      grid-template-columns:1fr auto;
+      align-items:stretch;
+      gap:0;
+    }
+    .conversation-row .conversation{
+      padding-right:40px;
     }
     .inbox-more{
-      position:relative;
+      position:absolute;
+      top:50%;
+      right:6px;
+      transform:translateY(-50%);
+      z-index:2;
       display:flex;
-      justify-content:flex-end;
-      padding:0 10px 6px;
+      align-items:center;
     }
     .inbox-more-btn{
       width:32px;
@@ -946,8 +902,8 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
     }
     .inbox-menu{
       position:absolute;
-      right:10px;
-      top:34px;
+      right:0;
+      top:36px;
       z-index:8;
       min-width:148px;
       padding:6px;
@@ -2093,10 +2049,6 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
         padding-bottom:16px;
       }
       .hubs-dock-hole{ height:var(--hubs-mini-dock-h, 56px); }
-      /* Desktop: … menu for Archive/Delete; swipe chrome unused */
-      .inbox-more{ display:flex; }
-      .swipe-actions{ display:none !important; }
-      .conversation-block.swipe-open .conversation-slide{ transform:none !important; }
     }
     @media (max-width: 899px){
       .wrap{ padding:0; }
@@ -2116,8 +2068,6 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
       .layout.thread-only{ height:100%; }
       .thread{ min-height:0; height:100%; }
       .messages, .message-list{ min-height:0; }
-      /* Mobile: swipe reveal Archive/Delete; hide desktop … row */
-      .inbox-more{ display:none; }
       /* Composer clears hubs dock + bottom tabs when list shown */
       .composer{
         padding-bottom:calc(12px + env(safe-area-inset-bottom));
@@ -2277,10 +2227,25 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
   private readonly REPLY_PREFIX = '__reply__|';
   private reactionsByMessage = new Map<string, { count: number; likedByMe: boolean }>();
 
+  /** Hubs / Feed “Send in message” draft waiting for a chat pick. */
+  pendingShare: {
+    postId: string;
+    kind: MessageShareKind;
+    title?: string | null;
+    bodyText?: string | null;
+    authorName?: string | null;
+    authorId?: string | null;
+    mediaUrl?: string | null;
+    posterUrl?: string | null;
+    mediaType?: string | null;
+    note?: string | null;
+  } | null = null;
+
   constructor(
     private route: ActivatedRoute,
     private router: Router,
     private auth: AuthService,
+    private postsService: PostsService,
     private messagesService: MessagesService,
     private mediaService: MediaService,
     private notificationsService: NotificationsService,
@@ -2335,6 +2300,8 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
       void this.loadMessages(pending.id, false);
     }
 
+    void this.consumeIncomingShareDraft();
+
     this.routeSub = this.route.queryParamMap.subscribe((params) => {
       const convoId = params.get('c');
       const callParam = params.get('call');
@@ -2342,6 +2309,10 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
       const callIdParam = params.get('callId');
       const roomParam = params.get('room');
       const acceptParam = params.get('accept');
+      const sharePost = params.get('sharePost');
+      if (sharePost) {
+        void this.armShareDraftFromParams(sharePost, params.get('shareText'));
+      }
       if (convoId && callParam) {
         this.pendingCallType = callParam === 'video' ? 'video' : 'audio';
         this.pendingCallFrom = fromParam;
@@ -2352,13 +2323,17 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
       }
       if (!convoId) return;
       if (convoId !== this.activeConversationId) {
-        void this.activateConversationById(convoId).then(() => this.maybeShowCallFromParams());
+        void this.activateConversationById(convoId).then(() => {
+          this.maybeShowCallFromParams();
+          void this.flushPendingShareIfReady();
+        });
         return;
       }
       if (!this.messages.length) {
         void this.loadMessages(convoId, false);
       }
       this.maybeShowCallFromParams();
+      void this.flushPendingShareIfReady();
     });
 
     this.pendingSub = this.messagesService.pendingConversation$.subscribe((convo) => {
@@ -2543,17 +2518,7 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
   onConversationRowClick(convo: Conversation): void {
     if (this.inboxMenuId) {
       this.inboxMenuId = null;
-    }
-    if (this.swipeMoved) {
-      this.swipeMoved = false;
-      return;
-    }
-    if (this.swipeOpenId && this.swipeOpenId !== convo.id) {
-      this.swipeOpenId = null;
-    } else if (this.swipeOpenId === convo.id) {
-      this.swipeOpenId = null;
       this.forceUi();
-      return;
     }
     void this.selectConversation(convo, true);
   }
@@ -3653,6 +3618,204 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
     this.maybeShowCallFromParams();
     this.scrollToBottom();
     window.setTimeout(() => this.scrollToBottom(), 80);
+    await this.flushPendingShareIfReady();
+  }
+
+  private readonly SHARE_DRAFT_KEY = 'matterya.share.draft';
+
+  clearPendingShare(): void {
+    this.pendingShare = null;
+    try {
+      sessionStorage.removeItem(this.SHARE_DRAFT_KEY);
+    } catch {
+      // ignore
+    }
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { sharePost: null, shareText: null, shareUrl: null },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
+    this.forceUi();
+  }
+
+  private async consumeIncomingShareDraft(): Promise<void> {
+    let parsed: any = null;
+    try {
+      const raw = sessionStorage.getItem(this.SHARE_DRAFT_KEY);
+      if (raw) parsed = JSON.parse(raw);
+    } catch {
+      parsed = null;
+    }
+    if (!parsed?.postId) return;
+    if (parsed.at && Date.now() - Number(parsed.at) > 30 * 60 * 1000) {
+      try {
+        sessionStorage.removeItem(this.SHARE_DRAFT_KEY);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    await this.armShareDraftFromParams(
+      String(parsed.postId),
+      parsed.text || parsed.note || null,
+      parsed
+    );
+  }
+
+  private async armShareDraftFromParams(
+    postId: string,
+    note?: string | null,
+    seed?: Record<string, unknown> | null
+  ): Promise<void> {
+    const id = String(postId || '').trim();
+    if (!id) return;
+
+    if (this.pendingShare?.postId === id) {
+      if (note) this.pendingShare = { ...this.pendingShare, note: String(note) };
+      this.forceUi();
+      return;
+    }
+
+    let kind: MessageShareKind = 'post';
+    let title: string | null = seed?.['title'] ? String(seed['title']) : null;
+    let bodyText: string | null = seed?.['bodyText'] ? String(seed['bodyText']) : null;
+    let authorName: string | null = seed?.['authorName'] ? String(seed['authorName']) : null;
+    let authorId: string | null = seed?.['authorId'] ? String(seed['authorId']) : null;
+    let mediaUrl: string | null = seed?.['mediaUrl'] ? String(seed['mediaUrl']) : null;
+    let posterUrl: string | null = seed?.['posterUrl'] ? String(seed['posterUrl']) : null;
+    let mediaType: string | null = seed?.['mediaType'] ? String(seed['mediaType']) : null;
+    if (seed?.['kind'] === 'reel' || seed?.['kind'] === 'hub' || seed?.['kind'] === 'post') {
+      kind = seed['kind'] as MessageShareKind;
+    }
+
+    try {
+      const post = await this.postsService.getPostById(id);
+      if (post) {
+        const type = String(post.media_type || '').toLowerCase();
+        const pid = String(post.id || '').toLowerCase();
+        if (this.postsService.isSpark(post) || type === 'reel' || type === 'spark') {
+          kind = 'reel';
+        } else if (
+          type === 'video' ||
+          pid.startsWith('hub_') ||
+          pid.startsWith('ia_') ||
+          (post as any).external_ref_type === 'hub'
+        ) {
+          kind = 'hub';
+        } else {
+          kind = 'post';
+        }
+        title = title || String(post.title || '').trim() || null;
+        bodyText = bodyText || String(post.body || '').trim() || null;
+        authorName =
+          authorName ||
+          String(post.author?.display_name || post.author?.username || '').trim() ||
+          null;
+        authorId = authorId || String(post.author_id || post.author?.user_id || '').trim() || null;
+        mediaUrl = mediaUrl || String(post.media_url || '').trim() || null;
+        posterUrl =
+          posterUrl ||
+          String(post.thumb_url || (post as any).poster_url || '').trim() ||
+          null;
+        mediaType = mediaType || String(post.media_type || '').trim() || null;
+      }
+    } catch {
+      // keep seed fields
+    }
+
+    this.pendingShare = {
+      postId: id,
+      kind,
+      title,
+      bodyText,
+      authorName,
+      authorId,
+      mediaUrl,
+      posterUrl,
+      mediaType,
+      note: note ? String(note) : null,
+    };
+    this.forceUi();
+  }
+
+  private async flushPendingShareIfReady(): Promise<void> {
+    if (!this.pendingShare || !this.activeConversationId || !this.meId) return;
+    if (this.messageBusy) return;
+
+    const draft = this.pendingShare;
+    this.pendingShare = null;
+    try {
+      sessionStorage.removeItem(this.SHARE_DRAFT_KEY);
+    } catch {
+      // ignore
+    }
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: {
+        c: this.activeConversationId,
+        sharePost: null,
+        shareText: null,
+        shareUrl: null,
+      },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
+
+    const body = buildShareBody({
+      kind: draft.kind,
+      postId: draft.postId,
+      title: draft.title,
+      bodyText: draft.bodyText,
+      authorName: draft.authorName,
+      authorId: draft.authorId,
+      mediaUrl: draft.mediaUrl,
+      posterUrl: draft.posterUrl,
+      mediaType: draft.mediaType,
+      note: draft.note,
+    });
+
+    const conversationId = this.activeConversationId;
+    const pendingId = `pending-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const optimistic: Message = {
+      id: pendingId,
+      conversation_id: conversationId,
+      sender_id: this.meId,
+      body,
+      media_type: null,
+      media_path: null,
+      media_url: null,
+      media_name: null,
+      media_mime: null,
+      media_size: null,
+      created_at: new Date().toISOString(),
+      sender: null,
+    };
+
+    this.messageBusy = true;
+    this.messages = [...this.messages, optimistic];
+    this.bumpConversation(optimistic);
+    this.forceUi();
+    this.scrollToBottom();
+
+    try {
+      const sent = await this.messagesService.sendMessage(conversationId, body);
+      if (this.destroyed) return;
+      if (this.activeConversationId === conversationId) {
+        const withoutPending = this.messages.filter((msg) => msg.id !== pendingId);
+        this.messages = this.mergeMessages(conversationId, withoutPending, [sent], 200);
+        this.bumpConversation(sent);
+        this.scrollToBottom();
+      }
+      this.showInboxFeedback('Shared');
+    } catch (e: any) {
+      this.messages = this.messages.filter((msg) => msg.id !== pendingId);
+      this.pendingShare = draft;
+      this.messageError = e?.message ?? 'Could not send shared content.';
+    } finally {
+      this.messageBusy = false;
+      this.forceUi();
+    }
   }
 
   private async activateConversationById(convoId: string): Promise<void> {

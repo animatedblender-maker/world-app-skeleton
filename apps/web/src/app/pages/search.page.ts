@@ -20,8 +20,9 @@ import { BottomTabsComponent } from '../components/bottom-tabs.component';
 import { VerifiedBadgeComponent } from '../components/verified-badge.component';
 import { SUPABASE_URL } from '../config/supabase.config';
 import type { CountryPost, PostComment, PostLike } from '../core/models/post.model';
-import { isAdultPost } from '../core/utils/content-sanitize';
+import { displayText, isAdultPost } from '../core/utils/content-sanitize';
 import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util';
+import { HubsPlaybackService } from '../hubs/hubs-playback.service';
 
 type SearchScope = 'top' | 'people' | 'content';
 
@@ -1349,7 +1350,8 @@ export class SearchPageComponent implements OnInit, OnDestroy {
     private postsService: PostsService,
     private profiles: ProfileService,
     private followService: FollowService,
-    private fakeData: FakeDataService
+    private fakeData: FakeDataService,
+    private hubsPlayback: HubsPlaybackService
   ) {}
 
   async ngOnInit(): Promise<void> {
@@ -1673,9 +1675,9 @@ export class SearchPageComponent implements OnInit, OnDestroy {
   /** Body when present; headline only when body empty — never both. */
   postCaptionText(post: CountryPost): string {
     if (!post) return '';
-    const body = String(post.body || '').trim();
+    const body = displayText(post.body);
     if (body) return body;
-    return String(post.title || '').trim();
+    return displayText(post.title);
   }
 
   postMediaUrls(post: CountryPost): string[] {
@@ -1775,6 +1777,12 @@ export class SearchPageComponent implements OnInit, OnDestroy {
     if (this.postIsReel(post)) {
       this.openReels(post);
       return;
+    }
+    // Pause Hubs mini so Search never dual-plays.
+    try {
+      this.hubsPlayback.setPlaying(false);
+    } catch {
+      // hubs service optional at boot
     }
     this.playingSearchPostId = post.id;
     this.playingSearchMediaIdx = Math.max(0, mediaIdx | 0);
@@ -2119,8 +2127,8 @@ export class SearchPageComponent implements OnInit, OnDestroy {
     event?.stopPropagation?.();
     if (!post?.id) return;
     const targetId = post.shared_post_id || post.id;
-    void this.router.navigate(['/anonymous'], {
-      queryParams: { post: targetId, tab: 'posts', panel: null },
+    void this.router.navigate(['/post', targetId], {
+      state: { post, seedPost: post },
     });
   }
 

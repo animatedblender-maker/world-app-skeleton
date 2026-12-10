@@ -134,3 +134,50 @@ function decodeBase64(value: string): string {
     }
   }
 }
+
+function encodeBase64(value: string): string {
+  try {
+    return btoa(unescape(encodeURIComponent(value)));
+  } catch {
+    try {
+      return btoa(value);
+    } catch {
+      return '';
+    }
+  }
+}
+
+/** Build iOS-compatible `__share__|…||note` body for chat. */
+export function buildShareBody(input: {
+  kind?: MessageShareKind;
+  postId: string;
+  title?: string | null;
+  bodyText?: string | null;
+  authorName?: string | null;
+  authorId?: string | null;
+  mediaUrl?: string | null;
+  posterUrl?: string | null;
+  mediaType?: string | null;
+  note?: string | null;
+}): string {
+  const kind: MessageShareKind = input.kind || 'post';
+  const parts: string[] = ['v=1', `kind=${kind}`, `id=${input.postId}`];
+  const title = String(input.title || '').trim();
+  const bodyText = String(input.bodyText || '').trim();
+  const author = String(input.authorName || '').trim();
+  const authorId = String(input.authorId || '').trim();
+  const media = String(input.mediaUrl || '').trim();
+  const poster = String(input.posterUrl || '').trim();
+  const mediaType = String(input.mediaType || '').trim();
+
+  if (title) parts.push(`title=${encodeBase64(title.slice(0, 180))}`);
+  if (bodyText) parts.push(`body=${encodeBase64(bodyText.slice(0, 280))}`);
+  if (author) parts.push(`author=${encodeBase64(author.slice(0, 80))}`);
+  if (authorId) parts.push(`authorId=${authorId}`);
+  if (media && !media.startsWith('{')) parts.push(`media=${encodeBase64(media)}`);
+  if (poster && !poster.startsWith('{')) parts.push(`poster=${encodeBase64(poster)}`);
+  if (mediaType) parts.push(`type=${mediaType}`);
+
+  const note = String(input.note || '').trim();
+  return `${SHARE_PREFIX}${parts.join('|')}||${note}`;
+}

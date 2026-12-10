@@ -675,6 +675,18 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     this.peekReturnBookmark();
     // Fire-and-forget so a hung network never blocks bootstrap forever.
     void this.refresh().then(() => this.restoreFeedPlace());
+    // Hubs “Repost with quote” lands on Feed with a draft — open composer.
+    try {
+      const quote = sessionStorage.getItem('matterya.share.quote');
+      const compose = new URLSearchParams(window.location.search).get('compose');
+      if (quote || compose === 'post') {
+        window.setTimeout(() => {
+          window.dispatchEvent(new CustomEvent('matterya:open-post-composer'));
+        }, 120);
+      }
+    } catch {
+      // ignore
+    }
     this.hubsSub = this.hubsPlayback.changes$.subscribe((s) => {
       if (s.post) {
         this.mediaSession.claimHubs(s.post.id);
@@ -1640,6 +1652,16 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   }
 
   openCreate(): void {
+    // Prefer Post composer when a quote draft is waiting (Hubs Repost).
+    try {
+      const raw = sessionStorage.getItem('matterya.share.quote');
+      if (raw) {
+        window.dispatchEvent(new CustomEvent('matterya:open-post-composer'));
+        return;
+      }
+    } catch {
+      // ignore
+    }
     // Same create sheet as bottom-tabs (Post | Hubs video) — iOS CreateMenuSheet.
     try {
       window.dispatchEvent(new CustomEvent('matterya:open-create'));

@@ -2253,14 +2253,33 @@ export class HubsWatchPageComponent implements OnInit, OnDestroy {
     if (!this.post) return;
     const url = this.shareUrl;
     const text = this.shareText;
+    const p = this.post;
+    const title = this.catalog.displayHeadline(p);
+    const mediaUrl = this.catalog.mediaUrl(p) || this.mediaSrc || p.media_url || null;
+    const posterUrl =
+      this.catalog.posterUrl(p) || this.poster || p.thumb_url || null;
+    const mediaType = String(p.media_type || 'video').toLowerCase() || 'video';
+    const kind =
+      this.posts.isSpark(p) || mediaType === 'reel' || mediaType === 'spark'
+        ? 'reel'
+        : 'hub';
     // Leave a draft for Messages to pick up even if query params are ignored
     try {
       sessionStorage.setItem(
         'matterya.share.draft',
         JSON.stringify({
-          postId: this.post.id,
+          postId: p.id,
+          kind,
+          title,
+          bodyText: p.body || null,
+          authorName: p.author?.display_name || p.author?.username || null,
+          authorId: p.author_id || p.author?.user_id || null,
+          mediaUrl,
+          posterUrl,
+          mediaType,
           url,
           text,
+          note: text || null,
           at: Date.now(),
         })
       );
@@ -2269,8 +2288,8 @@ export class HubsWatchPageComponent implements OnInit, OnDestroy {
     }
     this.closeShare();
     void this.router.navigate(['/messages'], {
-      queryParams: { shareUrl: url, shareText: text, sharePost: this.post.id },
-      state: { sharePostId: this.post.id, shareUrl: url, shareText: text },
+      queryParams: { shareUrl: url, shareText: text, sharePost: p.id },
+      state: { sharePostId: p.id, shareUrl: url, shareText: text },
     });
   }
 
@@ -2297,10 +2316,15 @@ export class HubsWatchPageComponent implements OnInit, OnDestroy {
       // ignore
     }
     this.closeShare();
-    void this.router.navigate(['/feed'], {
+    void this.router.navigate(['/'], {
       queryParams: { compose: 'post', quote: quoteId },
       state: { quotedSharePostID: quoteId },
     });
+    if (typeof window !== 'undefined') {
+      window.setTimeout(() => {
+        window.dispatchEvent(new CustomEvent('matterya:open-post-composer'));
+      }, 80);
+    }
   }
 
   async toggleFollow(): Promise<void> {

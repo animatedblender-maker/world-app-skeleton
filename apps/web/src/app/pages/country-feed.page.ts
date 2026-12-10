@@ -437,7 +437,11 @@ export class CountryFeedPageComponent implements OnInit {
   }
 
   backToGlobe(): void {
-    void this.router.navigate(['/anonymous']);
+    if (window.history.length > 1) {
+      window.history.back();
+      return;
+    }
+    void this.router.navigateByUrl('/');
   }
 
   openSparks(): void {
@@ -446,7 +450,8 @@ export class CountryFeedPageComponent implements OnInit {
   }
 
   openComposer(): void {
-    void this.router.navigate(['/country', this.countryCode]);
+    // Open global Create → Post sheet (wired on bottom-tabs).
+    window.dispatchEvent(new CustomEvent('matterya:open-post-composer'));
   }
 
   openNews(item: ExternalNewsItem): void {

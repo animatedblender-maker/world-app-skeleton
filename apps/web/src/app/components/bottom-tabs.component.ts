@@ -15,13 +15,14 @@ import { LocationService } from '../core/services/location.service';
 import { NotificationsService } from '../core/services/notifications.service';
 import { ProfileService } from '../core/services/profile.service';
 import { resolveAvatarUrl } from '../core/utils/media-url.util';
+import { PostComposerModalComponent } from './post-composer.modal';
 
 type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
 
 @Component({
   selector: 'app-bottom-tabs',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, PostComposerModalComponent],
   host: {
     '[class.hidden]': 'tabsHidden',
   },
@@ -175,6 +176,11 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
         <span class="create-row-sub">Long-form on Matterya Hubs</span>
       </button>
     </div>
+
+    <app-post-composer-modal
+      [open]="postComposerOpen"
+      (openChange)="onPostComposerOpenChange($event)"
+    ></app-post-composer-modal>
   `,
   styles: [
     `
@@ -584,6 +590,7 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
   createMenuOpen = false;
   /** Desktop popover top (px); ignored on mobile bottom sheet. */
   createMenuTop: number | null = null;
+  postComposerOpen = false;
   avatarUrl: string | null = null;
   avatarInitials = 'ME';
 
@@ -596,6 +603,10 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
   private openCreateHandler = () => {
     if (!this.createMenuOpen) this.toggleCreateMenu();
   };
+  private openPostComposerHandler = () => {
+    void this.openPostComposer();
+  };
+  @ViewChild(PostComposerModalComponent) postComposer?: PostComposerModalComponent;
 
   constructor(
     private router: Router,
@@ -634,6 +645,7 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
     window.addEventListener('scroll', this.scrollHandler, true);
     window.addEventListener('resize', this.resizeHandler);
     window.addEventListener('matterya:open-create', this.openCreateHandler);
+    window.addEventListener('matterya:open-post-composer', this.openPostComposerHandler);
   }
 
   ngOnDestroy(): void {
@@ -645,6 +657,7 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
     window.removeEventListener('scroll', this.scrollHandler, true);
     window.removeEventListener('resize', this.resizeHandler);
     window.removeEventListener('matterya:open-create', this.openCreateHandler);
+    window.removeEventListener('matterya:open-post-composer', this.openPostComposerHandler);
   }
 
   goFeed(): void {
@@ -710,17 +723,29 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
 
   create(kind: 'post' | 'video'): void {
     this.createMenuOpen = false;
-    const cached = this.location.getCachedLocation();
-    const code = cached?.countryCode?.trim().toUpperCase();
+    this.createMenuTop = null;
     if (kind === 'video') {
-      void this.router.navigate(['/hubs']);
+      // Hubs long-form publish still lives on Hubs until upload sheet is ported.
+      void this.router.navigate(['/hubs'], { queryParams: { compose: 'video' } });
       return;
     }
-    if (code) {
-      void this.router.navigate(['/country', code]);
-      return;
-    }
-    void this.router.navigate(['/feed']);
+    void this.openPostComposer();
+  }
+
+  async openPostComposer(): Promise<void> {
+    this.createMenuOpen = false;
+    this.createMenuTop = null;
+    this.postComposerOpen = true;
+    this.paint();
+    // Wait a tick so *ngIf mounts the modal, then prepare profile/country.
+    await Promise.resolve();
+    await this.postComposer?.prepare();
+    this.paint();
+  }
+
+  onPostComposerOpenChange(open: boolean): void {
+    this.postComposerOpen = open;
+    this.paint();
   }
 
   onAvatarError(): void {

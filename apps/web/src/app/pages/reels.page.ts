@@ -29,6 +29,7 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
 
 const SPARKS_VIEWED_KEY = 'matterya.sparks.viewed.v1';
 import { CountryPost, PostComment } from '../core/models/post.model';
+import { displayText } from '../core/utils/content-sanitize';
 import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util';
 
 /** iOS FeedFeedbackStore — suppress Not interested / Hide across Sparks session. */
@@ -1604,18 +1605,29 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     const url = `${window.location.origin}/post/${post.id}`;
     const title = post.title || this.captionFor(post) || 'Matterya Spark';
     try {
-      if (navigator.share) {
-        await navigator.share({ title, url });
-        return;
-      }
-    } catch {
-      // fall through to clipboard
-    }
-    try {
-      await navigator.clipboard.writeText(url);
+      sessionStorage.setItem(
+        'matterya.share.draft',
+        JSON.stringify({
+          postId: post.id,
+          kind: 'reel',
+          title,
+          bodyText: post.body || null,
+          authorName: post.author?.display_name || post.author?.username || null,
+          authorId: post.author_id || post.author?.user_id || null,
+          mediaUrl: post.media_url || null,
+          posterUrl: post.thumb_url || null,
+          mediaType: post.media_type || 'reel',
+          url,
+          text: title,
+          at: Date.now(),
+        })
+      );
     } catch {
       // ignore
     }
+    void this.router.navigate(['/messages'], {
+      queryParams: { sharePost: post.id, shareText: title, shareUrl: url },
+    });
   }
 
   displayName(post: CountryPost): string {
@@ -1641,11 +1653,12 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
   }
 
   captionFor(post: CountryPost): string {
-    return String(post.media_caption || post.body || post.title || '')
-      .split('\n')
-      .filter((line) => !line.trim().startsWith('__story__|'))
-      .join('\n')
-      .trim();
+    return (
+      displayText(post.media_caption) ||
+      displayText(post.body) ||
+      displayText(post.title) ||
+      ''
+    );
   }
 
   posterFor(post: CountryPost): string | null {

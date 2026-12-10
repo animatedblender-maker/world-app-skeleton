@@ -56,6 +56,95 @@ export function isAdultPost(post: {
   );
 }
 
+/**
+ * iOS ContentSanitizer.stripInternalMarkers + rebrand — never paint raw protocol
+ * stamps (`__hub_origin__|sid=…`, `__spark__|…`, etc.) in feed / search / sparks.
+ */
+export function stripInternalMarkers(value: string | null | undefined): string {
+  const raw = String(value ?? '');
+  if (!raw) return '';
+
+  const markerPrefixes = [
+    '__story__|',
+    '__hub_channel__|',
+    '__hub_channel__',
+    '__hub_origin__|',
+    '__hub_origin__',
+    '__spark_share__|',
+    '__spark__|',
+    '__reel__|',
+    '__hub__|',
+  ];
+
+  const fakeShareCaptions = new Set([
+    'this one 🔥',
+    'need this on loop',
+    'sending this to everyone',
+    'no notes',
+    'how is this real',
+    'ok wait',
+    'the audio though',
+    "i'm obsessed",
+    'more of this please',
+    'mood',
+    'saw this and had to share',
+    'too good',
+    'watch till the end',
+    '😂😂😂',
+    '//',
+  ]);
+
+  const kept = raw.split(/\r?\n/).flatMap((rawLine) => {
+    let line = rawLine.trim();
+    if (!line) return [];
+
+    for (const prefix of markerPrefixes) {
+      if (!line.startsWith(prefix)) continue;
+      line = line.slice(prefix.length).trim();
+      if (!line || isControlFieldLine(line)) return [];
+      break;
+    }
+
+    if (!line) return [];
+    if (line.startsWith('__') && line.includes('|')) return [];
+    if (isControlFieldLine(line)) return [];
+    if (/__hub_origin__\|/i.test(line) || /__spark_share__\|/i.test(line)) return [];
+    if (fakeShareCaptions.has(line.toLowerCase())) return [];
+    return [line];
+  });
+
+  return kept.join('\n');
+}
+
+/** True for internal stamp payloads like `sid=uuid|aid=…|an=Name`. */
+export function isControlFieldLine(line: string): boolean {
+  const trimmed = String(line || '').trim();
+  if (!trimmed) return false;
+  if (/^sid\s*=/i.test(trimmed)) return true;
+  if (/^(aid|an|au)\s*=/i.test(trimmed)) return true;
+  const parts = trimmed.split('|').map((p) => p.trim()).filter(Boolean);
+  if (!parts.length) return false;
+  const controlKeys = new Set(['sid', 'aid', 'an', 'au', 'cid', 'oid', 'uid']);
+  let controlCount = 0;
+  let otherCount = 0;
+  for (const part of parts) {
+    const eq = part.indexOf('=');
+    if (eq < 0) {
+      otherCount += 1;
+      continue;
+    }
+    const key = part.slice(0, eq).trim().toLowerCase();
+    if (controlKeys.has(key)) controlCount += 1;
+    else otherCount += 1;
+  }
+  return controlCount >= 1 && otherCount === 0;
+}
+
+/** Caption-safe display: strip markers then competitor rebrand. */
+export function displayText(value: string | null | undefined): string {
+  return rebrandCompetitorNames(stripInternalMarkers(value)).trim();
+}
+
 /** Escape HTML entities so user text is safe before injecting markup. */
 export function escapeHtml(value: string | null | undefined): string {
   return String(value ?? '')
