@@ -3,6 +3,7 @@ import type { CountryPost } from '../core/models/post.model';
 import { PostsService } from '../core/services/posts.service';
 import { SurfacePageService } from '../core/services/surface-page.service';
 import { rebrandCompetitorNames } from '../core/utils/content-sanitize';
+import { resolveMediaUrl } from '../core/utils/media-url.util';
 import { HubsSeedService } from './hubs-seed.service';
 
 export type HubsHomeFilter =
@@ -746,14 +747,99 @@ export class HubsCatalogService {
   /**
    * Shelf / mini / list poster only (09 media session).
    * Never returns a playable video URL — shelves stay image-only while scrolling.
+   * Synthesizes YouTube hqdefault when LongForm paths embed a video id.
    */
   posterUrl(post: CountryPost | null | undefined): string | null {
     if (!post) return null;
-    const t = String(post.thumb_url || '').trim();
-    if (!t) return null;
-    if (t.startsWith('{') || t.startsWith('[')) return null;
-    if (/\.(mp4|webm|m3u8|mov)(\?|$)/i.test(t)) return null;
-    return t;
+    const candidates: string[] = [];
+    const rawThumb = String(post.thumb_url || '').trim();
+    if (rawThumb) {
+      if (rawThumb.startsWith('{') || rawThumb.startsWith('[')) {
+        try {
+          const parsed = JSON.parse(rawThumb) as any;
+          if (parsed?.thumb_url) candidates.push(String(parsed.thumb_url));
+          if (parsed?.url) candidates.push(String(parsed.url));
+          if (Array.isArray(parsed?.urls) && parsed.urls[0]) {
+            candidates.push(String(parsed.urls[0]));
+          }
+        } catch {
+          // ignore bad JSON thumb
+        }
+      } else {
+        candidates.push(rawThumb);
+      }
+    }
+
+    const media = this.mediaUrl(post);
+    const mediaRaw = String(post.media_url || '');
+    const yt = this.youtubeIdFrom(
+      rawThumb,
+      media,
+      mediaRaw,
+      String(post.external_ref_id || ''),
+      String(post.id || '')
+    );
+    if (yt) {
+      candidates.push(`https://i.ytimg.com/vi/${yt}/hqdefault.jpg`);
+    }
+
+    for (const c of candidates) {
+      const resolved = (resolveMediaUrl(c) || c).trim();
+      if (!resolved) continue;
+      if (resolved.startsWith('{') || resolved.startsWith('[')) continue;
+      if (/\.(mp4|webm|m3u8|mov)(\?|$)/i.test(resolved)) continue;
+      if (/\/download\//i.test(resolved)) continue;
+      return resolved;
+    }
+    return null;
+  }
+
+  /** Next poster when an <img> errors (mqdefault / sddefault). */
+  posterFallback(
+    post: CountryPost | null | undefined,
+    failedSrc: string | null | undefined
+  ): string | null {
+    if (!post) return null;
+    const failed = String(failedSrc || '').trim();
+    const yt = this.youtubeIdFrom(
+      String(post.thumb_url || ''),
+      this.mediaUrl(post),
+      String(post.media_url || ''),
+      failed
+    );
+    if (!yt) return null;
+    for (const u of [
+      `https://i.ytimg.com/vi/${yt}/mqdefault.jpg`,
+      `https://i.ytimg.com/vi/${yt}/sddefault.jpg`,
+      `https://i.ytimg.com/vi/${yt}/hqdefault.jpg`,
+    ]) {
+      if (u !== failed) return u;
+    }
+    return null;
+  }
+
+  /** Pull a YouTube id from thumb/media/R2 LongForm paths. */
+  youtubeIdFrom(...sources: Array<string | null | undefined>): string | null {
+    for (const src of sources) {
+      const s = String(src || '');
+      if (!s) continue;
+      let m = s.match(/ytimg\.com\/vi\/([a-zA-Z0-9_-]{11})\b/i);
+      if (m?.[1]) return m[1];
+      m = s.match(/[?&]v=([a-zA-Z0-9_-]{11})\b/);
+      if (m?.[1]) return m[1];
+      m = s.match(/youtu\.be\/([a-zA-Z0-9_-]{11})\b/i);
+      if (m?.[1]) return m[1];
+      m = s.match(
+        /\/([a-zA-Z0-9_-]{11})\/(?:video\.mp4|hqdefault|mqdefault|maxresdefault|sddefault|poster)(?:\b|\.|$)/i
+      );
+      if (m?.[1]) return m[1];
+      // JSON r2_key / source_id: Country/VIDEOID
+      m = s.match(/"source_id"\s*:\s*"[^"]*?\/([a-zA-Z0-9_-]{11})"/);
+      if (m?.[1]) return m[1];
+      m = s.match(/"r2_key"\s*:\s*"[^"]*?\/([a-zA-Z0-9_-]{11})\//);
+      if (m?.[1]) return m[1];
+    }
+    return null;
   }
 
   /** Parent vibe slug for Netflix shelves (mirrors iOS parentHubSlug). */

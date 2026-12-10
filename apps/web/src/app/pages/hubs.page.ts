@@ -65,7 +65,14 @@ type HubsRail = {
           <!-- Netflix hero -->
           <section class="hero" *ngIf="heroPost as hero" (click)="openVideo(hero)">
             <div class="hero-media">
-              <img *ngIf="thumb(hero)" [src]="thumb(hero)" alt="" />
+              <img
+                *ngIf="thumb(hero)"
+                [src]="thumb(hero)"
+                alt=""
+                referrerpolicy="no-referrer"
+                loading="lazy"
+                (error)="onThumbError($event, hero)"
+              />
               <div class="hero-scrim"></div>
               <div class="hero-copy">
                 <div class="hero-kicker">{{ catalog.mindModel ? 'For you' : "People's cinema" }}</div>
@@ -91,7 +98,14 @@ type HubsRail = {
                 (click)="openVideo(p)"
               >
                 <div class="rail-thumb">
-                  <img *ngIf="thumb(p)" [src]="thumb(p)" alt="" />
+                  <img
+                  *ngIf="thumb(p)"
+                  [src]="thumb(p)"
+                  alt=""
+                  referrerpolicy="no-referrer"
+                  loading="lazy"
+                  (error)="onThumbError($event, p)"
+                />
                 </div>
                 <div class="rail-title">{{ catalog.displayHeadline(p) }}</div>
                 <div class="progress"><span [style.width.%]="progressPercent(p)"></span></div>
@@ -110,7 +124,14 @@ type HubsRail = {
                 (click)="openVideo(p)"
               >
                 <div class="rail-thumb">
-                  <img *ngIf="thumb(p)" [src]="thumb(p)" alt="" />
+                  <img
+                  *ngIf="thumb(p)"
+                  [src]="thumb(p)"
+                  alt=""
+                  referrerpolicy="no-referrer"
+                  loading="lazy"
+                  (error)="onThumbError($event, p)"
+                />
                 </div>
                 <div class="rail-title">{{ catalog.displayHeadline(p) }}</div>
               </button>
@@ -128,7 +149,14 @@ type HubsRail = {
                 (click)="openVideo(p)"
               >
                 <div class="rail-thumb">
-                  <img *ngIf="thumb(p)" [src]="thumb(p)" alt="" />
+                  <img
+                  *ngIf="thumb(p)"
+                  [src]="thumb(p)"
+                  alt=""
+                  referrerpolicy="no-referrer"
+                  loading="lazy"
+                  (error)="onThumbError($event, p)"
+                />
                 </div>
                 <div class="rail-title">{{ catalog.displayHeadline(p) }}</div>
               </button>
@@ -160,7 +188,14 @@ type HubsRail = {
                 (click)="openVideo(p)"
               >
                 <div class="rail-thumb">
-                  <img *ngIf="thumb(p)" [src]="thumb(p)" alt="" />
+                  <img
+                  *ngIf="thumb(p)"
+                  [src]="thumb(p)"
+                  alt=""
+                  referrerpolicy="no-referrer"
+                  loading="lazy"
+                  (error)="onThumbError($event, p)"
+                />
                 </div>
                 <div class="rail-title">{{ catalog.displayHeadline(p) }}</div>
               </button>
@@ -178,7 +213,14 @@ type HubsRail = {
                 (click)="openVideo(p)"
               >
                 <div class="rail-thumb">
-                  <img *ngIf="thumb(p)" [src]="thumb(p)" alt="" />
+                  <img
+                  *ngIf="thumb(p)"
+                  [src]="thumb(p)"
+                  alt=""
+                  referrerpolicy="no-referrer"
+                  loading="lazy"
+                  (error)="onThumbError($event, p)"
+                />
                 </div>
                 <div class="rail-title">{{ catalog.displayHeadline(p) }}</div>
               </button>
@@ -196,7 +238,14 @@ type HubsRail = {
                 (click)="openVideo(p)"
               >
                 <div class="rail-thumb">
-                  <img *ngIf="thumb(p)" [src]="thumb(p)" alt="" />
+                  <img
+                  *ngIf="thumb(p)"
+                  [src]="thumb(p)"
+                  alt=""
+                  referrerpolicy="no-referrer"
+                  loading="lazy"
+                  (error)="onThumbError($event, p)"
+                />
                 </div>
                 <div class="rail-title">{{ catalog.displayHeadline(p) }}</div>
               </button>
@@ -229,7 +278,14 @@ type HubsRail = {
             *ngFor="let p of libraryVideos; trackBy: trackById"
             (click)="openSpark(p)"
           >
-            <img *ngIf="thumb(p)" [src]="thumb(p)" alt="" />
+            <img
+                  *ngIf="thumb(p)"
+                  [src]="thumb(p)"
+                  alt=""
+                  referrerpolicy="no-referrer"
+                  loading="lazy"
+                  (error)="onThumbError($event, p)"
+                />
           </button>
         </div>
         <div class="hubs-video-grid" *ngIf="librarySection !== 'reels'">
@@ -1260,6 +1316,17 @@ export class HubsPageComponent implements OnInit {
   thumb(post: CountryPost): string | null {
     const t = this.catalog.posterUrl(post);
     return t ? resolveMediaUrl(t) || t : null;
+  }
+
+  onThumbError(event: Event, post: CountryPost): void {
+    const img = event.target as HTMLImageElement | null;
+    if (!img) return;
+    const next = this.catalog.posterFallback(post, img.currentSrc || img.src);
+    if (next && next !== img.src) {
+      img.src = next;
+      return;
+    }
+    img.style.visibility = 'hidden';
   }
 
   avatar(channel: HubsChannel): string | null {

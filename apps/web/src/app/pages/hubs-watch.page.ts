@@ -298,7 +298,14 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
               (click)="openRelated(r)"
             >
               <div class="r-thumb">
-                <img *ngIf="thumbOf(r)" [src]="thumbOf(r)" alt="" />
+                <img
+                  *ngIf="thumbOf(r)"
+                  [src]="thumbOf(r)"
+                  alt=""
+                  referrerpolicy="no-referrer"
+                  loading="lazy"
+                  (error)="onThumbError($event, r)"
+                />
               </div>
               <div class="r-meta">
                 <div class="r-title">{{ catalog.displayHeadline(r) }}</div>
@@ -428,17 +435,17 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
         padding: 0 14px 16px;
       }
       /*
-       * Compact 16:9 stage — not half-screen. Video cover-fills so no black bars.
+       * Mobile watch stage — 16:9. Desktop overrides to YouTube-scale theater.
        */
       .player-stage {
         position: relative;
         width: calc(100% - 24px);
         max-width: none;
         margin: 10px auto 0;
-        background: transparent;
+        background: #0a0908;
         aspect-ratio: 16 / 9;
         height: auto;
-        max-height: min(42vh, 100%);
+        max-height: min(48vh, 100%);
         touch-action: pan-y;
         will-change: transform;
         overflow: hidden;
@@ -486,14 +493,14 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
         max-height: none !important;
         background: var(--m-ink, #2c2825) !important;
       }
-      /* Full-bleed cover: no letterbox bars top/bottom */
+      /* Stage fill; YouTube-style contain so film is never cropped */
       :host ::ng-deep .hubs-watch-player,
       :host ::ng-deep .hubs-watch-player .video-shell {
         position: absolute !important;
         inset: 0 !important;
         width: 100% !important;
         height: 100% !important;
-        background: transparent !important;
+        background: #0a0908 !important;
       }
       :host ::ng-deep .hubs-watch-player video {
         position: absolute !important;
@@ -501,9 +508,9 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
         width: 100% !important;
         height: 100% !important;
         max-height: none !important;
-        object-fit: cover !important;
+        object-fit: contain !important;
         object-position: center center !important;
-        background: transparent !important;
+        background: #0a0908 !important;
       }
       :host ::ng-deep .hubs-watch-player .video-overlay {
         display: none !important;
@@ -531,9 +538,8 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
         margin: 0;
       }
       /*
-       * Desktop full-bleed watch:
-       * Player is 3/4 size (width + height); the freed quarter goes to
-       * More on Hubs (right) and meta/comments (below). No side gaps.
+       * Desktop watch ≈ YouTube watch (Matterya paper/ink):
+       * Large width-driven 16:9 player · related rail ~402px · meta under film.
        */
       @media (min-width: 900px) {
         :host {
@@ -544,23 +550,20 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           max-height: none;
           overflow: visible;
           --watch-gap: 24px;
-          --watch-pad-x: var(--m-page-padding, 16px);
-          --watch-pad-y: 16px;
+          --watch-pad-x: var(--m-page-padding, 20px);
+          --watch-pad-y: 20px;
           --watch-sticky-top: 0px;
-          /*
-           * Theater + related rail (YouTube-web proportions).
-           * Expanded Matterya menu fills left; related ~402px class.
-           */
-          --watch-side: clamp(320px, 28vw, 402px);
-          --watch-player-max-h: min(56vh, 640px);
-          --watch-title: 22px;
-          --watch-body: 15px;
-          --watch-meta: 14px;
-          --watch-comment: 15px;
+          --watch-side: clamp(340px, 26vw, 402px);
+          /* Width-first theater — YouTube scale, soft cap on ultrawide */
+          --watch-player-max-h: min(78vh, 810px);
+          --watch-title: 20px;
+          --watch-body: 14px;
+          --watch-meta: 13px;
+          --watch-comment: 14px;
           --watch-comment-name: 13px;
           --watch-related-title: 14px;
           --watch-related-sub: 12px;
-          --watch-thumb: clamp(160px, 12vw, 200px);
+          --watch-thumb: clamp(168px, 11vw, 168px);
         }
         .watch-shell {
           height: auto;
@@ -573,13 +576,13 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           overflow: visible;
           display: block;
           box-sizing: border-box;
-          background: var(--m-canvas-muted, #f2f0ec);
+          background: var(--m-paper, #f8f6f2);
         }
         .watch-layout {
           height: auto;
           min-height: 0;
           width: 100%;
-          max-width: var(--m-content-max-xl, 1320px);
+          max-width: min(1800px, 100%);
           margin: 0 auto;
           display: grid;
           grid-template-columns: minmax(0, 1fr) var(--watch-side);
@@ -602,8 +605,8 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           container-name: watch-primary;
         }
         .player-stage {
-          position: sticky;
-          top: var(--watch-sticky-top);
+          position: relative;
+          top: auto;
           z-index: 6;
           width: 100%;
           max-width: none;
@@ -611,10 +614,11 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           aspect-ratio: 16 / 9;
           height: auto;
           max-height: var(--watch-player-max-h);
-          min-height: 200px;
-          border-radius: 14px;
-          box-shadow: 0 10px 28px rgba(44, 40, 37, 0.14);
-          background: var(--m-ink, #2c2825);
+          min-height: 280px;
+          border-radius: 12px;
+          box-shadow: 0 12px 32px rgba(44, 40, 37, 0.16);
+          background: #0a0908;
+          overflow: hidden;
         }
         .watch-meta {
           /* Larger block under the shorter player — title, actions, comments */
@@ -677,13 +681,14 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
         .section-title {
           padding-top: 0;
           margin-bottom: 12px;
-          font-size: 18px;
+          font-size: 16px;
           font-weight: 700;
           position: sticky;
           top: 0;
-          background: var(--m-canvas-muted, #f2f0ec);
+          background: var(--m-paper, #f8f6f2);
           z-index: 2;
           padding-bottom: 8px;
+          color: var(--m-ink, #2c2825);
         }
         .title {
           font-size: var(--watch-title);
@@ -752,27 +757,38 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
         .related-row {
           display: flex;
           align-items: flex-start;
-          padding: 10px;
-          gap: 12px;
-          border-radius: 14px;
-          background: var(--m-surface, #fefdfb);
-          border: 0.5px solid var(--m-border, #ddd8d1);
-          box-shadow: 0 2px 8px rgba(44, 40, 37, 0.04);
-          margin-bottom: 10px;
+          padding: 0 0 8px;
+          gap: 10px;
+          border-radius: 0;
+          background: transparent;
+          border: 0;
+          box-shadow: none;
+          margin-bottom: 8px;
           width: 100%;
+          text-align: left;
+          cursor: pointer;
+          color: inherit;
         }
         .related-row:hover {
-          background: var(--m-canvas-muted, #f2f0ec);
-          border-color: var(--m-divider, #e2ded8);
+          background: transparent;
+        }
+        .related-row:hover .r-title {
+          color: var(--m-ink, #2c2825);
         }
         .r-thumb {
           width: var(--watch-thumb);
           max-width: 48%;
           aspect-ratio: 16 / 9;
-          border-radius: 12px;
+          border-radius: 8px;
           flex-shrink: 0;
           overflow: hidden;
           background: #171412;
+        }
+        .r-thumb img {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+          display: block;
         }
         .r-title {
           font-size: var(--watch-related-title) !important;
@@ -787,31 +803,37 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
       }
       @media (min-width: 1280px) {
         :host {
-          --watch-gap: 28px;
-          --watch-pad-x: var(--m-page-padding, 20px);
-          --watch-pad-y: 20px;
-          --watch-side: clamp(340px, 26vw, 402px);
-          --watch-player-max-h: min(62vh, 720px);
-          --watch-title: 24px;
-          --watch-body: 15px;
-          --watch-comment: 15px;
+          --watch-gap: 24px;
+          --watch-pad-x: var(--m-page-padding, 24px);
+          --watch-pad-y: 24px;
+          --watch-side: 402px;
+          --watch-player-max-h: min(82vh, 900px);
+          --watch-title: 20px;
+          --watch-body: 14px;
+          --watch-comment: 14px;
           --watch-related-title: 14px;
           --watch-related-sub: 12px;
-          --watch-thumb: clamp(168px, 11vw, 210px);
+          --watch-thumb: 168px;
+        }
+        .watch-layout {
+          max-width: min(1850px, 100%);
         }
       }
       @media (min-width: 1600px) {
         :host {
-          --watch-gap: 32px;
-          --watch-pad-x: var(--m-page-padding, 24px);
+          --watch-gap: 28px;
+          --watch-pad-x: var(--m-page-padding, 28px);
           --watch-side: 402px;
-          --watch-player-max-h: min(68vh, 820px);
-          --watch-title: 26px;
-          --watch-body: 16px;
-          --watch-comment: 15px;
-          --watch-related-title: 15px;
-          --watch-related-sub: 13px;
-          --watch-thumb: 180px;
+          --watch-player-max-h: min(84vh, 960px);
+          --watch-title: 22px;
+          --watch-body: 14px;
+          --watch-comment: 14px;
+          --watch-related-title: 14px;
+          --watch-related-sub: 12px;
+          --watch-thumb: 168px;
+        }
+        .watch-layout {
+          max-width: min(1920px, 100%);
         }
       }
       .title {
@@ -1782,6 +1804,17 @@ export class HubsWatchPageComponent implements OnInit, OnDestroy {
     this.relatedCycle = page.nextCycle;
     this.relatedLoading = false;
     this.paint();
+  }
+
+  onThumbError(event: Event, post: CountryPost): void {
+    const img = event.target as HTMLImageElement | null;
+    if (!img) return;
+    const next = this.catalog.posterFallback(post, img.currentSrc || img.src);
+    if (next && next !== img.src) {
+      img.src = next;
+      return;
+    }
+    img.style.visibility = 'hidden';
   }
 
   thumbOf(p: CountryPost): string | null {

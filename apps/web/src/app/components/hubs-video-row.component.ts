@@ -13,7 +13,14 @@ import { HubsCatalogService } from '../hubs/hubs-catalog.service';
   template: `
     <button type="button" class="row" (click)="open.emit(post)">
       <div class="thumb">
-        <img *ngIf="thumb" [src]="thumb" alt="" />
+        <img
+          *ngIf="thumb"
+          [src]="thumb"
+          alt=""
+          referrerpolicy="no-referrer"
+          loading="lazy"
+          (error)="onThumbError($event)"
+        />
       </div>
       <div class="meta">
         <div class="avatar">
@@ -132,5 +139,16 @@ export class HubsVideoRowComponent {
 
   get initials(): string {
     return this.catalog.displayAuthor(this.post).slice(0, 2).toUpperCase();
+  }
+
+  onThumbError(event: Event): void {
+    const img = event.target as HTMLImageElement | null;
+    if (!img) return;
+    const next = this.catalog.posterFallback(this.post, img.currentSrc || img.src);
+    if (next && next !== img.src) {
+      img.src = next;
+      return;
+    }
+    img.style.visibility = 'hidden';
   }
 }
