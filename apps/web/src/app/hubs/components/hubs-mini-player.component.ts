@@ -84,8 +84,8 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
   styles: [
     `
       /*
-       * Large floating PiP — bottom-right, 16:9, scales with viewport.
-       * Messages thread keeps the thin dock-in-chat strip above the composer.
+       * Floating PiP — bottom-right, 16:9, scales with viewport (slightly under
+       * the previous huge BR sizes; dock-in-chat strip unchanged).
        */
       .mini-wrap {
         position: fixed;
@@ -93,7 +93,7 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
         right: max(12px, env(safe-area-inset-right, 0px));
         bottom: calc(var(--tabs-safe, 49px) + 12px);
         z-index: 130;
-        width: min(92vw, 28rem);
+        width: min(88vw, 24rem);
         max-width: calc(100vw - 24px);
         padding: 0;
         pointer-events: none;
@@ -320,7 +320,7 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
       }
       @media (min-width: 700px) {
         .mini-wrap:not(.dock-in-chat) {
-          width: min(58vw, 40rem);
+          width: min(52vw, 34rem);
           right: max(16px, env(safe-area-inset-right, 0px));
           bottom: calc(var(--tabs-safe, 0px) + 16px);
         }
@@ -341,8 +341,8 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
       }
       @media (min-width: 900px) {
         .mini-wrap:not(.dock-in-chat) {
-          /* Large BR PiP — ~half content width */
-          width: min(48vw, 45rem);
+          /* BR PiP — a notch under the prior huge sizes */
+          width: min(42vw, 38rem);
           right: max(24px, env(safe-area-inset-right, 0px));
           bottom: 24px;
         }
@@ -381,7 +381,7 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
       }
       @media (min-width: 1280px) {
         .mini-wrap:not(.dock-in-chat) {
-          width: min(44vw, 50rem);
+          width: min(38vw, 42rem);
         }
         .mini-wrap:not(.dock-in-chat) .title {
           font-size: 1.0625rem;
@@ -389,7 +389,7 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
       }
       @media (min-width: 1600px) {
         .mini-wrap:not(.dock-in-chat) {
-          width: min(40vw, 56rem);
+          width: min(34vw, 48rem);
         }
       }
     `,
