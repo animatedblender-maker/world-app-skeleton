@@ -900,7 +900,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         --masq-col: 100%;
         --masq-pad: clamp(0.875rem, 3vw, 1.25rem);
         --masq-title: clamp(1.35rem, 4.5vw, 1.625rem);
-        --masq-body: clamp(0.9375rem, 2.6vw, 1.0625rem);
+        --masq-body: clamp(1.0625rem, 2.8vw, 1.125rem);
         --masq-meta: clamp(0.75rem, 2.1vw, 0.875rem);
         --masq-card-pad-y: clamp(1.25rem, 3vw, 1.625rem);
         --masq-card-pad-x: clamp(1.125rem, 2.5vw, 1.375rem);
@@ -1418,9 +1418,10 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       .space-desc,
       .post-body {
         margin: 0.75rem 0 0;
-        color: var(--m-ink-secondary, #6b645d);
-        font-size: clamp(0.875rem, 2.2vw, 1rem);
-        line-height: 1.5;
+        color: var(--m-ink, #2c2825);
+        font-size: clamp(1.0625rem, 2.6vw, 1.125rem); /* ~17–18px */
+        line-height: 1.58;
+        letter-spacing: 0.01em;
         display: -webkit-box;
         -webkit-line-clamp: 5;
         -webkit-box-orient: vertical;
@@ -1429,7 +1430,9 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       .detail-body {
         -webkit-line-clamp: unset;
         display: block;
-        font-size: 16px;
+        font-size: clamp(1.125rem, 1.2vw, 1.1875rem); /* ~18–19px */
+        line-height: 1.6;
+        letter-spacing: 0.01em;
         white-space: pre-wrap;
       }
       .space-meta,
@@ -1720,7 +1723,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
           --masq-col: min(100%, clamp(44rem, calc(var(--masq-pane) * 0.88), 56rem));
           --masq-pad: clamp(1.125rem, 1.5vw, 1.75rem);
           --masq-title: clamp(1.5rem, 1.5vw, 1.75rem);
-          --masq-body: clamp(1rem, 1.05vw, 1.125rem);
+          --masq-body: clamp(1.0625rem, 1.1vw, 1.125rem);
           --masq-meta: clamp(0.8125rem, 0.9vw, 0.9375rem);
           --masq-card-pad-y: clamp(1.375rem, 1.5vw, 1.75rem);
           --masq-card-pad-x: clamp(1.25rem, 1.4vw, 1.625rem);
@@ -1767,7 +1770,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         :host {
           --masq-col: min(100%, clamp(48rem, calc(var(--masq-pane) * 0.85), 60rem));
           --masq-post-title: 1.25rem;
-          --masq-body: 1.0625rem;
+          --masq-body: 1.125rem;
         }
       }
       @media (min-width: 1600px) {
@@ -1776,6 +1779,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
           --masq-pad: clamp(1.25rem, 1.4vw, 2rem);
           --masq-title: 1.875rem;
           --masq-post-title: 1.3125rem;
+          --masq-body: 1.125rem;
         }
       }
       @media (min-width: 1920px) {

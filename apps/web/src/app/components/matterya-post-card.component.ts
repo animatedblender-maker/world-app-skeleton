@@ -652,12 +652,13 @@ import { VideoPlayerComponent } from './video-player.component';
       }
       .body {
         margin: 10px var(--m-feed-text-inset, 16px) 4px;
-        font-size: var(--m-text-base, 15px);
-        line-height: 1.45;
-        color: var(--m-ink-secondary, #6b645d);
+        font-size: var(--m-text-base, 17px);
+        line-height: 1.55;
+        letter-spacing: 0.01em;
+        color: var(--m-ink, #2c2825);
         white-space: pre-wrap;
         display: -webkit-box;
-        -webkit-line-clamp: 4;
+        -webkit-line-clamp: 5;
         -webkit-box-orient: vertical;
         overflow: hidden;
         cursor: pointer;

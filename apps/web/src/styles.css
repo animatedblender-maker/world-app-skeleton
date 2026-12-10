@@ -117,9 +117,10 @@ body::before{
   --m-hubs-cols: 1;
   --m-text-xs: 11px;
   --m-text-sm: 13px;
-  --m-text-base: 15px;
-  --m-text-md: 16px;
-  --m-text-lg: 18px;
+  /* Readable body copy — slightly larger for feed/post eyestrain */
+  --m-text-base: 17px;
+  --m-text-md: 17px;
+  --m-text-lg: 19px;
   --m-text-xl: 22px;
   --m-text-display: 28px;
   --m-control-h: 44px;
@@ -164,8 +165,8 @@ body::before{
     --m-content-max-xl: 1280px;
     --m-messages-list-w: 360px;
     --m-hubs-cols: 3;
-    --m-text-base: 15px;
-    --m-text-md: 16px;
+    --m-text-base: 17px;
+    --m-text-md: 18px;
     --m-text-lg: 20px;
     --m-text-xl: 24px;
     --m-text-display: 32px;
