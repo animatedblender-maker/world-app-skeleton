@@ -29,6 +29,8 @@ import {
   newIdempotencyKey,
   SurfacePageService,
 } from '../core/services/surface-page.service';
+import { EngagementBatchService } from '../core/services/engagement-batch.service';
+import { RemoteConfigService } from '../core/services/remote-config.service';
 import { HubsPlaybackService } from '../hubs/hubs-playback.service';
 import { HubsCatalogService } from '../hubs/hubs-catalog.service';
 import type { CountryPost } from '../core/models/post.model';
@@ -656,10 +658,13 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     private location: LocationService,
     private notificationsUi: NotificationsUiService,
     private router: Router,
-    private cdr: ChangeDetectorRef
+    private cdr: ChangeDetectorRef,
+    private engagement: EngagementBatchService,
+    private remoteConfig: RemoteConfigService
   ) {}
 
   async ngOnInit(): Promise<void> {
+    void this.remoteConfig.refreshIfNeeded();
     // Fire-and-forget so a hung network never blocks bootstrap forever.
     void this.refresh().then(() => this.restoreFeedPlace());
     this.hubsSub = this.hubsPlayback.changes$.subscribe((s) => {
@@ -1331,6 +1336,12 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       this.focusObserver = null;
       this.loading = false;
       this.paint();
+      // MIND ledger: ranked_served for the Home page head.
+      if (feed.length) {
+        this.engagement.rankedServed(this.feedSurface || 'home_for_you', feed, {
+          modelVersion: this.feedModelVersion || '',
+        });
+      }
       // iOS WorldAppApp → unlockAutoplayAfterFirstPaint(100) after splash settle.
       this.scheduleAutoplayUnlock();
 

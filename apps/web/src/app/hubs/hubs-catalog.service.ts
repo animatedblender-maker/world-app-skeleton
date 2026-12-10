@@ -1,6 +1,8 @@
 import { Injectable } from '@angular/core';
 import type { CountryPost } from '../core/models/post.model';
+import { EngagementBatchService } from '../core/services/engagement-batch.service';
 import { PostsService } from '../core/services/posts.service';
+import { RemoteConfigService } from '../core/services/remote-config.service';
 import { SurfacePageService } from '../core/services/surface-page.service';
 import { rebrandCompetitorNames } from '../core/utils/content-sanitize';
 import { resolveMediaUrl } from '../core/utils/media-url.util';
@@ -97,7 +99,9 @@ export class HubsCatalogService {
   constructor(
     private seed: HubsSeedService,
     private posts: PostsService,
-    private surface: SurfacePageService
+    private surface: SurfacePageService,
+    private remoteConfig: RemoteConfigService,
+    private engagement: EngagementBatchService
   ) {
     try {
       const raw = localStorage.getItem(POSITIONS_KEY);
@@ -180,17 +184,21 @@ export class HubsCatalogService {
     }
 
     // When MIND has items: keep ranked spine only — do not append seed arrays (iOS).
-    // Seed / GraphQL only when MIND is empty.
+    // Seed / GraphQL only when MIND is empty AND seed_catalog_public allows it.
     let seedSparks: CountryPost[] = [];
     let seedLong: CountryPost[] = [];
     let networkFallback: CountryPost[] = [];
+    await this.remoteConfig.refreshIfNeeded().catch(() => undefined);
+    const seedPublic = this.remoteConfig.bool('seed_catalog_public', true);
     if (!mindPage.length) {
-      const [s, l] = await Promise.all([
-        this.seed.sparkSeedVideos().catch(() => [] as CountryPost[]),
-        this.seed.longFormVideos(8).catch(() => [] as CountryPost[]),
-      ]);
-      seedSparks = s;
-      seedLong = l;
+      if (seedPublic) {
+        const [s, l] = await Promise.all([
+          this.seed.sparkSeedVideos().catch(() => [] as CountryPost[]),
+          this.seed.longFormVideos(8).catch(() => [] as CountryPost[]),
+        ]);
+        seedSparks = s;
+        seedLong = l;
+      }
       try {
         const recent = await this.posts.listRecent(36).catch(() => [] as CountryPost[]);
         networkFallback = (recent || [])
@@ -210,6 +218,11 @@ export class HubsCatalogService {
 
     this.catalog = this.applyLocalEngagement(merged);
     this.channels = this.buildChannels(this.catalog);
+    if (mindPage.length) {
+      this.engagement.rankedServed('hubs_for_you', mindPage, {
+        modelVersion: this.mindModelVersion || '',
+      });
+    }
     void opts;
     return this.catalog;
   }

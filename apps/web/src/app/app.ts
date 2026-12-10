@@ -8,6 +8,7 @@ import { AuthService } from './core/services/auth.service';
 import { NotificationsService } from './core/services/notifications.service';
 import { NotificationEventsService } from './core/services/notification-events.service';
 import { NotificationsUiService } from './core/services/notifications-ui.service';
+import { RemoteConfigService } from './core/services/remote-config.service';
 import { NotificationsOverlayComponent } from './components/notifications-overlay.component';
 import { HubsMiniPlayerComponent } from './hubs/components/hubs-mini-player.component';
 import type { Subscription } from 'rxjs';
@@ -227,9 +228,12 @@ export class AppComponent {
     private auth: AuthService,
     private notifications: NotificationsService,
     private notificationEvents: NotificationEventsService,
-    private notificationsUi: NotificationsUiService
+    private notificationsUi: NotificationsUiService,
+    private remoteConfig: RemoteConfigService
   ) {
     this.checkForAppUpdate();
+    // iOS AppState: refresh remote flags early (kill switches / thin_* / seed).
+    void this.remoteConfig.refreshIfNeeded();
     const redirect = new URLSearchParams(window.location.search).get('redirect');
     if (redirect) {
       try {

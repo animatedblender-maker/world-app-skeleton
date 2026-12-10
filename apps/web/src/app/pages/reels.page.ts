@@ -22,6 +22,7 @@ import { PostsService } from '../core/services/posts.service';
 import { showsVerifiedBadge } from '../core/services/profile.service';
 import { R2PlaybackService } from '../core/services/r2-playback.service';
 import { SurfacePageService } from '../core/services/surface-page.service';
+import { EngagementBatchService } from '../core/services/engagement-batch.service';
 import { HubsCatalogService } from '../hubs/hubs-catalog.service';
 import { HubsPlaybackService } from '../hubs/hubs-playback.service';
 import { CountryPost, PostComment } from '../core/models/post.model';
@@ -1159,7 +1160,8 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     private hubsPlayback: HubsPlaybackService,
     private catalog: HubsCatalogService,
     private follows: FollowService,
-    private cdr: ChangeDetectorRef
+    private cdr: ChangeDetectorRef,
+    private engagement: EngagementBatchService
   ) {}
 
   get activePost(): CountryPost | null {
@@ -1861,6 +1863,9 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
           this.videoPosts.find((p) => p.country_name)?.country_name ||
           this.countryCode ||
           'World';
+      }
+      if (this.videoPosts.length) {
+        this.engagement.rankedServed('sparks_for_you', this.videoPosts);
       }
       this.tryScrollToPending();
       const first = this.videoPosts[0];
