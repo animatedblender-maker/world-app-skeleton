@@ -2,13 +2,16 @@ import { CommonModule } from '@angular/common';
 import {
   ChangeDetectorRef,
   Component,
+  ElementRef,
   EventEmitter,
   HostListener,
   Input,
   OnChanges,
+  OnDestroy,
   OnInit,
   Output,
   SimpleChanges,
+  ViewChild,
 } from '@angular/core';
 import { DomSanitizer, type SafeHtml } from '@angular/platform-browser';
 import { Router } from '@angular/router';
@@ -171,30 +174,6 @@ import { VideoPlayerComponent } from './video-player.component';
         </ng-template>
       </div>
 
-      <!-- iOS MatteryaPhotoLightbox — image tap expands; does not open legacy /post. -->
-      <div
-        class="photo-lightbox"
-        *ngIf="lightboxUrl"
-        (click)="closePhotoLightbox()"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Photo"
-      >
-        <button
-          type="button"
-          class="photo-lightbox-close"
-          (click)="closePhotoLightbox(); $event.stopPropagation()"
-          aria-label="Close"
-        >
-          ×
-        </button>
-        <img
-          [src]="lightboxUrl"
-          alt=""
-          (click)="$event.stopPropagation()"
-        />
-      </div>
-
       <!-- One caption: body when present; headline only when body empty (never both). -->
       <p
         class="body"
@@ -304,6 +283,31 @@ import { VideoPlayerComponent } from './video-player.component';
         ></app-post-comments>
       </div>
     </article>
+
+    <!-- iOS MatteryaPhotoLightbox — outside .card; teleported to document.body for full viewport. -->
+    <div
+      #photoLightbox
+      class="photo-lightbox"
+      *ngIf="lightboxUrl"
+      (click)="closePhotoLightbox()"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Photo"
+    >
+      <button
+        type="button"
+        class="photo-lightbox-close"
+        (click)="closePhotoLightbox(); $event.stopPropagation()"
+        aria-label="Close"
+      >
+        ×
+      </button>
+      <img
+        [src]="lightboxUrl"
+        alt=""
+        (click)="$event.stopPropagation()"
+      />
+    </div>
   `,
   styles: [
     `
@@ -322,7 +326,8 @@ import { VideoPlayerComponent } from './video-player.component';
         border-radius: var(--m-card-radius, 12px);
         /* Full width of feed column; vertical gap from --m-feed-card-gap on desktop */
         margin: 0 0 10px;
-        overflow: hidden;
+        /* Media clips itself — keep card overflow visible so lightbox is not trapped. */
+        overflow: visible;
         box-shadow: 0 6px 20px rgba(44, 40, 37, 0.07);
       }
       @media (min-width: 900px) {
@@ -750,10 +755,16 @@ import { VideoPlayerComponent } from './video-player.component';
         padding: 24px;
         background: rgba(12, 10, 9, 0.92);
         cursor: zoom-out;
+        /* Survives teleport to document.body (emulated attrs stay on the node). */
+        width: 100vw;
+        height: 100dvh;
+        box-sizing: border-box;
       }
       .photo-lightbox img {
-        max-width: min(960px, 100%);
+        max-width: min(96vw, 1200px);
         max-height: min(92dvh, 100%);
+        width: auto;
+        height: auto;
         object-fit: contain;
         border-radius: 8px;
         cursor: default;
@@ -775,7 +786,7 @@ import { VideoPlayerComponent } from './video-player.component';
     `,
   ],
 })
-export class MatteryaPostCardComponent implements OnInit, OnChanges {
+export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
   @Input({ required: true }) post!: CountryPost;
   @Input() edgeToEdge = true;
   /**
@@ -789,11 +800,14 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges {
   /** Parent (Feed) owns Sparks navigation — return scroll + continueAt handoff. */
   @Output() openSpark = new EventEmitter<CountryPost>();
 
+  @ViewChild('photoLightbox') photoLightboxRef?: ElementRef<HTMLElement>;
+
   saved = false;
   /** iOS expandsCommentsInline — stay on the feed card */
   commentsExpanded = false;
   /** iOS MatteryaPhotoLightbox */
   lightboxUrl: string | null = null;
+  private lightboxHost: HTMLElement | null = null;
   /** Feed / profile ⋯ menu (Report stays behind overflow). */
   overflowOpen = false;
   private meId: string | null = null;
@@ -1151,14 +1165,46 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges {
     } catch {
       // destroyed
     }
+    // Card uses overflow:hidden — move overlay to body so it covers the viewport.
+    queueMicrotask(() => this.attachLightboxToBody());
   }
 
   closePhotoLightbox(): void {
     this.lightboxUrl = null;
+    this.lightboxHost = null;
+    try {
+      document.body.style.overflow = '';
+    } catch {
+      // SSR
+    }
     try {
       this.cdr.detectChanges();
     } catch {
-      // destroyed
+      // destroyed — *ngIf removes the node from wherever it was appended (body)
+    }
+  }
+
+  ngOnDestroy(): void {
+    this.lightboxUrl = null;
+    this.lightboxHost = null;
+    try {
+      document.body.style.overflow = '';
+    } catch {
+      // SSR
+    }
+  }
+
+  private attachLightboxToBody(): void {
+    const el = this.photoLightboxRef?.nativeElement;
+    if (!el || !this.lightboxUrl) return;
+    if (el.parentElement !== document.body) {
+      document.body.appendChild(el);
+      this.lightboxHost = el;
+    }
+    try {
+      document.body.style.overflow = 'hidden';
+    } catch {
+      // SSR
     }
   }
 

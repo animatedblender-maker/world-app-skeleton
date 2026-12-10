@@ -11,6 +11,7 @@ import { AuthService } from '../core/services/auth.service';
 import { FollowService } from '../core/services/follow.service';
 import { PostsService } from '../core/services/posts.service';
 import { ProfileService } from '../core/services/profile.service';
+import { R2PlaybackService } from '../core/services/r2-playback.service';
 import { displayText } from '../core/utils/content-sanitize';
 import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util';
 import { HubsCatalogService } from '../hubs/hubs-catalog.service';
@@ -57,6 +58,7 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
               (playState)="onPlayState($event)"
               (aspectRatio)="onVideoAspect($event)"
               (ended)="onVideoEnded()"
+              (mediaError)="onMediaError()"
             ></app-video-player>
             <div class="no-media" *ngIf="!mediaSrc">
               <img *ngIf="poster" [src]="poster" alt="" />
@@ -1644,6 +1646,7 @@ export class HubsWatchPageComponent implements OnInit, OnDestroy {
     private auth: AuthService,
     private profiles: ProfileService,
     private posts: PostsService,
+    private r2: R2PlaybackService,
     private route: ActivatedRoute,
     private router: Router,
     private cdr: ChangeDetectorRef
@@ -1879,7 +1882,11 @@ export class HubsWatchPageComponent implements OnInit, OnDestroy {
       if (String(post.external_ref_type || '').toLowerCase() === 'hub') {
         this.descOpen = true;
       }
-      this.mediaSrc = resolveMediaUrl(this.catalog.mediaUrl(post)) || this.catalog.mediaUrl(post);
+      // Catalog often ships Bunny LongForm URLs that 404 — paint fallback first, then
+      // freshen via /v1/playback → signed R2 (same as iOS R2PlaybackResolver).
+      const catalogMedia =
+        resolveMediaUrl(this.catalog.mediaUrl(post)) || this.catalog.mediaUrl(post) || '';
+      this.mediaSrc = catalogMedia;
       this.videoAspectRatio = 16 / 9;
       {
         const posterRaw = this.catalog.posterUrl(post);
@@ -1904,6 +1911,13 @@ export class HubsWatchPageComponent implements OnInit, OnDestroy {
 
       this.playback.start(post, true);
       this.paint();
+
+      void this.r2.playURL(post.id, catalogMedia || null).then((url) => {
+        if (seq !== this.loadSeq) return;
+        if (!url || url === this.mediaSrc) return;
+        this.mediaSrc = url;
+        this.paint();
+      });
 
       // Related when catalog is ready (usually already warm from Hubs home).
       void catalogPromise.then((catalog) => {
@@ -2229,6 +2243,22 @@ export class HubsWatchPageComponent implements OnInit, OnDestroy {
     this.lastAutoplayFromId = fromId;
     // Soft handoff: keep shell mounted; route param change reuses this page.
     this.openRelated(next);
+  }
+
+  /** Bunny LongForm 404 / expired R2 — invalidate cache and re-resolve via /v1/playback. */
+  onMediaError(): void {
+    const post = this.post;
+    if (!post?.id) return;
+    const seq = this.loadSeq;
+    this.r2.invalidate(post.id);
+    const fallback =
+      resolveMediaUrl(this.catalog.mediaUrl(post)) || this.catalog.mediaUrl(post) || this.mediaSrc || null;
+    void this.r2.playURL(post.id, fallback).then((url) => {
+      if (seq !== this.loadSeq) return;
+      if (!url || url === this.mediaSrc) return;
+      this.mediaSrc = url;
+      this.paint();
+    });
   }
 
   async toggleLike(): Promise<void> {

@@ -421,9 +421,13 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
           <h2 class="post-title" *ngIf="displayBody(p.title)">{{ displayBody(p.title) }}</h2>
           <p class="post-body" *ngIf="displayBody(p.body)">{{ displayBody(p.body) }}</p>
           <div class="post-actions" (click)="$event.stopPropagation()">
-            <button type="button" class="vote" [class.on]="p.my_vote === 1" (click)="votePost(p, 1)">▲</button>
+            <button type="button" class="vote" [class.on]="p.my_vote === 1" (click)="votePost(p, 1)" aria-label="Like">
+              <svg class="thumb" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 21h4V9H2v12zm20-11h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L15.17 3 8.59 9.58C8.22 9.95 8 10.45 8 11v8c0 1.1.9 2 2 2h7c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2c0-1.1-.9-2-2-2z"/></svg>
+            </button>
             <span class="score">{{ p.score || 0 }}</span>
-            <button type="button" class="vote" [class.on]="p.my_vote === -1" (click)="votePost(p, -1)">▼</button>
+            <button type="button" class="vote" [class.on]="p.my_vote === -1" (click)="votePost(p, -1)" aria-label="Dislike">
+              <svg class="thumb thumb-down" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 21h4V9H2v12zm20-11h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L15.17 3 8.59 9.58C8.22 9.95 8 10.45 8 11v8c0 1.1.9 2 2 2h7c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2c0-1.1-.9-2-2-2z"/></svg>
+            </button>
             <span class="comments">{{ p.comment_count || 0 }} comments</span>
           </div>
         </article>
@@ -613,8 +617,13 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
             <h2 *ngIf="displayBody(p.title)">{{ displayBody(p.title) }}</h2>
             <p *ngIf="displayBody(p.body)">{{ displayBody(p.body) }}</p>
             <div class="post-actions" (click)="$event.stopPropagation()">
-              <button type="button" class="vote" (click)="votePost(p, 1)">▲ {{ p.score }}</button>
-              <button type="button" class="vote" (click)="votePost(p, -1)">▼</button>
+              <button type="button" class="vote" [class.on]="p.my_vote === 1" (click)="votePost(p, 1)" aria-label="Like">
+                <svg class="thumb" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 21h4V9H2v12zm20-11h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L15.17 3 8.59 9.58C8.22 9.95 8 10.45 8 11v8c0 1.1.9 2 2 2h7c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2c0-1.1-.9-2-2-2z"/></svg>
+              </button>
+              <span class="score">{{ p.score || 0 }}</span>
+              <button type="button" class="vote" [class.on]="p.my_vote === -1" (click)="votePost(p, -1)" aria-label="Dislike">
+                <svg class="thumb thumb-down" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 21h4V9H2v12zm20-11h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L15.17 3 8.59 9.58C8.22 9.95 8 10.45 8 11v8c0 1.1.9 2 2 2h7c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2c0-1.1-.9-2-2-2z"/></svg>
+              </button>
               <span class="muted">{{ p.comment_count || 0 }} comments</span>
             </div>
           </article>
@@ -755,9 +764,13 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
             <h2 class="post-title" *ngIf="displayBody(p.title)">{{ displayBody(p.title) }}</h2>
             <p class="post-body" *ngIf="displayBody(p.body)">{{ displayBody(p.body) }}</p>
             <div class="post-actions" (click)="$event.stopPropagation()">
-              <button type="button" class="vote" [class.on]="p.my_vote === 1" (click)="votePost(p, 1)">▲</button>
+              <button type="button" class="vote" [class.on]="p.my_vote === 1" (click)="votePost(p, 1)" aria-label="Like">
+                <svg class="thumb" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 21h4V9H2v12zm20-11h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L15.17 3 8.59 9.58C8.22 9.95 8 10.45 8 11v8c0 1.1.9 2 2 2h7c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2c0-1.1-.9-2-2-2z"/></svg>
+              </button>
               <span class="score">{{ p.score || 0 }}</span>
-              <button type="button" class="vote" [class.on]="p.my_vote === -1" (click)="votePost(p, -1)">▼</button>
+              <button type="button" class="vote" [class.on]="p.my_vote === -1" (click)="votePost(p, -1)" aria-label="Dislike">
+                <svg class="thumb thumb-down" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 21h4V9H2v12zm20-11h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L15.17 3 8.59 9.58C8.22 9.95 8 10.45 8 11v8c0 1.1.9 2 2 2h7c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2c0-1.1-.9-2-2-2z"/></svg>
+              </button>
               <span class="comments">{{ p.comment_count || 0 }} comments</span>
             </div>
           </article>
@@ -798,9 +811,13 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
             <h1 class="post-title" *ngIf="displayBody(post.title)">{{ displayBody(post.title) }}</h1>
             <p class="post-body detail-body" *ngIf="displayBody(post.body)">{{ displayBody(post.body) }}</p>
             <div class="post-actions">
-              <button type="button" class="vote" [class.on]="post.my_vote === 1" (click)="votePost(post, 1)">▲</button>
+              <button type="button" class="vote" [class.on]="post.my_vote === 1" (click)="votePost(post, 1)" aria-label="Like">
+                <svg class="thumb" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 21h4V9H2v12zm20-11h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L15.17 3 8.59 9.58C8.22 9.95 8 10.45 8 11v8c0 1.1.9 2 2 2h7c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2c0-1.1-.9-2-2-2z"/></svg>
+              </button>
               <span class="score">{{ post.score || 0 }}</span>
-              <button type="button" class="vote" [class.on]="post.my_vote === -1" (click)="votePost(post, -1)">▼</button>
+              <button type="button" class="vote" [class.on]="post.my_vote === -1" (click)="votePost(post, -1)" aria-label="Dislike">
+                <svg class="thumb thumb-down" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 21h4V9H2v12zm20-11h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L15.17 3 8.59 9.58C8.22 9.95 8 10.45 8 11v8c0 1.1.9 2 2 2h7c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2c0-1.1-.9-2-2-2z"/></svg>
+              </button>
             </div>
           </article>
 
@@ -817,9 +834,13 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
               </div>
               <p>{{ displayBody(c.body) }}</p>
               <div class="post-actions">
-                <button type="button" class="vote" [class.on]="c.my_vote === 1" (click)="voteComment(c, 1)">▲</button>
+                <button type="button" class="vote" [class.on]="c.my_vote === 1" (click)="voteComment(c, 1)" aria-label="Like">
+                  <svg class="thumb" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 21h4V9H2v12zm20-11h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L15.17 3 8.59 9.58C8.22 9.95 8 10.45 8 11v8c0 1.1.9 2 2 2h7c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2c0-1.1-.9-2-2-2z"/></svg>
+                </button>
                 <span class="score">{{ c.score || 0 }}</span>
-                <button type="button" class="vote" [class.on]="c.my_vote === -1" (click)="voteComment(c, -1)">▼</button>
+                <button type="button" class="vote" [class.on]="c.my_vote === -1" (click)="voteComment(c, -1)" aria-label="Dislike">
+                  <svg class="thumb thumb-down" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 21h4V9H2v12zm20-11h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L15.17 3 8.59 9.58C8.22 9.95 8 10.45 8 11v8c0 1.1.9 2 2 2h7c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2c0-1.1-.9-2-2-2z"/></svg>
+                </button>
               </div>
             </div>
 
@@ -1393,9 +1414,23 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         cursor: pointer;
         font-size: 14px;
         padding: 4px 6px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 32px;
+        min-height: 32px;
       }
       .vote.on {
         color: var(--m-ink, #2c2825);
+      }
+      /* iOS MatteryaThumbIcon — hand.thumbsup / rotated for dislike */
+      .vote .thumb {
+        width: 18px;
+        height: 18px;
+        display: block;
+      }
+      .vote .thumb-down {
+        transform: rotate(180deg);
       }
       .score,
       .comments {

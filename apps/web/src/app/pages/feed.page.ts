@@ -1494,9 +1494,10 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       // iOS WorldAppApp → unlockAutoplayAfterFirstPaint(100) after splash settle.
       this.scheduleAutoplayUnlock();
 
-      // After first paint: Frame0 thumbs only, then optional secondary top-up.
-      // Playback freshen happens for the focus winner in setFocus (no AV storm).
+      // After first paint: Frame0 thumbs + freshen head media (expired R2 images /
+      // LongForm Bunny 404s were making the feed look image-only / broken).
       void this.warmPostersAfterPaint();
+      void this.freshenFeedHead();
       void this.loadContinueWatching();
       void this.loadSecondary(authorId, countryCode, followingIds);
     } catch (e: any) {
@@ -1521,6 +1522,26 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       const railIds = this.sparksRail.map((p) => p.id);
       await this.frame0.prefetch([...railIds, ...videoIds]);
       this.paint();
+    } catch {
+      // best-effort
+    }
+  }
+
+  /** Resolve signed play/image URLs for the visible head via /v1/playback. */
+  private async freshenFeedHead(): Promise<void> {
+    try {
+      const head = this.posts.slice(0, 16);
+      if (!head.length) return;
+      const freshened = await this.playback.freshenPosts(head, 16);
+      const byId = new Map(freshened.map((p) => [p.id, p]));
+      let changed = false;
+      this.posts = this.posts.map((p) => {
+        const next = byId.get(p.id);
+        if (!next || next === p) return p;
+        changed = true;
+        return next;
+      });
+      if (changed) this.paint();
     } catch {
       // best-effort
     }

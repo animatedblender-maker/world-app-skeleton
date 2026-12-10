@@ -1904,14 +1904,26 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       }
 
       this.posts = pool;
-      const playable = pool.filter(
+      const playableFresh = pool.filter(
         (p) =>
           !!this.reelMediaSrc(p) &&
           this.passesFeedback(p) &&
           !isAdultPost(p) &&
           !this.viewedPostIds.has(p.id)
       );
-      // Preserve order; hard-drop viewed (iOS GlobalSparks — no silent recycle).
+      // Prefer unwatched; when the unwatched pool is thin, recycle viewed at the tail
+      // so Sparks never looks empty after a long session (API still has nextCursor).
+      let playable = playableFresh;
+      if (playable.length < 8) {
+        const recycle = pool.filter(
+          (p) =>
+            !!this.reelMediaSrc(p) &&
+            this.passesFeedback(p) &&
+            !isAdultPost(p) &&
+            this.viewedPostIds.has(p.id)
+        );
+        playable = this.mergeUnique(playable, recycle);
+      }
       this.videoPosts = this.orderUnwatchedStable(playable);
       if (!this.countryName) {
         this.countryName =
@@ -1926,6 +1938,10 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       const first = this.videoPosts[0];
       if (first) this.mediaSession.claimSparks(first.id);
       this.warmPlaybackWindow(this.activeIndex);
+      // Keep paging while the deck is short.
+      if (this.videoPosts.length < 12 && this.sparksCursor) {
+        void this.loadMoreReels();
+      }
     } catch (e: any) {
       this.error = e?.message ?? String(e);
     } finally {
@@ -1940,42 +1956,48 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     if (this.loadingMore || this.loading) return;
     this.loadingMore = true;
     try {
-      const excludeIds = [
-        ...this.videoPosts.map((p) => p.id),
-        ...Array.from(this.viewedPostIds),
-      ];
-      const page = await this.surface.fetchSparks(20, this.sparksCursor, null, {
+      // Exclude only what's already on the deck — do not starve the API with the
+      // entire lifetime viewed set (that made Sparks look "limited").
+      const excludeIds = this.videoPosts.map((p) => p.id);
+      const page = await this.surface.fetchSparks(24, this.sparksCursor, null, {
         excludeIds,
       });
       if (!page?.items?.length) {
         const discovered = await this.postsService
           .discoverSparks(
-            20,
+            24,
             this.videoPosts.map((p) => p.id)
           )
           .catch(() => [] as CountryPost[]);
-        if (!discovered.length) return;
-        const freshened = await this.playback.freshenPosts(discovered, 12).catch(() => discovered);
-        this.appendPlayable(freshened);
+        if (!discovered.length) {
+          // Last resort: recycle viewed clips already in this.posts that are not on deck.
+          this.appendPlayable(this.posts, { allowViewed: true });
+          return;
+        }
+        const freshened = await this.playback.freshenPosts(discovered, 16).catch(() => discovered);
+        this.appendPlayable(freshened, { allowViewed: this.videoPosts.length < 8 });
         return;
       }
       this.sparksCursor = page.nextCursor;
-      const freshened = await this.playback.freshenPosts(page.items, 12).catch(() => page.items);
-      this.appendPlayable(freshened);
+      const freshened = await this.playback.freshenPosts(page.items, 16).catch(() => page.items);
+      this.appendPlayable(freshened, { allowViewed: this.videoPosts.length < 8 });
     } finally {
       this.loadingMore = false;
       this.paint();
     }
   }
 
-  private appendPlayable(batch: CountryPost[]): void {
+  private appendPlayable(
+    batch: CountryPost[],
+    opts: { allowViewed?: boolean } = {}
+  ): void {
     const seen = new Set(this.videoPosts.map((p) => p.id));
     const keepHead = this.continuePostId;
+    const allowViewed = !!opts.allowViewed || this.videoPosts.length < 8;
     const added: CountryPost[] = [];
     for (const post of batch) {
       if (!post?.id || seen.has(post.id)) continue;
-      // iOS GlobalSparks: hard-drop viewed except the opened head (no silent recycle).
-      if (this.viewedPostIds.has(post.id) && post.id !== keepHead) continue;
+      if (this.viewedPostIds.has(post.id) && post.id !== keepHead && !allowViewed) continue;
       if (!this.passesFeedback(post) || isAdultPost(post)) continue;
       const src = this.playback.resolvedSrc(post) || this.rawVideoUrl(post);
       if (!src) continue;

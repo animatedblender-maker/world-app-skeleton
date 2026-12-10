@@ -10,6 +10,7 @@ import { NavigationEnd, Router } from '@angular/router';
 import { Subscription, filter } from 'rxjs';
 
 import { MediaSessionService } from '../../core/services/media-session.service';
+import { R2PlaybackService } from '../../core/services/r2-playback.service';
 import { resolveMediaUrl } from '../../core/utils/media-url.util';
 import { HubsCatalogService } from '../hubs-catalog.service';
 import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.service';
@@ -393,6 +394,9 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
   private mediaSub?: Subscription;
   private boundPostId: string | null = null;
   private boundSrc = '';
+  /** Fresh /v1/playback URL when catalog Bunny LongForm 404s. */
+  private resolvedPlaySrc = '';
+  private resolveSeq = 0;
   private startApplied = false;
   private syncing = false;
   filmReady = false;
@@ -403,6 +407,7 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
     private playback: HubsPlaybackService,
     private catalog: HubsCatalogService,
     private mediaSession: MediaSessionService,
+    private r2: R2PlaybackService,
     private router: Router
   ) {}
 
@@ -411,9 +416,16 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
     this.dockInChat = this.playback.dockInChat || this.isMessagesThreadUrl(this.router.url);
     this.syncDockHostClass();
     this.sub = this.playback.changes$.subscribe((s) => {
+      const prevId = this.state.post?.id;
       this.state = s;
       this.dockInChat = this.playback.dockInChat || this.isMessagesThreadUrl(this.router.url);
       this.syncDockHostClass();
+      if (s.post?.id !== prevId) {
+        this.resolvedPlaySrc = '';
+        this.ensurePlayableSrc();
+      } else if (s.post && !this.resolvedPlaySrc) {
+        this.ensurePlayableSrc();
+      }
       // Defer DOM sync until *ngIf has created the <video>.
       this.queueFilmSync();
     });
@@ -528,8 +540,30 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
 
   get mediaSrc(): string {
     if (!this.state.post) return '';
+    if (this.resolvedPlaySrc) return this.resolvedPlaySrc;
     const raw = this.catalog.mediaUrl(this.state.post);
     return resolveMediaUrl(raw) || raw || '';
+  }
+
+  /** Resolve signed R2 when catalog points at dead Bunny LongForm. */
+  private ensurePlayableSrc(): void {
+    const post = this.state.post;
+    if (!post?.id) {
+      this.resolvedPlaySrc = '';
+      return;
+    }
+    const seq = ++this.resolveSeq;
+    const fallback = (() => {
+      const raw = this.catalog.mediaUrl(post);
+      return resolveMediaUrl(raw) || raw || '';
+    })();
+    void this.r2.playURL(post.id, fallback || null).then((url) => {
+      if (seq !== this.resolveSeq) return;
+      const next = url || fallback;
+      if (!next || next === this.resolvedPlaySrc) return;
+      this.resolvedPlaySrc = next;
+      this.queueFilmSync();
+    });
   }
 
   expand(): void {

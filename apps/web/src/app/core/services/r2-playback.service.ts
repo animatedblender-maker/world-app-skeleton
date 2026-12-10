@@ -119,12 +119,21 @@ export class R2PlaybackService {
         if (parsed?.r2_key || parsed?.source === 'r2_spark_share' || parsed?.kind === 'spark') {
           return true;
         }
+        // LongForm Bunny CDN often 404s — always resolve via /v1/playback → signed R2.
+        const first = String(parsed?.urls?.[0] || parsed?.url || '');
+        if (/media\.matterya\.com\/LongForm\//i.test(first) || /\/LongForm\//i.test(first)) {
+          return true;
+        }
+        if (/r2\.cloudflarestorage\.com/i.test(first) && /X-Amz-/i.test(first)) return true;
         const signedAt = Date.parse(String(parsed?.signed_at || ''));
         if (Number.isFinite(signedAt) && Date.now() - signedAt > 6 * 3600 * 1000) return true;
       } catch {
         return true;
       }
     }
+    // Bare LongForm Bunny URLs are frequently unsynced (404) — freshen to R2.
+    if (/media\.matterya\.com\/LongForm\//i.test(raw) || /\/LongForm\//i.test(raw)) return true;
+    if (/r2\.cloudflarestorage\.com/i.test(raw) && /X-Amz-/i.test(raw)) return true;
     if (/X-Amz-Date=(\d{8}T\d{6}Z)/i.test(raw)) {
       const m = raw.match(/X-Amz-Date=(\d{8}T\d{6}Z)/i);
       if (m?.[1]) {
