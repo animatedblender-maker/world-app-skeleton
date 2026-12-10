@@ -594,8 +594,8 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
         margin: 0;
       }
       /*
-       * YouTube watch proportions — fluid / relative (Matterya theme only):
-       * Player ~76fr · related ~24fr (1280:402). Fills the content pane — no right gutter.
+       * YouTube watch — responsive media breakpoints (Matterya theme only).
+       * <1024: related under player. ≥1024: sidebar width + thumb scale with viewport.
        */
       @media (min-width: 900px) {
         :host {
@@ -605,21 +605,20 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           height: auto;
           max-height: none;
           overflow: visible;
-          --watch-gap: clamp(1rem, 1.5vw, 1.5rem);
+          --watch-gap: 1rem; /* 16px below 1024 stack / narrow */
           --watch-pad-x: clamp(1rem, 1.5vw, 1.5rem);
           --watch-pad-y: clamp(1rem, 1.5vw, 1.5rem);
           --watch-sticky-top: 0px;
-          /* ~402/1706 ≈ 23.5% of content; clamp so it never collapses or balloons */
-          --watch-side: clamp(17.5rem, 23.5vw, 26rem);
+          --watch-side: 100%; /* stacked under player until 1024 */
           --watch-title: clamp(1.125rem, 1.15vw, 1.25rem);
           --watch-body: clamp(0.875rem, 0.95vw, 0.9375rem);
           --watch-meta: clamp(0.75rem, 0.85vw, 0.8125rem);
           --watch-comment: clamp(0.875rem, 0.95vw, 0.9375rem);
           --watch-comment-name: clamp(0.75rem, 0.85vw, 0.8125rem);
-          --watch-related-title: clamp(0.8125rem, 0.9vw, 0.875rem); /* ~14px */
-          --watch-related-sub: clamp(0.6875rem, 0.75vw, 0.75rem); /* ~12px */
-          --watch-thumb-pct: 41.8%; /* 168/402 */
-          --watch-card-gap: 0.5rem; /* ~8px */
+          --watch-related-title: 0.875rem;
+          --watch-related-sub: 0.75rem;
+          --watch-thumb-w: 42%;
+          --watch-card-gap: 0.5rem;
         }
         .watch-shell {
           height: auto;
@@ -641,8 +640,8 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           max-width: none;
           margin: 0;
           display: grid;
-          /* Relative YouTube split: player grows, related stays ~24% */
-          grid-template-columns: minmax(0, 1fr) var(--watch-side);
+          /* <1024: single column — related below player */
+          grid-template-columns: minmax(0, 1fr);
           column-gap: var(--watch-gap);
           row-gap: var(--watch-gap);
           align-items: start;
@@ -713,9 +712,9 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
         }
         .secondary {
           display: block;
-          width: 100%;
+          width: var(--watch-side);
           min-width: 0;
-          max-width: none;
+          max-width: 100%;
           min-height: 15rem;
           height: auto;
           /* No inner scroller — page scroll owns related. */
@@ -840,9 +839,9 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           color: var(--m-ink, #2c2825);
         }
         .r-thumb {
-          width: var(--watch-thumb-pct);
+          width: var(--watch-thumb-w);
           height: auto;
-          max-width: var(--watch-thumb-pct);
+          max-width: var(--watch-thumb-w);
           aspect-ratio: 16 / 9;
           border-radius: 0.5rem;
           flex-shrink: 0;
@@ -876,21 +875,79 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           color: var(--m-ink-secondary, #6b645d);
         }
       }
+      /* 1024–1279: sidebar 300 · thumb 128×72 · gap 16 */
+      @media (min-width: 1024px) {
+        :host {
+          --watch-side: 300px;
+          --watch-gap: 16px;
+          --watch-thumb-w: 128px;
+          --watch-card-gap: 0.5rem;
+        }
+        .watch-layout {
+          grid-template-columns: minmax(0, 1fr) var(--watch-side);
+        }
+        .r-thumb {
+          width: 128px;
+          height: 72px;
+          max-width: 128px;
+        }
+      }
+      /* 1280–1439: sidebar 320 · thumb 144×81 · gap 20 */
       @media (min-width: 1280px) {
         :host {
-          --watch-side: clamp(18rem, 22vw, 25rem);
-          --watch-player-max-h: min(86vh, 90dvh);
+          --watch-side: 320px;
+          --watch-gap: 20px;
+          --watch-thumb-w: 144px;
         }
         .player-stage {
           max-height: min(86vh, 90dvh);
         }
+        .r-thumb {
+          width: 144px;
+          height: 81px;
+          max-width: 144px;
+        }
       }
-      @media (min-width: 1600px) {
+      /* 1440–1919: sidebar 360 · thumb 160×90 · gap 24 */
+      @media (min-width: 1440px) {
         :host {
-          --watch-side: clamp(19rem, 20vw, 26rem);
+          --watch-side: 360px;
+          --watch-gap: 24px;
+          --watch-thumb-w: 160px;
+        }
+        .r-thumb {
+          width: 160px;
+          height: 90px;
+          max-width: 160px;
+        }
+      }
+      /* 1920–2559: sidebar 402 · thumb 168×94.5 · gap 24 */
+      @media (min-width: 1920px) {
+        :host {
+          --watch-side: 402px;
+          --watch-gap: 24px;
+          --watch-thumb-w: 168px;
         }
         .player-stage {
           max-height: min(88vh, 92dvh);
+        }
+        .r-thumb {
+          width: 168px;
+          height: 94.5px;
+          max-width: 168px;
+        }
+      }
+      /* ≥2560: sidebar 440 · thumb 192×108 · gap 32 */
+      @media (min-width: 2560px) {
+        :host {
+          --watch-side: 440px;
+          --watch-gap: 32px;
+          --watch-thumb-w: 192px;
+        }
+        .r-thumb {
+          width: 192px;
+          height: 108px;
+          max-width: 192px;
         }
       }
       .title-row {
