@@ -3683,8 +3683,10 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
     }
 
     let kind: MessageShareKind = 'post';
-    let title: string | null = seed?.['title'] ? String(seed['title']) : null;
-    let bodyText: string | null = seed?.['bodyText'] ? String(seed['bodyText']) : null;
+    let title: string | null = seed?.['title'] ? displayText(String(seed['title'])) || null : null;
+    let bodyText: string | null = seed?.['bodyText']
+      ? displayText(String(seed['bodyText'])) || null
+      : null;
     let authorName: string | null = seed?.['authorName'] ? String(seed['authorName']) : null;
     let authorId: string | null = seed?.['authorId'] ? String(seed['authorId']) : null;
     let mediaUrl: string | null = seed?.['mediaUrl'] ? String(seed['mediaUrl']) : null;
@@ -3711,8 +3713,8 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
         } else {
           kind = 'post';
         }
-        title = title || String(post.title || '').trim() || null;
-        bodyText = bodyText || String(post.body || '').trim() || null;
+        title = title || displayText(post.title) || null;
+        bodyText = bodyText || displayText(post.body) || null;
         authorName =
           authorName ||
           String(post.author?.display_name || post.author?.username || '').trim() ||
@@ -4167,6 +4169,15 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
   private hushOtherAv(clearMessageVideo = true): void {
     try {
       this.hubsPlayback.setPlaying(false);
+    } catch {
+      // ignore
+    }
+    // Hard-stop any other <video> still audible (mini film / leftover players).
+    try {
+      document.querySelectorAll('video').forEach((node) => {
+        const el = node as HTMLVideoElement;
+        if (!el.paused) el.pause();
+      });
     } catch {
       // ignore
     }

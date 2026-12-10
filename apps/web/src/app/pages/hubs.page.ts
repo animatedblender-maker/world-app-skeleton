@@ -57,9 +57,13 @@ type HubsRail = {
 
       <main class="hubs-body" *ngIf="mode === 'home'">
         <div class="state" *ngIf="loading">{{ copy.loadingHubs }}</div>
-        <div class="state error" *ngIf="!loading && error">{{ error }}</div>
+        <div class="state error" *ngIf="!loading && error">
+          <div>{{ error }}</div>
+          <button type="button" class="hubs-retry" (click)="retryHubs()">Try again</button>
+        </div>
         <div class="state" *ngIf="!loading && !error && homeEmpty">
           No videos here yet. {{ copy.hubsPublishHint }}
+          <button type="button" class="hubs-retry ghost" (click)="retryHubs()">Refresh</button>
         </div>
 
         <ng-container *ngIf="!loading && !error && !homeEmpty">
@@ -436,6 +440,24 @@ type HubsRail = {
       }
       .state.error {
         color: var(--m-danger, #ea000b);
+      }
+      .hubs-retry {
+        display: inline-block;
+        margin-top: 14px;
+        border: 0;
+        border-radius: 999px;
+        padding: 10px 18px;
+        background: var(--m-ink, #2c2825);
+        color: var(--m-paper, #f8f6f2);
+        font: inherit;
+        font-size: 14px;
+        font-weight: 650;
+        cursor: pointer;
+      }
+      .hubs-retry.ghost {
+        background: transparent;
+        color: var(--m-ink, #2c2825);
+        box-shadow: inset 0 0 0 1px var(--m-border, #ddd8d1);
       }
 
       /* Hero — ink/matte cinema billboard */
@@ -1000,6 +1022,10 @@ export class HubsPageComponent implements OnInit, OnDestroy {
 
   get searchResults(): { videos: CountryPost[]; channels: HubsChannel[] } {
     return this.catalog.search(this.searchQuery, this.allVideos, this.channels);
+  }
+
+  retryHubs(): void {
+    void this.refresh();
   }
 
   private async refresh(): Promise<void> {

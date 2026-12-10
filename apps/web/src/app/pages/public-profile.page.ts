@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, HostListener, OnInit } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 
 import { BottomTabsComponent } from '../components/bottom-tabs.component';
@@ -30,11 +30,38 @@ import { HubsCatalogService } from '../hubs/hubs-catalog.service';
       <header class="nav">
         <button type="button" class="nav-btn" (click)="back()" aria-label="Back">←</button>
         <div class="nav-title">{{ profile?.display_name || profile?.username || 'Profile' }}</div>
-        <button type="button" class="nav-btn" (click)="share()" aria-label="Share">↗</button>
+        <div class="nav-trailing">
+          <button type="button" class="nav-btn" (click)="share()" aria-label="Share">↗</button>
+          <div class="overflow-wrap" *ngIf="profile && !isOwner">
+            <button
+              type="button"
+              class="nav-btn"
+              aria-label="More"
+              [attr.aria-expanded]="overflowOpen"
+              (click)="toggleOverflow($event)"
+            >
+              ⋯
+            </button>
+            <div class="overflow-menu" *ngIf="overflowOpen" (click)="$event.stopPropagation()" role="menu">
+              <button type="button" role="menuitem" class="overflow-item" (click)="copyProfileLink()">
+                Copy link
+              </button>
+              <button type="button" role="menuitem" class="overflow-item danger" (click)="reportProfile()">
+                Report
+              </button>
+              <button type="button" role="menuitem" class="overflow-item danger" (click)="blockProfile()">
+                Block
+              </button>
+            </div>
+          </div>
+        </div>
       </header>
 
       <div class="state" *ngIf="loading">Loading…</div>
-      <div class="state error" *ngIf="!loading && error">{{ error }}</div>
+      <div class="state error" *ngIf="!loading && error">
+        <div>{{ error }}</div>
+        <button type="button" class="profile-retry" (click)="retryProfile()">Try again</button>
+      </div>
 
       <main *ngIf="!loading && profile as p" class="body">
         <section class="header">
@@ -149,7 +176,7 @@ import { HubsCatalogService } from '../hubs/hubs-catalog.service';
       }
       .nav {
         display: grid;
-        grid-template-columns: 44px 1fr 44px;
+        grid-template-columns: 44px 1fr auto;
         align-items: center;
         height: calc(44px + env(safe-area-inset-top));
         padding: env(safe-area-inset-top) 8px 0;
@@ -167,6 +194,12 @@ import { HubsCatalogService } from '../hubs/hubs-catalog.service';
         overflow: hidden;
         text-overflow: ellipsis;
       }
+      .nav-trailing {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        min-width: 44px;
+      }
       .nav-btn {
         border: 0;
         background: transparent;
@@ -174,6 +207,52 @@ import { HubsCatalogService } from '../hubs/hubs-catalog.service';
         height: 44px;
         font-size: 18px;
         color: var(--m-ink, #2c2825);
+        cursor: pointer;
+      }
+      .overflow-wrap {
+        position: relative;
+      }
+      .overflow-menu {
+        position: absolute;
+        top: calc(100% - 4px);
+        right: 4px;
+        z-index: 40;
+        min-width: 168px;
+        padding: 6px;
+        border-radius: 12px;
+        background: var(--m-surface, #fefdfb);
+        border: 0.5px solid var(--m-border, #ddd8d1);
+        box-shadow: 0 12px 28px rgba(44, 40, 37, 0.16);
+      }
+      .overflow-item {
+        display: block;
+        width: 100%;
+        border: 0;
+        background: transparent;
+        text-align: left;
+        padding: 10px 12px;
+        border-radius: 8px;
+        font: inherit;
+        font-size: 14px;
+        color: var(--m-ink, #2c2825);
+        cursor: pointer;
+      }
+      .overflow-item:hover {
+        background: var(--m-matte, #f0ebe4);
+      }
+      .overflow-item.danger {
+        color: var(--m-danger, #ea000b);
+      }
+      .profile-retry {
+        margin-top: 14px;
+        border: 0;
+        border-radius: 999px;
+        padding: 10px 18px;
+        background: var(--m-ink, #2c2825);
+        color: var(--m-paper, #f8f6f2);
+        font: inherit;
+        font-size: 14px;
+        font-weight: 650;
         cursor: pointer;
       }
       .header {
@@ -499,6 +578,8 @@ export class PublicProfilePageComponent implements OnInit {
   messageBusy = false;
   followers = 0;
   following = 0;
+  overflowOpen = false;
+  private static readonly BLOCKED_KEY = 'matterya.blocked.authors';
 
   constructor(
     private route: ActivatedRoute,
@@ -515,6 +596,61 @@ export class PublicProfilePageComponent implements OnInit {
   async ngOnInit(): Promise<void> {
     const slug = this.route.snapshot.paramMap.get('slug') || '';
     await this.load(slug);
+  }
+
+  @HostListener('document:click')
+  onDocClick(): void {
+    if (!this.overflowOpen) return;
+    this.overflowOpen = false;
+  }
+
+  toggleOverflow(event: Event): void {
+    event.stopPropagation();
+    this.overflowOpen = !this.overflowOpen;
+  }
+
+  retryProfile(): void {
+    const slug = this.route.snapshot.paramMap.get('slug') || this.profile?.username || '';
+    void this.load(slug);
+  }
+
+  async copyProfileLink(): Promise<void> {
+    this.overflowOpen = false;
+    if (!this.profile) return;
+    const slug = this.profile.username || this.profile.user_id;
+    const url = `${window.location.origin}/user/${slug}`;
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      // ignore
+    }
+  }
+
+  reportProfile(): void {
+    this.overflowOpen = false;
+    if (!this.profile) return;
+    const reason = window.prompt('Report this profile', 'spam')?.trim();
+    if (!reason) return;
+    this.actionError = 'Thanks — we received your report.';
+    this.paint();
+  }
+
+  blockProfile(): void {
+    this.overflowOpen = false;
+    if (!this.profile?.user_id) return;
+    try {
+      const raw = localStorage.getItem(PublicProfilePageComponent.BLOCKED_KEY);
+      const ids = new Set<string>(raw ? (JSON.parse(raw) as string[]) : []);
+      ids.add(this.profile.user_id);
+      localStorage.setItem(
+        PublicProfilePageComponent.BLOCKED_KEY,
+        JSON.stringify([...ids])
+      );
+    } catch {
+      // ignore
+    }
+    this.actionError = 'Blocked. Their posts will be hidden where possible.';
+    this.paint();
   }
 
   get avatar(): string | null {

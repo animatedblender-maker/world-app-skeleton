@@ -7,6 +7,7 @@ import { Subscription } from 'rxjs';
 import { BottomTabsComponent } from '../components/bottom-tabs.component';
 import type { ExternalNewsComment, ExternalNewsItem } from '../core/models/post.model';
 import { NewsService } from '../core/services/news.service';
+import { displayText } from '../core/utils/content-sanitize';
 
 @Component({
   selector: 'app-news-page',
@@ -77,7 +78,7 @@ import { NewsService } from '../core/services/news.service';
                 <span class="comment-author">{{ comment.author?.display_name || comment.author?.username || 'Member' }}</span>
                 <span class="comment-date">{{ comment.created_at | date: 'mediumDate' }}</span>
               </div>
-              <div class="comment-body">{{ comment.body }}</div>
+              <div class="comment-body">{{ commentBody(comment) }}</div>
             </article>
           </div>
           <ng-template #noComments>
@@ -332,6 +333,10 @@ export class NewsPageComponent implements OnInit, OnDestroy {
 
   goHome(): void {
     void this.router.navigateByUrl('/anonymous');
+  }
+
+  commentBody(comment: ExternalNewsComment | null | undefined): string {
+    return displayText(comment?.body);
   }
 
   async loadComments(): Promise<void> {

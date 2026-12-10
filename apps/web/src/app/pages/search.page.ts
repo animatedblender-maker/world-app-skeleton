@@ -259,7 +259,7 @@ type SearchScope = 'top' | 'people' | 'content';
                       </div>
                     </div>
                   </div>
-                  <div class="shared-title" *ngIf="shared.title">{{ shared.title }}</div>
+                  <div class="shared-title" *ngIf="sharedTitleText(shared) as sharedTitle">{{ sharedTitle }}</div>
                   <div class="shared-body" *ngIf="postCaptionText(shared) as sharedCaption">{{ postPreview(sharedCaption) }}</div>
                   <div class="shared-media" *ngIf="shared.media_url && shared.media_type !== 'none'">
                     <ng-container *ngIf="postMediaUrls(shared) as sharedUrls">
@@ -1678,6 +1678,10 @@ export class SearchPageComponent implements OnInit, OnDestroy {
     const body = displayText(post.body);
     if (body) return body;
     return displayText(post.title);
+  }
+
+  sharedTitleText(shared: { title?: string | null } | null | undefined): string {
+    return displayText(shared?.title);
   }
 
   displayCommentBody(comment: { body?: string | null }): string {

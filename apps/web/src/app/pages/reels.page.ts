@@ -112,9 +112,13 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
 
         <div class="reels-feed" #feed (scroll)="onFeedScroll($event)">
           <div class="reels-state" *ngIf="loading">Loading {{ copy.sparks.toLowerCase() }}…</div>
-          <div class="reels-state error" *ngIf="!loading && error">{{ error }}</div>
+          <div class="reels-state error" *ngIf="!loading && error">
+            <div>{{ error }}</div>
+            <button type="button" class="reels-retry" (click)="retrySparks()">Try again</button>
+          </div>
           <div class="reels-state" *ngIf="!loading && !error && !videoPosts.length">
             {{ copy.noSparksForCountry }} {{ countryName || countryCode || 'this country' }} yet.
+            <button type="button" class="reels-retry ghost" (click)="retrySparks()">Refresh</button>
           </div>
 
           <section
@@ -483,6 +487,23 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
       }
       .reels-state.error {
         color: #ffb3a8;
+      }
+      .reels-retry {
+        display: inline-block;
+        margin-top: 14px;
+        border: 0;
+        border-radius: 999px;
+        padding: 10px 18px;
+        background: rgba(255, 255, 255, 0.92);
+        color: #1c1917;
+        font: inherit;
+        font-size: 14px;
+        font-weight: 650;
+        cursor: pointer;
+      }
+      .reels-retry.ghost {
+        background: rgba(255, 255, 255, 0.14);
+        color: rgba(255, 255, 255, 0.9);
       }
       .reel {
         height: 100%;
@@ -1809,6 +1830,10 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     } catch {
       // keep prior snapshot
     }
+  }
+
+  retrySparks(): void {
+    void this.loadReels();
   }
 
   private async loadReels(): Promise<void> {

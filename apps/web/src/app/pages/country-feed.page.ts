@@ -48,7 +48,10 @@ type CountryTab = 'posts' | 'following' | 'media' | 'stats' | 'news';
       </div>
 
       <div class="state" *ngIf="loading">Loading {{ countryName }}…</div>
-      <div class="state error" *ngIf="!loading && loadError && tab !== 'news'">{{ loadError }}</div>
+      <div class="state error" *ngIf="!loading && loadError && tab !== 'news'">
+        <div>{{ loadError }}</div>
+        <button type="button" class="country-retry" (click)="retryCountry()">Try again</button>
+      </div>
 
       <!-- Posts -->
       <main class="body" *ngIf="!loading && tab === 'posts'">
@@ -289,6 +292,18 @@ type CountryTab = 'posts' | 'following' | 'media' | 'stats' | 'news';
         color: var(--m-ink-muted, #948b82);
         font-size: 14px;
       }
+      .country-retry {
+        margin-top: 14px;
+        border: 0;
+        border-radius: 999px;
+        padding: 10px 18px;
+        background: var(--m-ink, #2c2825);
+        color: var(--m-paper, #f8f6f2);
+        font: inherit;
+        font-size: 14px;
+        font-weight: 650;
+        cursor: pointer;
+      }
       .state.error {
         color: var(--m-danger, #ea000b);
       }
@@ -442,6 +457,10 @@ export class CountryFeedPageComponent implements OnInit {
       return;
     }
     void this.router.navigateByUrl('/');
+  }
+
+  retryCountry(): void {
+    void this.bootstrap(this.countryCode);
   }
 
   openSparks(): void {

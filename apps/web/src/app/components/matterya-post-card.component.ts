@@ -3,8 +3,10 @@ import {
   ChangeDetectorRef,
   Component,
   EventEmitter,
+  HostListener,
   Input,
   OnChanges,
+  OnInit,
   Output,
   SimpleChanges,
 } from '@angular/core';
@@ -12,6 +14,7 @@ import { DomSanitizer, type SafeHtml } from '@angular/platform-browser';
 import { Router } from '@angular/router';
 
 import type { CountryPost } from '../core/models/post.model';
+import { AuthService } from '../core/services/auth.service';
 import { Frame0PosterService } from '../core/services/frame0-poster.service';
 import { PostsService } from '../core/services/posts.service';
 import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util';
@@ -19,7 +22,6 @@ import {
   displayText,
   formatInlineBold,
   isAdultPost,
-  rebrandCompetitorNames,
 } from '../core/utils/content-sanitize';
 import { HubsCatalogService } from '../hubs/hubs-catalog.service';
 import { HubsPlaybackService } from '../hubs/hubs-playback.service';
@@ -50,7 +52,37 @@ import { VideoPlayerComponent } from './video-player.component';
         </button>
         <div class="head-right">
           <div class="time">{{ relativeTime }}</div>
-          <button type="button" class="icon-ghost" aria-label="More" (click)="openPost()">⋯</button>
+          <div class="overflow-wrap">
+            <button
+              type="button"
+              class="icon-ghost"
+              aria-label="More"
+              [attr.aria-expanded]="overflowOpen"
+              (click)="toggleOverflow($event)"
+            >
+              ⋯
+            </button>
+            <div class="overflow-menu" *ngIf="overflowOpen" (click)="$event.stopPropagation()" role="menu">
+              <button type="button" role="menuitem" class="overflow-item" (click)="share(); closeOverflow()">
+                Share
+              </button>
+              <button type="button" role="menuitem" class="overflow-item" (click)="copyLink()">
+                Copy link
+              </button>
+              <button type="button" role="menuitem" class="overflow-item" (click)="openPost(); closeOverflow()">
+                Open
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                class="overflow-item danger"
+                *ngIf="!isOwnPost"
+                (click)="reportPost()"
+              >
+                Report
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -369,6 +401,40 @@ import { VideoPlayerComponent } from './video-player.component';
         height: var(--m-icon-btn, 44px);
         display: grid;
         place-items: center;
+      }
+      .overflow-wrap {
+        position: relative;
+      }
+      .overflow-menu {
+        position: absolute;
+        top: calc(100% + 4px);
+        right: 0;
+        z-index: 40;
+        min-width: 168px;
+        padding: 6px;
+        border-radius: 12px;
+        background: var(--m-surface, #fefdfb);
+        border: 0.5px solid var(--m-border, #ddd8d1);
+        box-shadow: 0 12px 28px rgba(44, 40, 37, 0.16);
+      }
+      .overflow-item {
+        display: block;
+        width: 100%;
+        border: 0;
+        background: transparent;
+        text-align: left;
+        padding: 10px 12px;
+        border-radius: 8px;
+        font: inherit;
+        font-size: 14px;
+        color: var(--m-ink, #2c2825);
+        cursor: pointer;
+      }
+      .overflow-item:hover {
+        background: var(--m-matte, #f0ebe4);
+      }
+      .overflow-item.danger {
+        color: var(--m-danger, #ea000b);
       }
       .headline-row {
         display: flex;
@@ -709,7 +775,7 @@ import { VideoPlayerComponent } from './video-player.component';
     `,
   ],
 })
-export class MatteryaPostCardComponent implements OnChanges {
+export class MatteryaPostCardComponent implements OnInit, OnChanges {
   @Input({ required: true }) post!: CountryPost;
   @Input() edgeToEdge = true;
   /**
@@ -728,6 +794,9 @@ export class MatteryaPostCardComponent implements OnChanges {
   commentsExpanded = false;
   /** iOS MatteryaPhotoLightbox */
   lightboxUrl: string | null = null;
+  /** Feed / profile ⋯ menu (Report stays behind overflow). */
+  overflowOpen = false;
+  private meId: string | null = null;
   /**
    * Facebook photo frame height (px).
    * natural height at full card width, capped to min(520, width×5/4) — portrait max 4:5.
@@ -748,18 +817,73 @@ export class MatteryaPostCardComponent implements OnChanges {
     private frame0: Frame0PosterService,
     private cdr: ChangeDetectorRef,
     private router: Router,
-    private sanitizer: DomSanitizer
+    private sanitizer: DomSanitizer,
+    private auth: AuthService
   ) {}
+
+  ngOnInit(): void {
+    void this.auth.getUser().then((u) => {
+      this.meId = u?.id ?? null;
+      try {
+        this.cdr.detectChanges();
+      } catch {
+        // destroyed
+      }
+    });
+  }
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['post'] && this.post) {
       this.saved = this.catalog.isSaved(this.post.id);
       this.photoFrameH = null;
       this.commentsExpanded = false;
+      this.overflowOpen = false;
       this.frame0Poster = this.frame0.url(this.post.id);
       if (this.isVideo && !this.posterFromThumb()) {
         void this.resolveFrame0();
       }
+    }
+  }
+
+  @HostListener('document:click')
+  onDocClick(): void {
+    if (!this.overflowOpen) return;
+    this.overflowOpen = false;
+  }
+
+  get isOwnPost(): boolean {
+    if (!this.meId || !this.post) return false;
+    return this.post.author_id === this.meId || this.post.author?.user_id === this.meId;
+  }
+
+  toggleOverflow(event: Event): void {
+    event.stopPropagation();
+    this.overflowOpen = !this.overflowOpen;
+  }
+
+  closeOverflow(): void {
+    this.overflowOpen = false;
+  }
+
+  async copyLink(): Promise<void> {
+    this.closeOverflow();
+    const url = `${window.location.origin}/post/${this.post.id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      // ignore
+    }
+  }
+
+  async reportPost(): Promise<void> {
+    this.closeOverflow();
+    if (!this.post?.id || this.isOwnPost) return;
+    const reason = window.prompt('Report this post', 'spam')?.trim();
+    if (!reason) return;
+    try {
+      await this.posts.reportPost(this.post.id, reason);
+    } catch {
+      // keep silent — report is best-effort from the card
     }
   }
 
@@ -819,7 +943,7 @@ export class MatteryaPostCardComponent implements OnChanges {
   }
 
   get headline(): string | null {
-    const t = rebrandCompetitorNames(this.post.title || '').trim();
+    const t = displayText(this.post.title || '');
     return t || null;
   }
 
@@ -1052,6 +1176,7 @@ export class MatteryaPostCardComponent implements OnChanges {
   async share(): Promise<void> {
     const url = `${window.location.origin}/post/${this.post.id}`;
     const title = this.headline || this.authorName || 'Matterya';
+    const bodyText = displayText(this.post.body) || null;
     const kind = this.posts.isSpark(this.post)
       ? 'reel'
       : this.isLongFormHub
@@ -1064,7 +1189,7 @@ export class MatteryaPostCardComponent implements OnChanges {
           postId: this.post.id,
           kind,
           title,
-          bodyText: this.post.body || null,
+          bodyText,
           authorName: this.authorName || null,
           authorId: this.post.author_id || this.post.author?.user_id || null,
           mediaUrl: this.mediaSrc || this.post.media_url || null,

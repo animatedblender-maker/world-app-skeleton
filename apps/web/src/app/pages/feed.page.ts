@@ -116,7 +116,10 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
           </section>
 
           <div class="feed-state" *ngIf="loading">Loading feed…</div>
-          <div class="feed-state error" *ngIf="!loading && error">{{ error }}</div>
+          <div class="feed-state error" *ngIf="!loading && error">
+            <div>{{ error }}</div>
+            <button type="button" class="feed-retry" (click)="retryFeed()">Try again</button>
+          </div>
           <div class="feed-state" *ngIf="!loading && !error && !posts.length">
             Your feed is quiet. Posts from everywhere will show up here as people share.
           </div>
@@ -243,6 +246,18 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
       }
       .feed-state.error {
         color: var(--m-danger, #ea000b);
+      }
+      .feed-retry {
+        margin-top: 14px;
+        border: 0;
+        border-radius: 999px;
+        padding: 10px 18px;
+        background: var(--m-ink, #2c2825);
+        color: var(--m-paper, #f8f6f2);
+        font: inherit;
+        font-size: 14px;
+        font-weight: 650;
+        cursor: pointer;
       }
       .feed-card-slot {
         content-visibility: auto;
@@ -1588,6 +1603,10 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     if (remaining < 1400) {
       void this.loadMore();
     }
+  }
+
+  retryFeed(): void {
+    void this.refresh();
   }
 
   async loadMore(): Promise<void> {
