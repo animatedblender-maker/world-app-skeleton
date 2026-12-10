@@ -1026,10 +1026,12 @@ export class HubsPageComponent implements OnInit {
 
   private async warmMindShelves(): Promise<void> {
     try {
+      // iOS: warm 1 neighbor shelf — not 8 parallel shelf storms.
       const slugs = HUBS_HOME_FILTERS.map((f) => f.id).filter(
         (id) => id !== 'all' && id !== 'trending' && id !== 'recent'
       );
-      await Promise.all(slugs.slice(0, 8).map((slug) => this.catalog.loadShelf(slug, 24)));
+      const neighbor = slugs[0];
+      if (neighbor) await this.catalog.loadShelf(neighbor, 24);
       const more = await this.catalog.appendHubsForYou(36);
       if (more.length || this.catalog.currentCatalog.length !== this.allVideos.length) {
         this.allVideos = this.catalog.currentCatalog;

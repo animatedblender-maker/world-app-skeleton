@@ -1808,9 +1808,12 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         'thinSparks'
       ).catch(() => null);
 
+      // Thin /v1/sparks is the spine — preserve MIND order (no cold Fisher–Yates).
       let pool: CountryPost[] = thin?.items || [];
       this.sparksCursor = thin?.nextCursor ?? null;
+      const mindLen = pool.length;
 
+      // Country GraphQL append-only after MIND (never ahead of ranked spine).
       if (this.countryCode && this.countryCode !== 'WORLD') {
         const country = await this.withTimeout(
           this.postsService.listByCountry(this.countryCode, 40, {
@@ -1823,7 +1826,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         const countrySparks = (country || []).filter(
           (p) => this.postsService.isSpark(p) || !!this.rawVideoUrl(p)
         );
-        pool = this.mergeUnique(countrySparks, pool);
+        pool = this.mergeUnique(pool, countrySparks);
         this.countryName =
           countrySparks.find((p) => p.country_name)?.country_name || this.countryCode;
       }
@@ -1850,7 +1853,9 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       const playable = pool.filter(
         (p) => !!this.reelMediaSrc(p) && this.passesFeedback(p)
       );
-      this.videoPosts = this.orderUnwatchedFirst(playable);
+      // Preserve MIND head order; unwatched preference without reshuffle.
+      this.videoPosts =
+        mindLen > 0 ? this.orderUnwatchedStable(playable) : this.orderUnwatchedFirst(playable);
       if (!this.countryName) {
         this.countryName =
           this.videoPosts.find((p) => p.country_name)?.country_name ||
@@ -1875,7 +1880,13 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     if (this.loadingMore || this.loading) return;
     this.loadingMore = true;
     try {
-      const page = await this.surface.fetchSparks(20, this.sparksCursor);
+      const excludeIds = [
+        ...this.videoPosts.map((p) => p.id),
+        ...Array.from(this.viewedPostIds),
+      ];
+      const page = await this.surface.fetchSparks(20, this.sparksCursor, null, {
+        excludeIds,
+      });
       if (!page?.items?.length) {
         const discovered = await this.postsService
           .discoverSparks(
@@ -2008,6 +2019,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
   /**
    * Endless unwatched preference: shuffle only within unwatched / watched bands.
    * Watched clips stay eligible at the tail — never silently jump to the front mid-session.
+   * Prefer orderUnwatchedStable when a MIND spine is present (preserve ranked order).
    */
   private orderUnwatchedFirst(posts: CountryPost[]): CountryPost[] {
     const fresh: CountryPost[] = [];
@@ -2017,6 +2029,17 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       else fresh.push(p);
     }
     return [...this.shufflePosts(fresh), ...this.shufflePosts(seen)];
+  }
+
+  /** Same bands as orderUnwatchedFirst but keep relative order (MIND / thin spine). */
+  private orderUnwatchedStable(posts: CountryPost[]): CountryPost[] {
+    const fresh: CountryPost[] = [];
+    const seen: CountryPost[] = [];
+    for (const p of posts) {
+      if (this.viewedPostIds.has(p.id)) seen.push(p);
+      else fresh.push(p);
+    }
+    return [...fresh, ...seen];
   }
 
   private shufflePosts(posts: CountryPost[]): CountryPost[] {

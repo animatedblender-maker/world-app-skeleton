@@ -37,11 +37,37 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
       </button>
 
       <button type="button" class="tab-btn" aria-label="Masquerade" [class.active]="active === 'anonymous'" (click)="goAnonymous()">
-        <svg class="tab-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
-          <path d="M8.2 5.2c-2.2 0-4 2-4 4.5v1.8c0 1.7.9 3.2 2.3 4L5.2 19l2.6-1.8c.4.1.9.2 1.4.2 2.2 0 4-2 4-4.5V9.7c0-2.5-1.8-4.5-4-4.5z" stroke-linejoin="round" />
-          <path d="M15.8 5.2c2.2 0 4 2 4 4.5v1.8c0 1.7-.9 3.2-2.3 4L18.8 19l-2.6-1.8c-.4.1-.9.2-1.4.2-1.1 0-2.1-.5-2.8-1.3" stroke-linejoin="round" />
-          <path d="M6.6 9.4h.1M9.6 9.4h.1M14.4 9.4h.1M17.4 9.4h.1" stroke-linecap="round" />
-          <path d="M6.8 12.2c.7.5 1.5.5 2.2 0M15 12.2c.7.5 1.5.5 2.2 0" stroke-linecap="round" />
+        <!-- iOS MatteryaMasqueradeLogoView — same domino mask geometry; size only differs. -->
+        <svg class="tab-svg masquerade-mark" viewBox="0 0 100 100" aria-hidden="true">
+          <path
+            class="masq-fill"
+            d="M6 46 Q5 28 22 22 Q34 12 50 16 Q66 12 78 22 Q95 28 94 46 Q96 58 78 64 Q66 78 50 72 Q34 78 22 64 Q4 58 6 46 Z"
+            fill="rgba(254,253,251,0.97)"
+            stroke="currentColor"
+            stroke-width="6.5"
+            stroke-linejoin="round"
+          />
+          <path
+            class="masq-eye"
+            d="M21 44 Q32 33 43 44 Q32 54 21 44 Z"
+            fill="currentColor"
+            opacity="0.9"
+          />
+          <path
+            class="masq-eye"
+            d="M57 44 Q68 33 79 44 Q68 54 57 44 Z"
+            fill="currentColor"
+            opacity="0.9"
+          />
+          <path
+            class="masq-bridge"
+            d="M46 36 Q50 32 54 36"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="3.5"
+            stroke-linecap="round"
+            opacity="0.45"
+          />
         </svg>
         <span class="tab-label">Masquerade</span>
       </button>
@@ -139,21 +165,14 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
         </div>
         <button type="button" class="create-close" (click)="closeCreateMenu()" aria-label="Close">×</button>
       </div>
+      <!-- iOS create menu: Post | Hubs video only (no Spark / Moment create). -->
       <button type="button" class="create-row" (click)="create('post')">
         <span class="create-row-title">Post</span>
         <span class="create-row-sub">Share an update</span>
       </button>
       <button type="button" class="create-row" (click)="create('video')">
-        <span class="create-row-title">Video</span>
+        <span class="create-row-title">Hubs video</span>
         <span class="create-row-sub">Long-form on Matterya Hubs</span>
-      </button>
-      <button type="button" class="create-row" (click)="create('spark')">
-        <span class="create-row-title">Spark</span>
-        <span class="create-row-sub">Short vertical video</span>
-      </button>
-      <button type="button" class="create-row" (click)="create('moment')">
-        <span class="create-row-title">Moment</span>
-        <span class="create-row-sub">Disappears in 24 hours</span>
       </button>
     </div>
   `,
@@ -213,6 +232,17 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
       }
       .tab-btn.active .tab-svg {
         stroke-width: 2;
+      }
+      .tab-btn .masquerade-mark {
+        opacity: 0.72;
+      }
+      .tab-btn.active .masquerade-mark {
+        opacity: 1;
+        /* Filled mark — do not bump stroke like outline glyphs. */
+        stroke-width: initial;
+      }
+      .tab-btn.active .masquerade-mark .masq-fill {
+        stroke-width: 6.5;
       }
       .hubs-tab-mark {
         position: relative;
@@ -673,14 +703,10 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
     this.createMenuTop = Math.round(top);
   }
 
-  create(kind: 'post' | 'video' | 'spark' | 'moment'): void {
+  create(kind: 'post' | 'video'): void {
     this.createMenuOpen = false;
     const cached = this.location.getCachedLocation();
     const code = cached?.countryCode?.trim().toUpperCase();
-    if (kind === 'spark' && code) {
-      void this.router.navigate(['/sparks', code]);
-      return;
-    }
     if (kind === 'video') {
       void this.router.navigate(['/hubs']);
       return;
@@ -788,8 +814,13 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
       this.active = 'profile';
       return;
     }
-    if (pathname.startsWith('/hubs') || pathname.startsWith('/reels') || pathname.startsWith('/sparks')) {
+    // Sparks is its own surface (opened from Feed) — do not light Hubs as active.
+    if (pathname.startsWith('/hubs')) {
       this.active = 'hubs';
+      return;
+    }
+    if (pathname.startsWith('/reels') || pathname.startsWith('/sparks')) {
+      this.active = 'feed';
       return;
     }
     if (

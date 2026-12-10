@@ -25,7 +25,10 @@ import { MediaSessionService } from '../core/services/media-session.service';
 import { PostsService } from '../core/services/posts.service';
 import { ProfileService } from '../core/services/profile.service';
 import { R2PlaybackService } from '../core/services/r2-playback.service';
-import { SurfacePageService } from '../core/services/surface-page.service';
+import {
+  newIdempotencyKey,
+  SurfacePageService,
+} from '../core/services/surface-page.service';
 import { HubsPlaybackService } from '../hubs/hubs-playback.service';
 import { HubsCatalogService } from '../hubs/hubs-catalog.service';
 import type { CountryPost } from '../core/models/post.model';
@@ -1267,15 +1270,19 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       this.homeCountry = countryCode;
       this.paint();
 
-      // iOS path: thin /v1/feed first (MIND home_for_you), GraphQL recent as fallback.
-      // Keep Sparks on Home (SparkFeedCard) — Moments only are excluded.
+      // iOS path: thin /v1/feed only. Never GraphQL listRecent as the Home spine.
+      // On empty/fail: Sparks + Hubs top-up (same family as iOS), Moments/adult excluded.
       this.feedCursor = null;
       this.feedSurface = null;
       this.feedModelVersion = null;
       this.feedMixLabel = null;
       this.usingThinFeed = false;
+      this.feedSession = null; // rotate session on force refresh (iOS)
       const thin = await this.withTimeout(
-        this.surface.fetchHomeFeed(36, null, { session: this.feedSession }),
+        this.surface.fetchHomeFeed(36, null, {
+          session: this.feedSession,
+          idempotencyKey: newIdempotencyKey(),
+        }),
         6000,
         'thinFeed'
       ).catch(() => null);
@@ -1294,16 +1301,20 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       }
       if (!feed.length) {
         this.usingThinFeed = false;
-        feed = await this.withTimeout(
-          this.postsService.listRecent(40),
-          8000,
-          'recentPosts'
-        )
-          .then((rows) =>
-            (rows || []).filter((p) => !this.postsService.isMoment(p) && !isAdultPost(p))
-          )
-          .catch(() => [] as CountryPost[]);
-        this.feedSurface = feed.length ? 'home_recent' : null;
+        const [sparksPage, hubsPage] = await Promise.all([
+          this.withTimeout(this.surface.fetchSparks(16), 5000, 'sparksTopUp').catch(() => null),
+          this.withTimeout(this.surface.fetchHubsForYou(16), 5000, 'hubsTopUp').catch(() => null),
+        ]);
+        const topUp: CountryPost[] = [];
+        const seen = new Set<string>();
+        for (const p of [...(sparksPage?.items || []), ...(hubsPage?.items || [])]) {
+          if (!p?.id || seen.has(p.id)) continue;
+          if (this.postsService.isMoment(p) || isAdultPost(p)) continue;
+          seen.add(p.id);
+          topUp.push(p);
+        }
+        feed = topUp;
+        this.feedSurface = feed.length ? 'home_topup' : null;
       }
 
       // Paint posters first — do NOT await AV URL freshen on the open path.
@@ -1375,7 +1386,9 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         }
       }
 
-      if (!this.usingThinFeed && countryCode) {
+      // Country GraphQL is append-only when Home is not on a MIND spine.
+      // Never refill Review thin accounts via GraphQL.
+      if (!this.usingThinFeed && countryCode && this.feedSurface !== 'home_topup') {
         const country = await this.withTimeout(
           this.postsService.listByCountry(countryCode, 20, {
             demoLimit: 10,
@@ -1435,11 +1448,12 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     this.loadingMore = true;
     this.paint();
     try {
-      const excludeIds = this.posts.map((p) => p.id).slice(0, 400);
+      const excludeIds = this.posts.map((p) => p.id);
       const page = await this.withTimeout(
         this.surface.fetchHomeFeed(36, this.feedCursor, {
           session: this.feedSession,
           excludeIds,
+          idempotencyKey: newIdempotencyKey(),
         }),
         8000,
         'thinFeedMore'

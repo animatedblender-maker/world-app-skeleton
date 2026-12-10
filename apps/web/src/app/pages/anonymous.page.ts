@@ -82,7 +82,32 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
             ‹
           </button>
           <div class="anon-brand">
-            <div class="anon-title">{{ headerTitle }}</div>
+            <!-- iOS MasqueradeBrandMark: same MatteryaMasqueradeLogoView + wordmark. -->
+            <div class="anon-title-row" *ngIf="view.kind === 'shell' && phase === 'ready'; else plainTitle">
+              <svg class="masquerade-logo" viewBox="0 0 100 100" aria-hidden="true" width="26" height="26">
+                <path
+                  d="M6 46 Q5 28 22 22 Q34 12 50 16 Q66 12 78 22 Q95 28 94 46 Q96 58 78 64 Q66 78 50 72 Q34 78 22 64 Q4 58 6 46 Z"
+                  fill="rgba(254,253,251,0.97)"
+                  stroke="currentColor"
+                  stroke-width="6.5"
+                  stroke-linejoin="round"
+                />
+                <path d="M21 44 Q32 33 43 44 Q32 54 21 44 Z" fill="currentColor" opacity="0.9" />
+                <path d="M57 44 Q68 33 79 44 Q68 54 57 44 Z" fill="currentColor" opacity="0.9" />
+                <path
+                  d="M46 36 Q50 32 54 36"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="3.5"
+                  stroke-linecap="round"
+                  opacity="0.45"
+                />
+              </svg>
+              <div class="anon-title">{{ headerTitle }}</div>
+            </div>
+            <ng-template #plainTitle>
+              <div class="anon-title">{{ headerTitle }}</div>
+            </ng-template>
             <div
               class="anon-chip"
               *ngIf="phase === 'ready' && view.kind === 'shell'"
@@ -849,11 +874,25 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         text-align: center;
         min-width: 0;
       }
+      .anon-title-row {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        max-width: 100%;
+        color: var(--m-ink, #2c2825);
+      }
+      .masquerade-logo {
+        flex: 0 0 auto;
+        display: block;
+        color: var(--m-ink, #2c2825);
+      }
       .anon-title {
         font-family: 'Iowan Old Style', Palatino, Georgia, serif;
         font-size: 22px;
         color: var(--m-ink, #2c2825);
         line-height: 1.15;
+        min-width: 0;
       }
       .anon-chip {
         display: inline-block;

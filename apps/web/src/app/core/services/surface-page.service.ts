@@ -14,7 +14,35 @@ export type SurfacePage = {
   deliveryPolicy: string | null;
   requestId: string | null;
   session: string | null;
+  /** Review accounts — stop GraphQL refill when true (iOS reviewThin). */
+  reviewThin: boolean;
 };
+
+/** iOS compact exclude: ≤32 ids / ~900 chars so query strings stay thin. */
+export function compactExcludeIds(ids: string[], maxIds = 32, maxChars = 900): string[] {
+  const out: string[] = [];
+  let chars = 0;
+  for (const raw of ids) {
+    const id = String(raw || '').trim();
+    if (!id) continue;
+    const next = chars === 0 ? id.length : chars + 1 + id.length;
+    if (out.length >= maxIds || next > maxChars) break;
+    out.push(id);
+    chars = next;
+  }
+  return out;
+}
+
+export function newIdempotencyKey(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+  } catch {
+    // fall through
+  }
+  return `ik_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
 
 /**
  * Mirrors iOS SurfacePageClient — thin REST pages for Home / Sparks / Hubs.
@@ -27,15 +55,21 @@ export class SurfacePageService {
   async fetchHomeFeed(
     limit = 24,
     cursor?: string | null,
-    opts?: { excludeIds?: string[]; session?: string | null }
+    opts?: {
+      excludeIds?: string[];
+      session?: string | null;
+      idempotencyKey?: string | null;
+    }
   ): Promise<SurfacePage | null> {
     const q: Record<string, string> = {
       limit: String(Math.min(Math.max(limit, 1), 48)),
     };
     if (cursor) q['cursor'] = cursor;
     if (opts?.session) q['session'] = opts.session;
+    if (opts?.idempotencyKey) q['idempotencyKey'] = opts.idempotencyKey;
     if (opts?.excludeIds?.length) {
-      q['exclude'] = opts.excludeIds.slice(0, 400).join(',');
+      const compact = compactExcludeIds(opts.excludeIds);
+      if (compact.length) q['exclude'] = compact.join(',');
     }
     return this.get('/v1/feed', q);
   }
@@ -44,15 +78,17 @@ export class SurfacePageService {
     limit = 20,
     cursor?: string | null,
     slug?: string | null,
-    opts?: { excludeIds?: string[] }
+    opts?: { excludeIds?: string[]; idempotencyKey?: string | null }
   ): Promise<SurfacePage | null> {
     const q: Record<string, string> = {
       limit: String(Math.min(Math.max(limit, 1), 40)),
     };
     if (cursor) q['cursor'] = cursor;
     if (slug) q['slug'] = slug;
+    if (opts?.idempotencyKey) q['idempotencyKey'] = opts.idempotencyKey;
     if (opts?.excludeIds?.length) {
-      q['exclude'] = opts.excludeIds.slice(0, 400).join(',');
+      const compact = compactExcludeIds(opts.excludeIds);
+      if (compact.length) q['exclude'] = compact.join(',');
     }
     return this.get('/v1/sparks', q);
   }
@@ -148,6 +184,12 @@ export class SurfacePageService {
               ? json.request_id
               : null,
         session: typeof json.session === 'string' ? json.session : null,
+        reviewThin:
+          json.reviewThin === true ||
+          json.review_thin === true ||
+          String(json.deliveryPolicy || json.delivery_policy || '')
+            .toLowerCase()
+            .includes('review'),
       };
     } catch {
       return null;
@@ -162,6 +204,19 @@ export class SurfacePageService {
     if (!id) return null;
     const authorId = String(row?.author_id || 'unknown');
     const created = String(row?.created_at || new Date().toISOString());
+    let externalRefType = row?.external_ref_type ?? null;
+    // iOS mapThinCard: stamp long-form / hub_* cards as hub when missing.
+    if (!externalRefType) {
+      const mediaType = String(row?.media_type || '').toLowerCase();
+      const looksHub =
+        id.startsWith('hub_') ||
+        mediaType === 'video' ||
+        mediaType === 'long_form' ||
+        mediaType === 'hub';
+      if (looksHub && (id.startsWith('hub_') || row?.hub_slug || row?.parent_hub_slug)) {
+        externalRefType = 'hub';
+      }
+    }
     return {
       id,
       title: row?.title ?? null,
@@ -192,7 +247,7 @@ export class SurfacePageService {
         country_code: row?.country_code ?? null,
         is_verified: row?.author_is_verified === true || row?.is_verified === true ? true : null,
       },
-      external_ref_type: row?.external_ref_type ?? null,
+      external_ref_type: externalRefType,
       external_ref_id: row?.external_ref_id ?? null,
       link_url: null,
       link_title: null,

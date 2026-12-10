@@ -179,15 +179,18 @@ export class HubsCatalogService {
       // fall through
     }
 
-    // Seed catalog only when Archive is enabled.
-    const [seedSparks, seedLong] = await Promise.all([
-      this.seed.sparkSeedVideos().catch(() => [] as CountryPost[]),
-      this.seed.longFormVideos(8).catch(() => [] as CountryPost[]),
-    ]);
-
-    // Only if MIND is empty: small GraphQL fallback (never dilute a live MIND spine).
+    // When MIND has items: keep ranked spine only — do not append seed arrays (iOS).
+    // Seed / GraphQL only when MIND is empty.
+    let seedSparks: CountryPost[] = [];
+    let seedLong: CountryPost[] = [];
     let networkFallback: CountryPost[] = [];
     if (!mindPage.length) {
+      const [s, l] = await Promise.all([
+        this.seed.sparkSeedVideos().catch(() => [] as CountryPost[]),
+        this.seed.longFormVideos(8).catch(() => [] as CountryPost[]),
+      ]);
+      seedSparks = s;
+      seedLong = l;
       try {
         const recent = await this.posts.listRecent(36).catch(() => [] as CountryPost[]);
         networkFallback = (recent || [])
