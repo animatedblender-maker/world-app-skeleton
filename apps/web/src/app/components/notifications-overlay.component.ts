@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, HostListener, OnDestroy, OnInit } from '@angular/core';
 import { Subscription } from 'rxjs';
 
 import {
@@ -256,6 +256,13 @@ export class NotificationsOverlayComponent implements OnInit, OnDestroy {
 
   track(_: number, n: NotificationItem): string {
     return n.id;
+  }
+
+  @HostListener('document:keydown.escape', ['$event'])
+  onEscape(event: Event): void {
+    if (!this.open) return;
+    event.preventDefault();
+    this.close();
   }
 
   close(): void {

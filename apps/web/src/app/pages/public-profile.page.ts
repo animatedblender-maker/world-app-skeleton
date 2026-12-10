@@ -32,7 +32,7 @@ import { HubsCatalogService } from '../hubs/hubs-catalog.service';
         <div class="nav-title">{{ profile?.display_name || profile?.username || 'Profile' }}</div>
         <div class="nav-trailing">
           <button type="button" class="nav-btn" (click)="share()" aria-label="Share">↗</button>
-          <div class="overflow-wrap" *ngIf="profile && !isOwner">
+          <div class="overflow-wrap" *ngIf="profile">
             <button
               type="button"
               class="nav-btn"
@@ -46,12 +46,25 @@ import { HubsCatalogService } from '../hubs/hubs-catalog.service';
               <button type="button" role="menuitem" class="overflow-item" (click)="copyProfileLink()">
                 Copy link
               </button>
-              <button type="button" role="menuitem" class="overflow-item danger" (click)="reportProfile()">
-                Report
+              <button type="button" role="menuitem" class="overflow-item" (click)="share(); overflowOpen = false">
+                Share
               </button>
-              <button type="button" role="menuitem" class="overflow-item danger" (click)="blockProfile()">
-                Block
-              </button>
+              <ng-container *ngIf="isOwner; else visitorMenu">
+                <button type="button" role="menuitem" class="overflow-item" (click)="goOwnerEdit(); overflowOpen = false">
+                  Edit profile
+                </button>
+                <button type="button" role="menuitem" class="overflow-item" (click)="goOwnerSettings(); overflowOpen = false">
+                  Settings
+                </button>
+              </ng-container>
+              <ng-template #visitorMenu>
+                <button type="button" role="menuitem" class="overflow-item danger" (click)="reportProfile()">
+                  Report
+                </button>
+                <button type="button" role="menuitem" class="overflow-item danger" (click)="blockProfile()">
+                  Block
+                </button>
+              </ng-template>
             </div>
           </div>
         </div>
@@ -601,6 +614,13 @@ export class PublicProfilePageComponent implements OnInit {
   @HostListener('document:click')
   onDocClick(): void {
     if (!this.overflowOpen) return;
+    this.overflowOpen = false;
+  }
+
+  @HostListener('document:keydown.escape', ['$event'])
+  onEscape(event: Event): void {
+    if (!this.overflowOpen) return;
+    event.preventDefault();
     this.overflowOpen = false;
   }
 

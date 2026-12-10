@@ -851,6 +851,19 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges {
     this.overflowOpen = false;
   }
 
+  @HostListener('document:keydown.escape', ['$event'])
+  onEscape(event: Event): void {
+    if (this.lightboxUrl) {
+      event.preventDefault();
+      this.closePhotoLightbox();
+      return;
+    }
+    if (this.overflowOpen) {
+      event.preventDefault();
+      this.overflowOpen = false;
+    }
+  }
+
   get isOwnPost(): boolean {
     if (!this.meId || !this.post) return false;
     return this.post.author_id === this.meId || this.post.author?.user_id === this.meId;

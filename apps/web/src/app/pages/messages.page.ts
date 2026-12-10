@@ -1,4 +1,13 @@
-import { ChangeDetectorRef, Component, ElementRef, NgZone, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import {
+  ChangeDetectorRef,
+  Component,
+  ElementRef,
+  HostListener,
+  NgZone,
+  OnDestroy,
+  OnInit,
+  ViewChild,
+} from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { DomSanitizer, type SafeHtml } from '@angular/platform-browser';
@@ -4234,6 +4243,26 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
   openImageLightbox(url: string): void {
     this.lightboxUrl = url;
     this.forceUi();
+  }
+
+  @HostListener('document:keydown.escape', ['$event'])
+  onEscape(event: Event): void {
+    if (this.lightboxUrl) {
+      event.preventDefault();
+      this.closeImageLightbox();
+      return;
+    }
+    if (this.inboxMenuId) {
+      event.preventDefault();
+      this.inboxMenuId = null;
+      this.forceUi();
+      return;
+    }
+    if (this.messageMenuId) {
+      event.preventDefault();
+      this.messageMenuId = null;
+      this.forceUi();
+    }
   }
 
   closeImageLightbox(): void {

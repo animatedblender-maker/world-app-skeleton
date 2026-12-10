@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, HostListener, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 
@@ -105,14 +105,22 @@ import { ProfileService, type Profile } from '../core/services/profile.service';
             <span>Data &amp; privacy</span>
             <span class="chev">›</span>
           </button>
+          <button type="button" class="action-row" (click)="openTerms()">
+            <span>Terms of service</span>
+            <span class="chev">›</span>
+          </button>
         </section>
 
         <section class="section">
           <div class="section-title">Support</div>
           <div class="info-row"><span>App</span><span>Matterya</span></div>
           <div class="info-row"><span>Version</span><span>{{ appVersion }}</span></div>
+          <a class="action-row" href="mailto:legal@matterya.com?subject=Matterya%20help">
+            <span>Contact support</span>
+            <span class="chev">›</span>
+          </a>
           <a class="action-row" href="https://matterya.com" target="_blank" rel="noopener">
-            <span>Help center</span>
+            <span>matterya.com</span>
             <span class="chev">›</span>
           </a>
         </section>
@@ -459,8 +467,26 @@ export class AccountSettingsPageComponent implements OnInit {
     void this.router.navigate(['/privacy']);
   }
 
+  openTerms(): void {
+    void this.router.navigate(['/terms']);
+  }
+
   openStudio(): void {
     void this.router.navigate(['/studio']);
+  }
+
+  @HostListener('document:keydown.escape', ['$event'])
+  onEscape(event: Event): void {
+    if (this.busy) return;
+    if (this.confirmDelete) {
+      event.preventDefault();
+      this.confirmDelete = false;
+      return;
+    }
+    if (this.confirmDeactivate) {
+      event.preventDefault();
+      this.confirmDeactivate = false;
+    }
   }
 
   async logout(): Promise<void> {

@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, HostListener, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { Subscription } from 'rxjs';
@@ -65,12 +65,49 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           </div>
 
           <div class="watch-meta">
-            <h1 class="title">{{ catalog.displayHeadline(p) }}</h1>
+            <div class="title-row">
+              <h1 class="title">{{ catalog.displayHeadline(p) }}</h1>
+              <div class="overflow-wrap">
+                <button
+                  type="button"
+                  class="watch-more"
+                  aria-label="Video options"
+                  [attr.aria-expanded]="overflowOpen"
+                  (click)="toggleOverflow($event)"
+                >
+                  ⋮
+                </button>
+                <div class="overflow-menu" *ngIf="overflowOpen" (click)="$event.stopPropagation()" role="menu">
+                  <button type="button" role="menuitem" class="overflow-item" (click)="copyWatchLink()">
+                    Copy link
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class="overflow-item danger"
+                    *ngIf="!isOwnVideo"
+                    (click)="reportVideo()"
+                  >
+                    Report video
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class="overflow-item danger"
+                    *ngIf="!isOwnVideo && p.author_id"
+                    (click)="blockCreator()"
+                  >
+                    Block creator
+                  </button>
+                </div>
+              </div>
+            </div>
             <div class="stats" *ngIf="(p.view_count || 0) > 0 || p.created_at">
               <span *ngIf="(p.view_count || 0) > 0">{{ catalog.formatViews(p.view_count || 0) }}</span>
               <span *ngIf="(p.view_count || 0) > 0 && p.created_at"> · </span>
               <span *ngIf="p.created_at">{{ catalog.relativeTime(p.created_at) }}</span>
             </div>
+            <div class="watch-toast" *ngIf="actionToast">{{ actionToast }}</div>
 
             <div class="channel-row">
               <button type="button" class="channel-main" (click)="openChannel()">
@@ -837,12 +874,75 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           max-width: min(1920px, 100%);
         }
       }
+      .title-row {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        margin-bottom: 6px;
+      }
       .title {
         font-family: 'Iowan Old Style', Palatino, Georgia, serif;
         font-size: 20px;
         font-weight: 600;
         line-height: 1.25;
-        margin: 0 0 6px;
+        margin: 0;
+        flex: 1;
+        min-width: 0;
+      }
+      .watch-more {
+        border: 0;
+        background: transparent;
+        width: 36px;
+        height: 36px;
+        border-radius: 999px;
+        font-size: 18px;
+        line-height: 1;
+        color: var(--m-ink, #2c2825);
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+      .watch-more:hover {
+        background: var(--m-matte, #f0ebe4);
+      }
+      .overflow-wrap {
+        position: relative;
+        flex-shrink: 0;
+      }
+      .overflow-menu {
+        position: absolute;
+        top: calc(100% - 2px);
+        right: 0;
+        z-index: 50;
+        min-width: 180px;
+        padding: 6px;
+        border-radius: 12px;
+        background: var(--m-surface, #fefdfb);
+        border: 0.5px solid var(--m-border, #ddd8d1);
+        box-shadow: 0 12px 28px rgba(44, 40, 37, 0.16);
+      }
+      .overflow-item {
+        display: block;
+        width: 100%;
+        border: 0;
+        background: transparent;
+        text-align: left;
+        padding: 10px 12px;
+        border-radius: 8px;
+        font: inherit;
+        font-size: 14px;
+        color: var(--m-ink, #2c2825);
+        cursor: pointer;
+      }
+      .overflow-item:hover {
+        background: var(--m-matte, #f0ebe4);
+      }
+      .overflow-item.danger {
+        color: var(--m-danger, #ea000b);
+      }
+      .watch-toast {
+        margin: 0 0 10px;
+        font-size: 13px;
+        color: var(--m-ink-secondary, #6b645d);
       }
       .stats {
         font-size: 12px;
@@ -1520,6 +1620,10 @@ export class HubsWatchPageComponent implements OnInit, OnDestroy {
   shareFeedback = '';
   shareFeedbackKind: 'ok' | 'err' | '' = '';
   private shareFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
+  overflowOpen = false;
+  actionToast = '';
+  private actionToastTimer: ReturnType<typeof setTimeout> | null = null;
+  private static readonly BLOCKED_KEY = 'matterya.blocked.authors';
   homeCountryName = 'your country';
   homeCountryCode: string | null = null;
 
@@ -1572,11 +1676,89 @@ export class HubsWatchPageComponent implements OnInit, OnDestroy {
     });
   }
 
+  @HostListener('document:click')
+  onDocClick(): void {
+    if (!this.overflowOpen) return;
+    this.overflowOpen = false;
+  }
+
+  @HostListener('document:keydown.escape', ['$event'])
+  onEscape(event: Event): void {
+    if (this.shareOpen) {
+      event.preventDefault();
+      this.closeShare();
+      return;
+    }
+    if (this.overflowOpen) {
+      event.preventDefault();
+      this.overflowOpen = false;
+    }
+  }
+
+  get isOwnVideo(): boolean {
+    if (!this.meId || !this.post) return false;
+    return this.post.author_id === this.meId || this.post.author?.user_id === this.meId;
+  }
+
+  toggleOverflow(event: Event): void {
+    event.stopPropagation();
+    this.overflowOpen = !this.overflowOpen;
+  }
+
+  closeOverflow(): void {
+    this.overflowOpen = false;
+  }
+
+  private flashAction(msg: string): void {
+    this.actionToast = msg;
+    if (this.actionToastTimer) clearTimeout(this.actionToastTimer);
+    this.actionToastTimer = setTimeout(() => {
+      this.actionToast = '';
+      this.paint();
+    }, 2200);
+    this.paint();
+  }
+
+  async copyWatchLink(): Promise<void> {
+    this.closeOverflow();
+    const ok = await this.writeClipboard(this.shareUrl);
+    this.flashAction(ok ? 'Link copied' : 'Copy failed');
+  }
+
+  async reportVideo(): Promise<void> {
+    this.closeOverflow();
+    if (!this.post?.id || this.isOwnVideo) return;
+    const reason = window.prompt('Report this video', 'spam')?.trim();
+    if (!reason) return;
+    try {
+      const ok = await this.posts.reportPost(this.post.id, reason);
+      this.flashAction(ok ? 'Video reported. Thank you.' : 'Could not report video.');
+    } catch (e: any) {
+      this.flashAction(e?.message || 'Could not report video.');
+    }
+  }
+
+  blockCreator(): void {
+    this.closeOverflow();
+    const authorId = this.post?.author_id || this.post?.author?.user_id;
+    if (!authorId || this.isOwnVideo) return;
+    try {
+      const raw = localStorage.getItem(HubsWatchPageComponent.BLOCKED_KEY);
+      const ids = new Set<string>(raw ? (JSON.parse(raw) as string[]) : []);
+      ids.add(authorId);
+      localStorage.setItem(HubsWatchPageComponent.BLOCKED_KEY, JSON.stringify([...ids]));
+    } catch {
+      // ignore
+    }
+    this.flashAction('Blocked. Their videos will be hidden where possible.');
+  }
+
   ngOnDestroy(): void {
     this.loadSeq += 1;
     this.routeSub?.unsubscribe();
     this.unbindWatchDesktopNav();
     if (this.shareFeedbackTimer) clearTimeout(this.shareFeedbackTimer);
+    if (this.actionToastTimer) clearTimeout(this.actionToastTimer);
     if (this.playback.post && this.playback.expanded) {
       this.playback.minimize();
     }

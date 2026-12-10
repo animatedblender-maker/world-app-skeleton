@@ -4,6 +4,7 @@ import {
   Component,
   ElementRef,
   EventEmitter,
+  HostListener,
   Input,
   OnDestroy,
   Output,
@@ -363,6 +364,13 @@ export class PostComposerModalComponent implements OnDestroy {
     } catch {
       // ignore
     }
+  }
+
+  @HostListener('document:keydown.escape', ['$event'])
+  onEscape(event: Event): void {
+    if (!this.open || this.busy) return;
+    event.preventDefault();
+    this.requestClose();
   }
 
   requestClose(): void {

@@ -1,12 +1,13 @@
 ﻿
 import { CommonModule } from '@angular/common';
-import { Component, OnDestroy, OnInit } from '@angular/core';
+import { Component, HostListener, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 
 import { CountriesService, type CountryModel } from '../data/countries.service';
 import { SearchService } from '../search/search.service';
 import { AuthService } from '../core/services/auth.service';
+import { MessagesService } from '../core/services/messages.service';
 import { PostsService } from '../core/services/posts.service';
 import {
   ProfileService,
@@ -131,16 +132,25 @@ type SearchScope = 'top' | 'people' | 'content';
                   </div>
                 </div>
               </button>
-              <button
-                *ngIf="meId && !isAuthorSelf(person.user_id)"
-                class="follow-chip"
-                type="button"
-                [class.following]="isFollowingAuthor(person.user_id)"
-                (click)="toggleFollowAuthor(person.user_id); $event.stopPropagation()"
-                [disabled]="followBusyFor(person.user_id)"
-              >
-                {{ isFollowingAuthor(person.user_id) ? 'Following' : 'Follow' }}
-              </button>
+              <div class="person-actions" *ngIf="meId && !isAuthorSelf(person.user_id)">
+                <button
+                  class="msg-chip"
+                  type="button"
+                  (click)="messagePerson(person); $event.stopPropagation()"
+                  [disabled]="messageBusyFor(person.user_id)"
+                >
+                  {{ messageBusyFor(person.user_id) ? '…' : 'Message' }}
+                </button>
+                <button
+                  class="follow-chip"
+                  type="button"
+                  [class.following]="isFollowingAuthor(person.user_id)"
+                  (click)="toggleFollowAuthor(person.user_id); $event.stopPropagation()"
+                  [disabled]="followBusyFor(person.user_id)"
+                >
+                  {{ isFollowingAuthor(person.user_id) ? 'Following' : 'Follow' }}
+                </button>
+              </div>
             </div>
           </div>
           <button
@@ -202,16 +212,59 @@ type SearchScope = 'top' | 'people' | 'content';
                     </div>
                   </div>
                 </div>
-                <button
-                  *ngIf="meId && !isAuthorSelf(post.author_id)"
-                  class="follow-chip"
-                  type="button"
-                  [class.following]="isFollowingAuthor(post.author_id)"
-                  (click)="toggleFollowAuthor(post.author_id); $event.stopPropagation()"
-                  [disabled]="followBusyFor(post.author_id)"
-                >
-                  {{ isFollowingAuthor(post.author_id) ? 'Following' : 'Follow' }}
-                </button>
+                <div class="post-head-actions">
+                  <button
+                    *ngIf="meId && !isAuthorSelf(post.author_id)"
+                    class="follow-chip"
+                    type="button"
+                    [class.following]="isFollowingAuthor(post.author_id)"
+                    (click)="toggleFollowAuthor(post.author_id); $event.stopPropagation()"
+                    [disabled]="followBusyFor(post.author_id)"
+                  >
+                    {{ isFollowingAuthor(post.author_id) ? 'Following' : 'Follow' }}
+                  </button>
+                  <div class="overflow-wrap">
+                    <button
+                      type="button"
+                      class="icon-ghost"
+                      aria-label="More"
+                      [attr.aria-expanded]="overflowPostId === post.id"
+                      (click)="togglePostOverflow(post.id, $event)"
+                    >
+                      ⋯
+                    </button>
+                    <div
+                      class="overflow-menu"
+                      *ngIf="overflowPostId === post.id"
+                      (click)="$event.stopPropagation()"
+                      role="menu"
+                    >
+                      <button type="button" role="menuitem" class="overflow-item" (click)="copyPostLink(post)">
+                        Copy link
+                      </button>
+                      <button type="button" role="menuitem" class="overflow-item" (click)="openPost(post); closePostOverflow()">
+                        Open
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="overflow-item"
+                        (click)="sharePostToCountry(post, $event); closePostOverflow()"
+                      >
+                        Share to country
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="overflow-item danger"
+                        *ngIf="meId && !isAuthorSelf(post.author_id)"
+                        (click)="reportSearchPost(post)"
+                      >
+                        Report
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
 
               <div
@@ -419,8 +472,8 @@ type SearchScope = 'top' | 'people' | 'content';
                 <button
                   class="post-action share"
                   type="button"
-                  (click)="sharePostToCountry(post, $event)"
-                  aria-label="Share to your country"
+                  (click)="sharePostAnywhere(post, $event)"
+                  aria-label="Share"
                 >
                   <span class="icon">{{ '\u{1F517}' }}</span>
                 </button>
@@ -814,23 +867,87 @@ type SearchScope = 'top' | 'people' | 'content';
       .author-info { flex: 1; min-width: 0; }
       .author-name { font-weight: 650; font-size: 14px; color: var(--m-ink, #2c2825); }
       .author-meta { font-size: 12px; color: var(--m-ink-muted, #948b82); }
+      .person-actions,
+      .post-head-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
+      }
+      .msg-chip,
       .follow-chip {
         border: 0;
         border-radius: 999px;
         padding: 7px 14px;
-        background: var(--m-ink, #2c2825);
-        color: var(--m-paper, #f8f6f2);
         font-size: 12px;
         font-weight: 700;
         cursor: pointer;
         flex-shrink: 0;
+      }
+      .msg-chip {
+        background: var(--m-matte, #f6f3ef);
+        color: var(--m-ink, #2c2825);
+        border: 0.5px solid var(--m-border, #ddd8d1);
+      }
+      .msg-chip:disabled,
+      .follow-chip:disabled { opacity: 0.55; cursor: not-allowed; }
+      .follow-chip {
+        background: var(--m-ink, #2c2825);
+        color: var(--m-paper, #f8f6f2);
       }
       .follow-chip.following {
         background: var(--m-surface-muted, var(--m-canvas-muted, #f2f0ec));
         color: var(--m-ink-secondary, #6b645d);
         border: 0.5px solid var(--m-border, #ddd8d1);
       }
-      .follow-chip:disabled { opacity: 0.55; cursor: not-allowed; }
+      .icon-ghost {
+        border: 0;
+        background: transparent;
+        width: 34px;
+        height: 34px;
+        border-radius: 999px;
+        font-size: 18px;
+        line-height: 1;
+        color: var(--m-ink, #2c2825);
+        cursor: pointer;
+      }
+      .icon-ghost:hover {
+        background: var(--m-matte, #f0ebe4);
+      }
+      .overflow-wrap {
+        position: relative;
+      }
+      .overflow-menu {
+        position: absolute;
+        top: calc(100% - 2px);
+        right: 0;
+        z-index: 40;
+        min-width: 168px;
+        padding: 6px;
+        border-radius: 12px;
+        background: var(--m-surface, #fefdfb);
+        border: 0.5px solid var(--m-border, #ddd8d1);
+        box-shadow: 0 12px 28px rgba(44, 40, 37, 0.16);
+      }
+      .overflow-item {
+        display: block;
+        width: 100%;
+        border: 0;
+        background: transparent;
+        text-align: left;
+        padding: 10px 12px;
+        border-radius: 8px;
+        font: inherit;
+        font-size: 14px;
+        color: var(--m-ink, #2c2825);
+        cursor: pointer;
+      }
+      .overflow-item:hover {
+        background: var(--m-matte, #f0ebe4);
+      }
+      .overflow-item.danger {
+        color: var(--m-danger, #ea000b);
+      }
       .load-more-btn {
         margin-top: 12px;
         border: 0.5px solid var(--m-border, #ddd8d1);
@@ -1305,9 +1422,11 @@ export class SearchPageComponent implements OnInit, OnDestroy {
   playingSearchPostId: string | null = null;
   playingSearchMediaIdx = 0;
   lightboxUrl: string | null = null;
+  overflowPostId: string | null = null;
 
   meId: string | null = null;
   profile: Profile | null = null;
+  private messageBusyMap = new Map<string, boolean>();
 
   likeOpen: Record<string, boolean> = {};
   likeItems: Record<string, PostLike[]> = {};
@@ -1350,9 +1469,29 @@ export class SearchPageComponent implements OnInit, OnDestroy {
     private postsService: PostsService,
     private profiles: ProfileService,
     private followService: FollowService,
+    private messages: MessagesService,
     private fakeData: FakeDataService,
     private hubsPlayback: HubsPlaybackService
   ) {}
+
+  @HostListener('document:click')
+  onDocClick(): void {
+    if (!this.overflowPostId) return;
+    this.overflowPostId = null;
+  }
+
+  @HostListener('document:keydown.escape', ['$event'])
+  onEscape(event: Event): void {
+    if (this.lightboxUrl) {
+      event.preventDefault();
+      this.closeImageLightbox();
+      return;
+    }
+    if (this.overflowPostId) {
+      event.preventDefault();
+      this.overflowPostId = null;
+    }
+  }
 
   async ngOnInit(): Promise<void> {
     this.setAppBackground('feed');
@@ -1573,6 +1712,92 @@ export class SearchPageComponent implements OnInit, OnDestroy {
       return;
     }
     void this.router.navigate(['/post', post.id]);
+  }
+
+  togglePostOverflow(postId: string, event: Event): void {
+    event.stopPropagation();
+    this.overflowPostId = this.overflowPostId === postId ? null : postId;
+  }
+
+  closePostOverflow(): void {
+    this.overflowPostId = null;
+  }
+
+  async copyPostLink(post: CountryPost): Promise<void> {
+    this.closePostOverflow();
+    if (!post?.id) return;
+    const url = `${window.location.origin}/post/${post.id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      this.postShareFeedback[post.id] = 'Link copied';
+      window.setTimeout(() => {
+        if (this.postShareFeedback[post.id] === 'Link copied') delete this.postShareFeedback[post.id];
+      }, 1600);
+    } catch {
+      this.postShareFeedback[post.id] = 'Copy failed';
+    }
+  }
+
+  async reportSearchPost(post: CountryPost): Promise<void> {
+    this.closePostOverflow();
+    if (!post?.id || this.isAuthorSelf(post.author_id)) return;
+    const reason = window.prompt('Report this post', 'spam')?.trim();
+    if (!reason) return;
+    try {
+      await this.postsService.reportPost(post.id, reason);
+      this.postShareFeedback[post.id] = 'Reported — thank you';
+    } catch {
+      this.postShareFeedback[post.id] = 'Report failed';
+    }
+    window.setTimeout(() => {
+      if (this.postShareFeedback[post.id]) delete this.postShareFeedback[post.id];
+    }, 1800);
+  }
+
+  async sharePostAnywhere(post: CountryPost, event?: Event): Promise<void> {
+    event?.stopPropagation?.();
+    if (!post?.id) return;
+    const url = `${window.location.origin}/post/${post.id}`;
+    const title = displayText(post.title || post.body || 'Matterya post').slice(0, 80) || 'Matterya';
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share({ title, url });
+        this.postShareFeedback[post.id] = 'Shared';
+      } else {
+        await navigator.clipboard.writeText(url);
+        this.postShareFeedback[post.id] = 'Link copied';
+      }
+    } catch {
+      try {
+        await navigator.clipboard.writeText(url);
+        this.postShareFeedback[post.id] = 'Link copied';
+      } catch {
+        this.postShareFeedback[post.id] = 'Share failed';
+      }
+    }
+    window.setTimeout(() => {
+      if (this.postShareFeedback[post.id]) delete this.postShareFeedback[post.id];
+    }, 1800);
+  }
+
+  messageBusyFor(userId?: string | null): boolean {
+    if (!userId) return false;
+    return !!this.messageBusyMap.get(userId);
+  }
+
+  async messagePerson(person: Profile): Promise<void> {
+    if (!person?.user_id || !this.meId || this.isAuthorSelf(person.user_id)) return;
+    if (this.messageBusyFor(person.user_id)) return;
+    this.messageBusyMap.set(person.user_id, true);
+    try {
+      const convo = await this.messages.startConversation(person.user_id);
+      const id = (convo as any)?.id || (convo as any)?.conversation_id;
+      void this.router.navigate(['/messages'], { queryParams: id ? { c: id } : {} });
+    } catch {
+      // keep silent — navigation failure is rare
+    } finally {
+      this.messageBusyMap.set(person.user_id, false);
+    }
   }
 
   openUserProfile(profile: Profile): void {

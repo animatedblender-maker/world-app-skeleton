@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, HostListener, OnInit } from '@angular/core';
 import { Router } from '@angular/router';
 
 import { BottomTabsComponent } from '../components/bottom-tabs.component';
@@ -53,8 +53,32 @@ type LibrarySection = 'posts' | 'savedPosts' | 'savedVideos' | 'savedReels';
             </div>
             <div class="identity-text">
               <div class="name-row">
-                <div class="display-name" *ngIf="profile.display_name">{{ profile.display_name }}</div>
-                <app-verified-badge *ngIf="verified" [size]="18"></app-verified-badge>
+                <div class="name-badge">
+                  <div class="display-name" *ngIf="profile.display_name">{{ profile.display_name }}</div>
+                  <app-verified-badge *ngIf="verified" [size]="18"></app-verified-badge>
+                </div>
+                <div class="overflow-wrap">
+                  <button
+                    type="button"
+                    class="icon-ghost"
+                    aria-label="More"
+                    [attr.aria-expanded]="overflowOpen"
+                    (click)="toggleOverflow($event)"
+                  >
+                    ⋯
+                  </button>
+                  <div class="overflow-menu" *ngIf="overflowOpen" (click)="$event.stopPropagation()" role="menu">
+                    <button type="button" role="menuitem" class="overflow-item" (click)="copyProfileLink()">
+                      Copy link
+                    </button>
+                    <button type="button" role="menuitem" class="overflow-item" (click)="shareProfile()">
+                      Share
+                    </button>
+                    <button type="button" role="menuitem" class="overflow-item" (click)="openSettings(); closeOverflow()">
+                      Settings
+                    </button>
+                  </div>
+                </div>
               </div>
               <div class="handle" *ngIf="profile.username">@{{ profile.username }}</div>
               <div class="stats">
@@ -194,11 +218,68 @@ type LibrarySection = 'posts' | 'savedPosts' | 'savedVideos' | 'savedReels';
         height: 100%;
         object-fit: cover;
       }
+      .identity-text {
+        flex: 1;
+        min-width: 0;
+      }
       .name-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        width: 100%;
+      }
+      .name-badge {
         display: inline-flex;
         align-items: center;
         gap: 5px;
-        flex-wrap: wrap;
+        min-width: 0;
+      }
+      .icon-ghost {
+        border: 0;
+        background: transparent;
+        width: 36px;
+        height: 36px;
+        border-radius: 999px;
+        font-size: 18px;
+        line-height: 1;
+        color: var(--m-ink, #2c2825);
+        cursor: pointer;
+      }
+      .icon-ghost:hover {
+        background: var(--m-matte, #f0ebe4);
+      }
+      .overflow-wrap {
+        position: relative;
+        flex-shrink: 0;
+      }
+      .overflow-menu {
+        position: absolute;
+        top: calc(100% - 2px);
+        right: 0;
+        z-index: 40;
+        min-width: 168px;
+        padding: 6px;
+        border-radius: 12px;
+        background: var(--m-surface, #fefdfb);
+        border: 0.5px solid var(--m-border, #ddd8d1);
+        box-shadow: 0 12px 28px rgba(44, 40, 37, 0.16);
+      }
+      .overflow-item {
+        display: block;
+        width: 100%;
+        border: 0;
+        background: transparent;
+        text-align: left;
+        padding: 10px 12px;
+        border-radius: 8px;
+        font: inherit;
+        font-size: 14px;
+        color: var(--m-ink, #2c2825);
+        cursor: pointer;
+      }
+      .overflow-item:hover {
+        background: var(--m-matte, #f0ebe4);
       }
       .display-name {
         font-family: var(--m-serif);
@@ -491,6 +572,7 @@ export class OwnerProfilePageComponent implements OnInit {
   followers = 0;
   following = 0;
   loadingPosts = false;
+  overflowOpen = false;
   section: LibrarySection = 'posts';
   sections: { id: LibrarySection; title: string }[] = [
     { id: 'posts', title: 'Posts' },
@@ -512,6 +594,56 @@ export class OwnerProfilePageComponent implements OnInit {
 
   async ngOnInit(): Promise<void> {
     await this.load();
+  }
+
+  @HostListener('document:click')
+  onDocClick(): void {
+    if (!this.overflowOpen) return;
+    this.overflowOpen = false;
+  }
+
+  @HostListener('document:keydown.escape', ['$event'])
+  onEscape(event: Event): void {
+    if (!this.overflowOpen) return;
+    event.preventDefault();
+    this.overflowOpen = false;
+  }
+
+  toggleOverflow(event: Event): void {
+    event.stopPropagation();
+    this.overflowOpen = !this.overflowOpen;
+  }
+
+  closeOverflow(): void {
+    this.overflowOpen = false;
+  }
+
+  async copyProfileLink(): Promise<void> {
+    this.closeOverflow();
+    if (!this.profile) return;
+    const slug = this.profile.username || this.profile.user_id;
+    const url = `${window.location.origin}/user/${slug}`;
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      // ignore
+    }
+  }
+
+  async shareProfile(): Promise<void> {
+    this.closeOverflow();
+    if (!this.profile) return;
+    const slug = this.profile.username || this.profile.user_id;
+    const url = `${window.location.origin}/user/${slug}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: this.profile.display_name || slug, url });
+      } else {
+        await navigator.clipboard.writeText(url);
+      }
+    } catch {
+      // cancelled
+    }
   }
 
   readonly hubsChannelLabel = MatteryaCopy.yourChannelOnHubs;
