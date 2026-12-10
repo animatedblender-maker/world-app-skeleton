@@ -689,6 +689,11 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   @Input() allowsFullscreen = false;
   @Input() centerOverlayMode: 'always' | 'on-click' = 'on-click';
   @Input() tapBehavior: 'toggle' | 'emit' | 'none' = 'toggle';
+  /**
+   * When true (default), pause while scrolled out of view — Feed playGate behavior.
+   * Hubs watch sets false so scrolling related keeps the film playing (YouTube).
+   */
+  @Input() pauseWhenOutOfView = true;
   @Input() adPlacement: 'video' | 'reel' | null = null;
   @Input() adCountryCode: string | null = null;
   @Input() adContentCountryCode: string | null = null;
@@ -1375,7 +1380,7 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     window.addEventListener('video-player-mute', this.muteHandler);
     window.addEventListener('video-player-ad-focus', this.adFocusHandler);
     window.addEventListener('video-player-content-focus', this.contentFocusHandler);
-    // iOS: elect play ≥12%, keep until <8%.
+    // iOS Feed: elect play ≥12%, keep until <8%. Hubs watch disables pause-on-scroll.
     this.observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -1395,11 +1400,14 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
               this.requestAutoplay(video);
             }
             this.autoPaused = false;
-          } else if (wasInView || !video.paused) {
+          } else if (this.pauseWhenOutOfView && (wasInView || !video.paused)) {
             if (!video.paused && !video.ended) {
               this.autoPaused = true;
               video.pause();
             }
+          } else if (!this.pauseWhenOutOfView) {
+            // Stay "in view" for resume/autoplay bookkeeping while scrolled.
+            this.isInView = true;
           }
         }
       },
