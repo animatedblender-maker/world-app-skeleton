@@ -580,10 +580,11 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           --watch-meta: clamp(0.75rem, 0.85vw, 0.8125rem);
           --watch-comment: clamp(0.875rem, 0.95vw, 0.9375rem);
           --watch-comment-name: clamp(0.75rem, 0.85vw, 0.8125rem);
-          --watch-related-title: 0.875rem;
-          --watch-related-sub: 0.75rem;
+          --watch-related-title: 1rem;
+          --watch-related-sub: 0.8125rem;
+          --watch-related-section: 1.125rem;
           --watch-thumb-w: 42%;
-          --watch-card-gap: 0.5rem;
+          --watch-card-gap: 0.625rem;
         }
         .watch-shell {
           height: auto;
@@ -777,10 +778,11 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           padding: 10px 18px;
         }
         .related .section-title {
-          font-size: clamp(0.9375rem, 1vw, 1rem);
-          margin-bottom: 0.25rem;
+          font-size: var(--watch-related-section) !important;
+          margin-bottom: 0.5rem;
+          font-weight: 700;
         }
-        /* YouTube-ratio related card — relative to rail width */
+        /* Larger related cards — scale with rail */
         .related-row {
           display: flex;
           align-items: flex-start;
@@ -808,7 +810,7 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           height: auto;
           max-width: var(--watch-thumb-w);
           aspect-ratio: 16 / 9;
-          border-radius: 0.5rem;
+          border-radius: 0.625rem;
           flex-shrink: 0;
           overflow: hidden;
           background: #171412;
@@ -822,7 +824,7 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
         .r-meta {
           flex: 1;
           min-width: 0;
-          padding-top: 0;
+          padding-top: 0.125rem;
         }
         .r-title {
           font-size: var(--watch-related-title) !important;
@@ -835,66 +837,24 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
         }
         .r-sub {
           font-size: var(--watch-related-sub) !important;
-          margin-top: 0.25rem;
-          line-height: 1.3;
+          margin-top: 0.35rem;
+          line-height: 1.35;
           color: var(--m-ink-secondary, #6b645d);
         }
       }
-      /* 1024–1279: sidebar 300 · thumb 128×72 · gap 16 */
+      /* 1024–1279: larger rail · thumb 168×94.5 · title 15 · sub 13 */
       @media (min-width: 1024px) {
         :host {
-          --watch-side: 300px;
-          --watch-gap: 16px;
-          --watch-thumb-w: 128px;
-          --watch-card-gap: 0.5rem;
+          --watch-side: 380px;
+          --watch-gap: 20px;
+          --watch-thumb-w: 168px;
+          --watch-card-gap: 0.625rem;
+          --watch-related-title: 0.9375rem;
+          --watch-related-sub: 0.8125rem;
+          --watch-related-section: 1.125rem;
         }
         .watch-layout {
           grid-template-columns: minmax(0, 1fr) var(--watch-side);
-        }
-        .r-thumb {
-          width: 128px;
-          height: 72px;
-          max-width: 128px;
-        }
-      }
-      /* 1280–1439: sidebar 320 · thumb 144×81 · gap 20 */
-      @media (min-width: 1280px) {
-        :host {
-          --watch-side: 320px;
-          --watch-gap: 20px;
-          --watch-thumb-w: 144px;
-        }
-        .player-stage {
-          max-height: min(86vh, 90dvh);
-        }
-        .r-thumb {
-          width: 144px;
-          height: 81px;
-          max-width: 144px;
-        }
-      }
-      /* 1440–1919: sidebar 360 · thumb 160×90 · gap 24 */
-      @media (min-width: 1440px) {
-        :host {
-          --watch-side: 360px;
-          --watch-gap: 24px;
-          --watch-thumb-w: 160px;
-        }
-        .r-thumb {
-          width: 160px;
-          height: 90px;
-          max-width: 160px;
-        }
-      }
-      /* 1920–2559: sidebar 402 · thumb 168×94.5 · gap 24 */
-      @media (min-width: 1920px) {
-        :host {
-          --watch-side: 402px;
-          --watch-gap: 24px;
-          --watch-thumb-w: 168px;
-        }
-        .player-stage {
-          max-height: min(88vh, 92dvh);
         }
         .r-thumb {
           width: 168px;
@@ -902,17 +862,76 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           max-width: 168px;
         }
       }
-      /* ≥2560: sidebar 440 · thumb 192×108 · gap 32 */
-      @media (min-width: 2560px) {
+      /* 1280–1439: rail 420 · thumb 184×103.5 · title 16 · sub 13 */
+      @media (min-width: 1280px) {
         :host {
-          --watch-side: 440px;
-          --watch-gap: 32px;
-          --watch-thumb-w: 192px;
+          --watch-side: 420px;
+          --watch-gap: 24px;
+          --watch-thumb-w: 184px;
+          --watch-related-title: 1rem;
+          --watch-related-sub: 0.8125rem;
+          --watch-related-section: 1.1875rem;
+        }
+        .player-stage {
+          max-height: min(86vh, 90dvh);
         }
         .r-thumb {
-          width: 192px;
-          height: 108px;
-          max-width: 192px;
+          width: 184px;
+          height: 103.5px;
+          max-width: 184px;
+        }
+      }
+      /* 1440–1919: rail 480 · thumb 210×118 · title 16 · sub 14 */
+      @media (min-width: 1440px) {
+        :host {
+          --watch-side: 480px;
+          --watch-gap: 28px;
+          --watch-thumb-w: 210px;
+          --watch-card-gap: 0.75rem;
+          --watch-related-title: 1.0625rem;
+          --watch-related-sub: 0.875rem;
+          --watch-related-section: 1.25rem;
+        }
+        .r-thumb {
+          width: 210px;
+          height: 118px;
+          max-width: 210px;
+        }
+      }
+      /* 1920–2559: rail 540 · thumb 232×130.5 · title 17 · sub 14 */
+      @media (min-width: 1920px) {
+        :host {
+          --watch-side: 540px;
+          --watch-gap: 28px;
+          --watch-thumb-w: 232px;
+          --watch-related-title: 1.125rem;
+          --watch-related-sub: 0.875rem;
+          --watch-related-section: 1.3125rem;
+        }
+        .player-stage {
+          max-height: min(88vh, 92dvh);
+        }
+        .r-thumb {
+          width: 232px;
+          height: 130.5px;
+          max-width: 232px;
+        }
+      }
+      /* ≥2560: rail 600 · thumb 256×144 · title 18 · sub 15 */
+      @media (min-width: 2560px) {
+        :host {
+          --watch-side: 600px;
+          --watch-gap: 32px;
+          --watch-thumb-w: 256px;
+          --watch-card-gap: 0.875rem;
+          --watch-related-title: 1.1875rem;
+          --watch-related-sub: 0.9375rem;
+          --watch-related-section: 1.375rem;
+        }
+        .r-thumb {
+          width: 256px;
+          height: 144px;
+          max-width: 256px;
         }
       }
       .title-row {
