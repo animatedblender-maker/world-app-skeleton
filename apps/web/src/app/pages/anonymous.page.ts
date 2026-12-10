@@ -91,7 +91,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
             </button>
           </div>
           <div class="anon-brand">
-            <!-- iOS MasqueradeBrandMark: same MatteryaMasqueradeLogoView + wordmark. -->
+            <!-- iOS MasqueradeBrandMark: logo + wordmark; chip sits to the right of the title. -->
             <div class="anon-title-row" *ngIf="view.kind === 'shell' && phase === 'ready'; else plainTitle">
               <svg class="masquerade-logo" viewBox="0 0 100 100" aria-hidden="true" width="26" height="26">
                 <path
@@ -113,16 +113,11 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
                 />
               </svg>
               <div class="anon-title">{{ headerTitle }}</div>
+              <span class="anon-chip" *ngIf="phase === 'ready'">{{ copy.anonymousModeChip }}</span>
             </div>
             <ng-template #plainTitle>
               <div class="anon-title">{{ headerTitle }}</div>
             </ng-template>
-            <div
-              class="anon-chip"
-              *ngIf="phase === 'ready' && view.kind === 'shell'"
-            >
-              {{ copy.anonymousModeChip }}
-            </div>
           </div>
           <div class="anon-top-actions" *ngIf="phase === 'ready'; else topActionsSpacer">
             <button
@@ -907,8 +902,11 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         --masq-title: clamp(1.35rem, 4.5vw, 1.625rem);
         --masq-body: clamp(0.9375rem, 2.6vw, 1.0625rem);
         --masq-meta: clamp(0.75rem, 2.1vw, 0.875rem);
-        --masq-card-pad: clamp(1rem, 2.5vw, 1.25rem);
+        --masq-card-pad-y: clamp(1.25rem, 3vw, 1.625rem);
+        --masq-card-pad-x: clamp(1.125rem, 2.5vw, 1.375rem);
+        --masq-card-pad: var(--masq-card-pad-y) var(--masq-card-pad-x);
         --masq-card-radius: clamp(0.875rem, 1.8vw, 1.125rem);
+        --masq-card-min-h: clamp(8rem, 18vw, 10.5rem);
         --masq-gap: clamp(0.75rem, 1.8vw, 1rem);
         --masq-tab: clamp(0.75rem, 2.2vw, 0.8125rem);
         --masq-post-title: clamp(1.0625rem, 2.8vw, 1.1875rem);
@@ -1020,6 +1018,9 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       }
       .anon-brand {
         flex: 1 1 auto;
+        display: flex;
+        justify-content: center;
+        align-items: center;
         text-align: center;
         min-width: 0;
         overflow: hidden;
@@ -1028,7 +1029,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        gap: 6px;
+        gap: 0.4rem;
         max-width: 100%;
         color: var(--m-ink, #2c2825);
       }
@@ -1047,18 +1048,24 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         text-overflow: ellipsis;
         white-space: nowrap;
       }
+      /* Smaller capsule, nudged right of the wordmark, vertically centered */
       .anon-chip {
-        display: inline-block;
-        margin-top: 0.25rem;
-        font-size: clamp(0.5625rem, 1.6vw, 0.6875rem);
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        margin: 0 0 0 0.35rem;
+        font-size: 0.5rem;
         font-weight: 700;
-        letter-spacing: 0.04em;
+        letter-spacing: 0.05em;
         text-transform: uppercase;
+        line-height: 1;
         color: var(--m-ink-muted, #948b82);
-        padding: 0.125rem 0.5rem;
+        padding: 0.2rem 0.45rem;
         border-radius: 999px;
         border: 0.5px solid var(--m-border, #ddd8d1);
         background: var(--m-canvas-muted, #f2f0ec);
+        white-space: nowrap;
+        transform: translateY(1px);
       }
       .wilde {
         padding: 0 var(--masq-pad) 0.625rem;
@@ -1365,7 +1372,8 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       }
       .space-card,
       .post-card {
-        display: block;
+        display: flex;
+        flex-direction: column;
         width: 100%;
         text-align: left;
         border: 1px solid var(--m-border, #ddd8d1);
@@ -1378,6 +1386,17 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         color: inherit;
         cursor: pointer;
         box-shadow: 0 10px 28px rgba(44, 40, 37, 0.06);
+        min-height: var(--masq-card-min-h);
+      }
+      .post-card .post-body,
+      .space-card .space-desc {
+        flex: 1 1 auto;
+      }
+      .post-card .post-actions,
+      .post-card .post-meta,
+      .space-card .space-meta {
+        margin-top: auto;
+        padding-top: 0.75rem;
       }
       .space-card-top {
         display: flex;
@@ -1398,12 +1417,12 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       }
       .space-desc,
       .post-body {
-        margin: 0.5rem 0 0;
+        margin: 0.75rem 0 0;
         color: var(--m-ink-secondary, #6b645d);
-        font-size: clamp(0.8125rem, 2.2vw, 0.9375rem);
-        line-height: 1.45;
+        font-size: clamp(0.875rem, 2.2vw, 1rem);
+        line-height: 1.5;
         display: -webkit-box;
-        -webkit-line-clamp: 4;
+        -webkit-line-clamp: 5;
         -webkit-box-orient: vertical;
         overflow: hidden;
       }
@@ -1703,8 +1722,11 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
           --masq-title: clamp(1.5rem, 1.5vw, 1.75rem);
           --masq-body: clamp(1rem, 1.05vw, 1.125rem);
           --masq-meta: clamp(0.8125rem, 0.9vw, 0.9375rem);
-          --masq-card-pad: clamp(1.125rem, 1.3vw, 1.375rem);
+          --masq-card-pad-y: clamp(1.375rem, 1.5vw, 1.75rem);
+          --masq-card-pad-x: clamp(1.25rem, 1.4vw, 1.625rem);
+          --masq-card-pad: var(--masq-card-pad-y) var(--masq-card-pad-x);
           --masq-card-radius: 1.125rem;
+          --masq-card-min-h: clamp(9rem, 14vw, 11.5rem);
           --masq-gap: clamp(0.875rem, 1.1vw, 1.125rem);
           --masq-tab: clamp(0.8125rem, 0.9vw, 0.875rem);
           --masq-post-title: clamp(1.125rem, 1.15vw, 1.25rem);
