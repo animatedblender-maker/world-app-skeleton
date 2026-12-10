@@ -29,6 +29,7 @@ import {
   newIdempotencyKey,
   SurfacePageService,
 } from '../core/services/surface-page.service';
+import { ContentCacheService } from '../core/services/content-cache.service';
 import { EngagementBatchService } from '../core/services/engagement-batch.service';
 import { RemoteConfigService } from '../core/services/remote-config.service';
 import { HubsPlaybackService } from '../hubs/hubs-playback.service';
@@ -644,6 +645,9 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   private visibilityListener?: () => void;
   /** Session-viewed video ids — never silently reshuffle these to the front. */
   private viewedVideoIds = new Set<string>();
+  /** True when returning from Sparks — soft-merge + restore focus, no skeleton flash. */
+  private returningFromSparks = false;
+  private pendingRestoreFocusId: string | null = null;
 
   constructor(
     private postsService: PostsService,
@@ -660,11 +664,15 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     private router: Router,
     private cdr: ChangeDetectorRef,
     private engagement: EngagementBatchService,
-    private remoteConfig: RemoteConfigService
+    private remoteConfig: RemoteConfigService,
+    private contentCache: ContentCacheService
   ) {}
 
   async ngOnInit(): Promise<void> {
     void this.remoteConfig.refreshIfNeeded();
+    // Instant first paint from disk/session cache (iOS ContentCache).
+    this.paintFromCache();
+    this.peekReturnBookmark();
     // Fire-and-forget so a hung network never blocks bootstrap forever.
     void this.refresh().then(() => this.restoreFeedPlace());
     this.hubsSub = this.hubsPlayback.changes$.subscribe((s) => {
@@ -1069,6 +1077,20 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     }
   }
 
+  /** Peek return bookmark before network so refresh soft-merges instead of blanking. */
+  private peekReturnBookmark(): void {
+    try {
+      const raw = sessionStorage.getItem('matterya.feed.return.v1');
+      if (!raw) return;
+      const data = JSON.parse(raw) as { focusPostId?: string | null; at?: number };
+      if (data.at && Date.now() - data.at > 30 * 60 * 1000) return;
+      this.returningFromSparks = true;
+      this.pendingRestoreFocusId = data.focusPostId || null;
+    } catch {
+      // ignore
+    }
+  }
+
   private restoreFeedPlace(): void {
     let raw: string | null = null;
     try {
@@ -1087,7 +1109,8 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       // Ignore stale bookmarks older than 30 minutes.
       if (data.at && Date.now() - data.at > 30 * 60 * 1000) return;
       const y = Number(data.y) || 0;
-      const focusId = data.focusPostId || null;
+      const focusId = data.focusPostId || this.pendingRestoreFocusId || null;
+      this.pendingRestoreFocusId = focusId;
       const apply = () => {
         if (focusId) {
           const slot = document.querySelector(
@@ -1095,6 +1118,14 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
           ) as HTMLElement | null;
           if (slot) {
             slot.scrollIntoView({ behavior: 'auto', block: 'center' });
+            // Re-claim playGate on the same card (iOS return path).
+            const focusPost = this.posts.find((p) => p.id === focusId) || null;
+            if (this.autoplayUnlocked && focusPost && this.isVideoPost(focusPost)) {
+              this.setFocus(focusId, 1);
+            } else if (focusPost) {
+              this.focusPostId = focusId;
+              this.paint();
+            }
             return;
           }
         }
@@ -1104,11 +1135,48 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       requestAnimationFrame(() => {
         setTimeout(apply, 40);
         setTimeout(apply, 280);
-        setTimeout(apply, 700);
+        setTimeout(() => {
+          apply();
+          this.returningFromSparks = false;
+        }, 700);
       });
     } catch {
       // ignore
     }
+  }
+
+  /** Instant Home paint from ContentCache — no skeleton when cache is warm. */
+  private paintFromCache(): void {
+    const blob = this.contentCache.feedBlob('homeFeed');
+    if (!blob?.posts?.length) return;
+    this.posts = blob.posts.slice();
+    this.sparksRail = (blob.sparksRail || []).slice();
+    if (!this.sparksRail.length) {
+      this.sparksRail = this.preferUnwatched(
+        this.posts.filter((p) => this.postsService.isSpark(p) && !isAdultPost(p))
+      ).slice(0, 12);
+    }
+    this.feedSurface = blob.surface || 'home_for_you';
+    this.feedModelVersion = blob.modelVersion || null;
+    this.feedCursor = blob.cursor || null;
+    this.feedSession = blob.session || null;
+    this.usingThinFeed = !!blob.cursor || !!blob.session || this.contentCache.isFresh('homeFeed');
+    this.rebuildRailPeople();
+    this.loading = false;
+    this.paint();
+    this.scheduleAutoplayUnlock();
+    void this.warmPostersAfterPaint();
+  }
+
+  private persistHomeCache(): void {
+    this.contentCache.setHomeFeed({
+      posts: this.posts,
+      sparksRail: this.sparksRail,
+      surface: this.feedSurface,
+      modelVersion: this.feedModelVersion,
+      cursor: this.feedCursor,
+      session: this.feedSession,
+    });
   }
 
   /** Current playhead of the focused feed video (for Sparks handoff). */
@@ -1233,9 +1301,15 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   }
 
   private async refresh(): Promise<void> {
-    this.loading = true;
-    this.error = '';
-    this.paint();
+    const hadCachedPaint = this.posts.length > 0;
+    // Soft path: keep painted cards visible (no skeleton flash on Sparks return / warm cache).
+    if (!hadCachedPaint) {
+      this.loading = true;
+      this.error = '';
+      this.paint();
+    } else {
+      this.error = '';
+    }
 
     // Absolute ceiling: never leave Home on "Loading feed…" forever.
     const hardStop = window.setTimeout(() => {
@@ -1277,16 +1351,20 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
 
       // iOS path: thin /v1/feed only. Never GraphQL listRecent as the Home spine.
       // On empty/fail: Sparks + Hubs top-up (same family as iOS), Moments/adult excluded.
-      this.feedCursor = null;
-      this.feedSurface = null;
-      this.feedModelVersion = null;
-      this.feedMixLabel = null;
-      this.usingThinFeed = false;
-      this.feedSession = null; // rotate session on force refresh (iOS)
+      // Soft-merge path keeps existing session; hard refresh rotates it.
+      if (!hadCachedPaint && !this.returningFromSparks) {
+        this.feedCursor = null;
+        this.feedSurface = null;
+        this.feedModelVersion = null;
+        this.feedMixLabel = null;
+        this.usingThinFeed = false;
+        this.feedSession = null;
+      }
       const thin = await this.withTimeout(
         this.surface.fetchHomeFeed(36, null, {
           session: this.feedSession,
           idempotencyKey: newIdempotencyKey(),
+          excludeIds: hadCachedPaint ? this.posts.map((p) => p.id) : undefined,
         }),
         6000,
         'thinFeed'
@@ -1298,13 +1376,13 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       );
       if (thin && feed.length) {
         this.usingThinFeed = true;
-        this.feedCursor = thin.nextCursor;
-        this.feedSurface = thin.surface || 'home_for_you';
-        this.feedModelVersion = thin.modelVersion;
-        this.feedMixLabel = this.formatMix(thin.candidateMix);
+        this.feedCursor = thin.nextCursor ?? this.feedCursor;
+        this.feedSurface = thin.surface || this.feedSurface || 'home_for_you';
+        this.feedModelVersion = thin.modelVersion || this.feedModelVersion;
+        this.feedMixLabel = this.formatMix(thin.candidateMix) || this.feedMixLabel;
         if (thin.session) this.feedSession = thin.session;
       }
-      if (!feed.length) {
+      if (!feed.length && !hadCachedPaint) {
         this.usingThinFeed = false;
         const [sparksPage, hubsPage] = await Promise.all([
           this.withTimeout(this.surface.fetchSparks(16), 5000, 'sparksTopUp').catch(() => null),
@@ -1319,26 +1397,43 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
           topUp.push(p);
         }
         feed = topUp;
-        this.feedSurface = feed.length ? 'home_topup' : null;
+        this.feedSurface = feed.length ? 'home_topup' : this.feedSurface;
       }
 
-      // Paint posters first — do NOT await AV URL freshen on the open path.
-      this.posts = feed;
-      this.sparksRail = this.preferUnwatched(
-        feed.filter((p) => this.postsService.isSpark(p) && !isAdultPost(p))
+      // Soft-merge when already painted (cache / Sparks return); full replace only on cold empty.
+      if (hadCachedPaint && feed.length) {
+        const pin =
+          this.returningFromSparks || this.pendingRestoreFocusId
+            ? Math.min(this.posts.length, Math.max(8, this.posts.length))
+            : Math.min(this.posts.length, 12);
+        this.posts = this.contentCache.softMergePreservingHead(this.posts, feed, pin);
+      } else if (feed.length) {
+        this.posts = feed;
+        this.focusPostId = null;
+        this.autoplayUnlocked = false;
+        this.ratios.clear();
+        this.observedIds.clear();
+        this.focusObserver?.disconnect();
+        this.focusObserver = null;
+      }
+
+      const railFromFeed = this.preferUnwatched(
+        this.posts.filter((p) => this.postsService.isSpark(p) && !isAdultPost(p))
       ).slice(0, 12);
+      if (!this.sparksRail.length || !hadCachedPaint) {
+        this.sparksRail = railFromFeed;
+      } else {
+        this.sparksRail = this.contentCache
+          .softMergePreservingHead(this.sparksRail, railFromFeed, this.sparksRail.length)
+          .slice(0, 12);
+      }
       this.rebuildRailPeople();
-      this.focusPostId = null;
-      this.autoplayUnlocked = false;
-      this.ratios.clear();
-      this.observedIds.clear();
-      this.focusObserver?.disconnect();
-      this.focusObserver = null;
       this.loading = false;
       this.paint();
-      // MIND ledger: ranked_served for the Home page head.
-      if (feed.length) {
-        this.engagement.rankedServed(this.feedSurface || 'home_for_you', feed, {
+      this.persistHomeCache();
+      // MIND ledger: ranked_served for the Home page head (skip noisy soft-merge re-fires).
+      if (feed.length && !hadCachedPaint) {
+        this.engagement.rankedServed(this.feedSurface || 'home_for_you', this.posts, {
           modelVersion: this.feedModelVersion || '',
         });
       }
@@ -1352,8 +1447,10 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       void this.loadSecondary(authorId, countryCode, followingIds);
     } catch (e: any) {
       this.error = e?.message || 'Feed unavailable';
-      this.posts = [];
-      this.sparksRail = [];
+      if (!this.posts.length) {
+        this.posts = [];
+        this.sparksRail = [];
+      }
       this.loading = false;
       this.paint();
     } finally {

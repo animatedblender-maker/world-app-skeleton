@@ -22,9 +22,12 @@ import { PostsService } from '../core/services/posts.service';
 import { showsVerifiedBadge } from '../core/services/profile.service';
 import { R2PlaybackService } from '../core/services/r2-playback.service';
 import { SurfacePageService } from '../core/services/surface-page.service';
+import { ContentCacheService } from '../core/services/content-cache.service';
 import { EngagementBatchService } from '../core/services/engagement-batch.service';
 import { HubsCatalogService } from '../hubs/hubs-catalog.service';
 import { HubsPlaybackService } from '../hubs/hubs-playback.service';
+
+const SPARKS_VIEWED_KEY = 'matterya.sparks.viewed.v1';
 import { CountryPost, PostComment } from '../core/models/post.model';
 import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util';
 
@@ -1161,8 +1164,13 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     private catalog: HubsCatalogService,
     private follows: FollowService,
     private cdr: ChangeDetectorRef,
-    private engagement: EngagementBatchService
-  ) {}
+    private engagement: EngagementBatchService,
+    private contentCache: ContentCacheService
+  ) {
+    for (const id of this.contentCache.getViewedIds(SPARKS_VIEWED_KEY)) {
+      this.viewedPostIds.add(id);
+    }
+  }
 
   get activePost(): CountryPost | null {
     return this.videoPosts[this.activeIndex] || null;
@@ -1657,6 +1665,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
   recordView(post: CountryPost): void {
     if (!post?.id || this.viewedPostIds.has(post.id)) return;
     this.viewedPostIds.add(post.id);
+    this.contentCache.setViewedIds(SPARKS_VIEWED_KEY, this.viewedPostIds);
     void this.postsService.recordView(post);
   }
 

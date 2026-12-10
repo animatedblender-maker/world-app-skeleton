@@ -94,6 +94,8 @@ export class HubsCatalogService {
   private mindForYouCursor: string | null = null;
   private mindSession: string | null = null;
   private mindModelVersion: string | null = null;
+  private mindSessionAt = 0;
+  private static readonly sessionRotateMs = 30 * 60 * 1000;
   private shelfCache = new Map<string, CountryPost[]>();
 
   constructor(
@@ -127,6 +129,12 @@ export class HubsCatalogService {
     return this.mindModelVersion;
   }
 
+  /** True when MIND session should rotate (pull / stale ~30m). */
+  shouldRotateSession(): boolean {
+    if (!this.mindSessionAt) return false;
+    return Date.now() - this.mindSessionAt > HubsCatalogService.sessionRotateMs;
+  }
+
   get hubsForYouCursor(): string | null {
     return this.mindForYouCursor;
   }
@@ -156,10 +164,24 @@ export class HubsCatalogService {
     if (this.loadPromise && !opts?.forceRefresh) {
       return this.loadPromise;
     }
+    // Pull-to-refresh / force: rotate MIND session + prune stale shelf cache (iOS).
+    if (opts?.forceRefresh) {
+      this.mindSession = null;
+      this.mindForYouCursor = null;
+      this.mindForYouIds = [];
+      this.mindModelVersion = null;
+      this.mindSessionAt = 0;
+      this.pruneShelfCache();
+    }
     this.loadPromise = this.buildCatalog(opts).finally(() => {
       this.loadPromise = null;
     });
     return this.loadPromise;
+  }
+
+  /** Drop warm shelf pages so force refresh re-pulls neighbor shelves. */
+  pruneShelfCache(): void {
+    this.shelfCache.clear();
   }
 
   private async buildCatalog(opts?: {
@@ -178,6 +200,7 @@ export class HubsCatalogService {
         this.mindForYouCursor = page.nextCursor;
         this.mindModelVersion = page.modelVersion;
         if (page.session) this.mindSession = page.session;
+        this.mindSessionAt = Date.now();
       }
     } catch {
       // fall through

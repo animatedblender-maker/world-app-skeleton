@@ -116,11 +116,43 @@ export type AnonymousPublicProfilePayload = {
   space_count?: number | null;
 };
 
+/** In-memory Masquerade shell — survives tab hops without full reload (iOS soft re-entry). */
+export type MasqueradeShellSnapshot = {
+  at: number;
+  session: AnonymousSession;
+  shellTab: 'feed' | 'spaces' | 'search' | 'inbox' | 'me';
+  feedPosts: AnonymousPost[];
+  feedCursor: string | null;
+  feedSurface: string | null;
+  feedModelVersion: string | null;
+  feedMixLabel: string | null;
+  spaces: AnonymousSpace[];
+  spacesCursor: string | null;
+};
+
 @Injectable({ providedIn: 'root' })
 export class AnonymousService {
   private readonly timeoutMs = 12000;
+  private shellSnapshot: MasqueradeShellSnapshot | null = null;
+  static readonly shellFreshMs = 10 * 60 * 1000;
 
   constructor(private auth: AuthService) {}
+
+  /** Warm shell for soft re-entry — null when stale or never ready. */
+  getShellSnapshot(): MasqueradeShellSnapshot | null {
+    const snap = this.shellSnapshot;
+    if (!snap?.session || !snap.at) return null;
+    if (Date.now() - snap.at > AnonymousService.shellFreshMs) return null;
+    return snap;
+  }
+
+  saveShellSnapshot(snap: Omit<MasqueradeShellSnapshot, 'at'>): void {
+    this.shellSnapshot = { ...snap, at: Date.now() };
+  }
+
+  clearShellSnapshot(): void {
+    this.shellSnapshot = null;
+  }
 
   async session(): Promise<AnonymousSession | AnonymousApiError> {
     return this.request<AnonymousSession>('GET', '/v1/anonymous/session');

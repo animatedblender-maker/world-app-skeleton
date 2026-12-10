@@ -1751,12 +1751,87 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
   }
 
   ngOnInit(): void {
+    // Soft re-entry: paint last ready shell instantly, then quiet refresh (iOS keep-shell).
+    if (this.tryRestoreShell()) {
+      void this.quietRefreshAfterSoftEntry();
+      return;
+    }
     void this.bootstrap();
   }
 
   ngOnDestroy(): void {
+    this.persistShellSnapshot();
     this.destroyed = true;
     if (this.searchTimer) clearTimeout(this.searchTimer);
+  }
+
+  /** Restore ready Masquerade shell from in-memory snapshot — no loading gate flash. */
+  private tryRestoreShell(): boolean {
+    const snap = this.anon.getShellSnapshot();
+    if (!snap?.session?.profile || !snap.session.age_attested) return false;
+    this.session = snap.session;
+    this.phase = 'ready';
+    this.view = { kind: 'shell' };
+    this.viewStack = [];
+    this.shellTab = snap.shellTab || 'feed';
+    this.feedPosts = snap.feedPosts?.slice() || [];
+    this.feedCursor = snap.feedCursor;
+    this.feedSurface = snap.feedSurface;
+    this.feedModelVersion = snap.feedModelVersion;
+    this.feedMixLabel = snap.feedMixLabel;
+    this.spaces = snap.spaces?.slice() || [];
+    this.spacesCursor = snap.spacesCursor;
+    this.paint();
+    return true;
+  }
+
+  private persistShellSnapshot(): void {
+    if (this.phase !== 'ready' || !this.session) return;
+    this.anon.saveShellSnapshot({
+      session: this.session,
+      shellTab: this.shellTab,
+      feedPosts: this.feedPosts,
+      feedCursor: this.feedCursor,
+      feedSurface: this.feedSurface,
+      feedModelVersion: this.feedModelVersion,
+      feedMixLabel: this.feedMixLabel,
+      spaces: this.spaces,
+      spacesCursor: this.spacesCursor,
+    });
+  }
+
+  /** Background freshen after soft re-entry — keep painted cards. */
+  private async quietRefreshAfterSoftEntry(): Promise<void> {
+    try {
+      const res = await this.anon.session();
+      if (this.destroyed) return;
+      if (!res || (res as any).ok === false) return;
+      this.applySessionSoft(res as AnonymousSession);
+      if (this.shellTab === 'feed') {
+        // reset=true with painted cards soft-merges (no blank flash).
+        void this.loadFeed(true);
+      } else if (this.shellTab === 'spaces' && !this.spaces.length) {
+        void this.loadSpaces(true);
+      }
+    } catch {
+      // keep snapshot
+    }
+  }
+
+  /** Soft apply: never drop ready → loading when already painted. */
+  private applySessionSoft(session: AnonymousSession): void {
+    this.session = session;
+    if (!session.eligible || session.profile?.state === 'suspended') {
+      this.applySession(session);
+      return;
+    }
+    if (!session.age_attested || !session.profile) {
+      this.applySession(session);
+      return;
+    }
+    this.phase = 'ready';
+    this.persistShellSnapshot();
+    this.paint();
   }
 
   private paint(): void {
@@ -1841,6 +1916,7 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
     this.paint();
     void this.loadSpaces(true);
     void this.loadFeed(true);
+    this.persistShellSnapshot();
   }
 
   completeWelcomeLetter(): void {
@@ -2019,7 +2095,8 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
   async loadFeed(reset: boolean): Promise<void> {
     if (this.feedLoading) return;
     this.feedLoading = true;
-    if (reset) {
+    const keepPainted = reset && this.feedPosts.length > 0;
+    if (reset && !keepPainted) {
       this.feedPosts = [];
       this.feedCursor = null;
       this.feedError = '';
@@ -2047,7 +2124,14 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
       candidateMix: Array<{ lane: string; count: number }>;
     };
     // Preserve MIND masquerade_for_you order — append only, never reshuffle.
-    this.feedPosts = reset ? ok.posts : [...this.feedPosts, ...ok.posts];
+    // Soft reset: merge newcomers under painted head (tab hop / quiet refresh).
+    if (reset && keepPainted && ok.posts?.length) {
+      const seen = new Set(this.feedPosts.map((p) => p.id));
+      const newcomers = ok.posts.filter((p) => p?.id && !seen.has(p.id));
+      this.feedPosts = [...this.feedPosts, ...newcomers].slice(0, 120);
+    } else {
+      this.feedPosts = reset ? ok.posts : [...this.feedPosts, ...ok.posts];
+    }
     this.feedCursor = ok.next_cursor;
     if (ok.surface) this.feedSurface = ok.surface;
     if (ok.modelVersion) this.feedModelVersion = ok.modelVersion;
@@ -2058,6 +2142,7 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
         .filter(Boolean)
         .join(' · ');
     }
+    this.persistShellSnapshot();
     this.paint();
   }
 

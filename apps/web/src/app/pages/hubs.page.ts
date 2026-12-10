@@ -1003,9 +1003,11 @@ export class HubsPageComponent implements OnInit {
         }
       }
 
-      // Warm cache first (iOS). Force-refresh only when empty so we don't re-hit GraphQL.
+      // Warm cache first (iOS). Force-refresh when empty or MIND session is stale (~30m).
+      const force =
+        this.catalog.currentCatalog.length === 0 || this.catalog.shouldRotateSession();
       this.allVideos = await this.catalog.loadCatalog({
-        forceRefresh: this.catalog.currentCatalog.length === 0,
+        forceRefresh: force,
         followingIDs: [...this.followingIds],
         viewerCountry: this.homeCountry,
       });
