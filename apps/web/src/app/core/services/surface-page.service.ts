@@ -3,38 +3,87 @@ import { environment } from '../../../envirnoments/envirnoment';
 import { AuthService } from './auth.service';
 import type { CountryPost } from '../models/post.model';
 
+export type SurfaceCandidateMix = { lane: string; count: number };
+
 export type SurfacePage = {
   items: CountryPost[];
   nextCursor: string | null;
   surface: string;
+  modelVersion: string | null;
+  candidateMix: SurfaceCandidateMix[];
+  deliveryPolicy: string | null;
+  requestId: string | null;
+  session: string | null;
 };
 
 /**
- * Mirrors iOS SurfacePageClient — thin REST pages for Home / Sparks first paint.
- * Paths: GET /v1/feed, GET /v1/sparks
+ * Mirrors iOS SurfacePageClient — thin REST pages for Home / Sparks / Hubs.
+ * Paths: GET /v1/feed, GET /v1/sparks, GET /v1/hubs/for-you, GET /v1/hubs/shelves/:slug
  */
 @Injectable({ providedIn: 'root' })
 export class SurfacePageService {
   constructor(private auth: AuthService) {}
 
-  async fetchHomeFeed(limit = 24, cursor?: string | null): Promise<SurfacePage | null> {
-    return this.get('/v1/feed', {
+  async fetchHomeFeed(
+    limit = 24,
+    cursor?: string | null,
+    opts?: { excludeIds?: string[]; session?: string | null }
+  ): Promise<SurfacePage | null> {
+    const q: Record<string, string> = {
       limit: String(Math.min(Math.max(limit, 1), 48)),
-      ...(cursor ? { cursor } : {}),
-    });
+    };
+    if (cursor) q['cursor'] = cursor;
+    if (opts?.session) q['session'] = opts.session;
+    if (opts?.excludeIds?.length) {
+      q['exclude'] = opts.excludeIds.slice(0, 400).join(',');
+    }
+    return this.get('/v1/feed', q);
   }
 
   async fetchSparks(
     limit = 20,
     cursor?: string | null,
-    slug?: string | null
+    slug?: string | null,
+    opts?: { excludeIds?: string[] }
   ): Promise<SurfacePage | null> {
     const q: Record<string, string> = {
       limit: String(Math.min(Math.max(limit, 1), 40)),
     };
     if (cursor) q['cursor'] = cursor;
     if (slug) q['slug'] = slug;
+    if (opts?.excludeIds?.length) {
+      q['exclude'] = opts.excludeIds.slice(0, 400).join(',');
+    }
     return this.get('/v1/sparks', q);
+  }
+
+  async fetchHubsForYou(
+    limit = 36,
+    cursor?: string | null,
+    opts?: { session?: string | null }
+  ): Promise<SurfacePage | null> {
+    const q: Record<string, string> = {
+      limit: String(Math.min(Math.max(limit, 1), 80)),
+    };
+    if (cursor) q['cursor'] = cursor;
+    if (opts?.session) q['session'] = opts.session;
+    return this.get('/v1/hubs/for-you', q);
+  }
+
+  async fetchHubsShelf(
+    slug: string,
+    limit = 36,
+    cursor?: string | null
+  ): Promise<SurfacePage | null> {
+    const clean = String(slug || '')
+      .trim()
+      .toLowerCase();
+    if (!clean) return null;
+    const q: Record<string, string> = {
+      limit: String(Math.min(Math.max(limit, 1), 80)),
+    };
+    if (cursor) q['cursor'] = cursor;
+    return this.get(`/v1/hubs/shelves/${encodeURIComponent(clean)}`, q);
   }
 
   private async get(path: string, query: Record<string, string>): Promise<SurfacePage | null> {
@@ -63,10 +112,42 @@ export class SurfacePageService {
       const items = (json.items as any[])
         .map((row) => this.mapThinCard(row))
         .filter((p): p is CountryPost => !!p);
+      const mixRaw = Array.isArray(json.candidateMix) ? json.candidateMix : [];
+      const candidateMix: SurfaceCandidateMix[] = mixRaw
+        .map((row: any) => ({
+          lane: String(row?.lane || '').trim(),
+          count: Number(row?.count ?? 0),
+        }))
+        .filter((row: SurfaceCandidateMix) => !!row.lane);
       return {
         items,
-        nextCursor: typeof json.nextCursor === 'string' ? json.nextCursor : null,
+        nextCursor:
+          typeof json.nextCursor === 'string'
+            ? json.nextCursor
+            : typeof json.next_cursor === 'string'
+              ? json.next_cursor
+              : null,
         surface: typeof json.surface === 'string' ? json.surface : path,
+        modelVersion:
+          typeof json.modelVersion === 'string'
+            ? json.modelVersion
+            : typeof json.model_version === 'string'
+              ? json.model_version
+              : null,
+        candidateMix,
+        deliveryPolicy:
+          typeof json.deliveryPolicy === 'string'
+            ? json.deliveryPolicy
+            : typeof json.delivery_policy === 'string'
+              ? json.delivery_policy
+              : null,
+        requestId:
+          typeof json.requestId === 'string'
+            ? json.requestId
+            : typeof json.request_id === 'string'
+              ? json.request_id
+              : null,
+        session: typeof json.session === 'string' ? json.session : null,
       };
     } catch {
       return null;

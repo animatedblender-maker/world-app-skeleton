@@ -1,6 +1,7 @@
 import { Injectable } from '@angular/core';
 import type { CountryPost } from '../core/models/post.model';
 import { PostsService } from '../core/services/posts.service';
+import { SurfacePageService } from '../core/services/surface-page.service';
 import { rebrandCompetitorNames } from '../core/utils/content-sanitize';
 import { HubsSeedService } from './hubs-seed.service';
 
@@ -85,10 +86,17 @@ export class HubsCatalogService {
   private positions: Record<string, number> = {};
   private livePositions: Record<string, number> = {};
   private lastDiskPersist: Record<string, number> = {};
+  /** MIND hubs_for_you order — preserved ahead of local heuristic rank. */
+  private mindForYouIds: string[] = [];
+  private mindForYouCursor: string | null = null;
+  private mindSession: string | null = null;
+  private mindModelVersion: string | null = null;
+  private shelfCache = new Map<string, CountryPost[]>();
 
   constructor(
     private seed: HubsSeedService,
-    private posts: PostsService
+    private posts: PostsService,
+    private surface: SurfacePageService
   ) {
     try {
       const raw = localStorage.getItem(POSITIONS_KEY);
@@ -108,6 +116,14 @@ export class HubsCatalogService {
 
   get currentChannels(): HubsChannel[] {
     return this.channels;
+  }
+
+  get mindModel(): string | null {
+    return this.mindModelVersion;
+  }
+
+  get hubsForYouCursor(): string | null {
+    return this.mindForYouCursor;
   }
 
   isPlayEligible(post: CountryPost | null | undefined): boolean {
@@ -145,6 +161,23 @@ export class HubsCatalogService {
     followingIDs?: string[];
     viewerCountry?: string | null;
   }): Promise<CountryPost[]> {
+    // MIND hubs_for_you first — same surface as iOS Hubs For You.
+    let mindPage: CountryPost[] = [];
+    try {
+      const page = await this.surface.fetchHubsForYou(48, null, {
+        session: this.mindSession,
+      });
+      if (page?.items?.length) {
+        mindPage = page.items.filter((p) => this.isPlayEligible(p));
+        this.mindForYouIds = mindPage.map((p) => p.id);
+        this.mindForYouCursor = page.nextCursor;
+        this.mindModelVersion = page.modelVersion;
+        if (page.session) this.mindSession = page.session;
+      }
+    } catch {
+      // fall through to network / seed
+    }
+
     // Seed catalog only when Archive is enabled (see HubsSeedService.ARCHIVE_CONTENT_ENABLED).
     const [seedSparks, seedLong] = await Promise.all([
       this.seed.sparkSeedVideos().catch(() => [] as CountryPost[]),
@@ -166,8 +199,9 @@ export class HubsCatalogService {
       // network optional — seed-only when Archive is on
     }
 
-    // Network first when Archive is off; seed only when gate is on.
+    // Ranked MIND head first, then network / seed fillers (deduped).
     const merged = this.dedupeById([
+      ...mindPage,
       ...networkReels,
       ...networkLong,
       ...seedSparks,
@@ -178,6 +212,59 @@ export class HubsCatalogService {
     this.channels = this.buildChannels(this.catalog);
     void opts;
     return this.catalog;
+  }
+
+  /** Page more hubs_for_you into the catalog (infinite For You). */
+  async appendHubsForYou(limit = 36): Promise<CountryPost[]> {
+    if (!this.mindForYouCursor) return [];
+    const page = await this.surface.fetchHubsForYou(limit, this.mindForYouCursor, {
+      session: this.mindSession,
+    });
+    if (!page?.items?.length) {
+      this.mindForYouCursor = null;
+      return [];
+    }
+    this.mindForYouCursor = page.nextCursor;
+    if (page.session) this.mindSession = page.session;
+    if (page.modelVersion) this.mindModelVersion = page.modelVersion;
+    const fresh = page.items.filter((p) => this.isPlayEligible(p));
+    const seen = new Set(this.catalog.map((p) => p.id));
+    const appended: CountryPost[] = [];
+    for (const post of fresh) {
+      if (!post?.id || seen.has(post.id)) continue;
+      seen.add(post.id);
+      appended.push(post);
+      this.mindForYouIds.push(post.id);
+    }
+    if (appended.length) {
+      this.catalog = this.applyLocalEngagement([...this.catalog, ...appended]);
+      this.channels = this.buildChannels(this.catalog);
+    }
+    return appended;
+  }
+
+  /** Shelf page for a hub parent slug (comedy, music, …). */
+  async loadShelf(slug: string, limit = 48): Promise<CountryPost[]> {
+    const clean = String(slug || '')
+      .trim()
+      .toLowerCase();
+    if (!clean || clean === 'all' || clean === 'trending' || clean === 'recent') {
+      return [];
+    }
+    const cached = this.shelfCache.get(clean);
+    if (cached?.length) return cached;
+    const page = await this.surface.fetchHubsShelf(clean, limit);
+    const items = (page?.items || []).filter((p) => this.isPlayEligible(p));
+    if (items.length) {
+      this.shelfCache.set(clean, items);
+      const seen = new Set(this.catalog.map((p) => p.id));
+      const extra = items.filter((p) => !seen.has(p.id));
+      if (extra.length) {
+        this.catalog = this.applyLocalEngagement([...this.catalog, ...extra]);
+        this.channels = this.buildChannels(this.catalog);
+      }
+    }
+    return items;
   }
 
   findPost(id: string): CountryPost | null {
@@ -205,6 +292,24 @@ export class HubsCatalogService {
     const base = videos.filter((p) => this.isLongForm(p));
     switch (homeFilter) {
       case 'all':
+        // Prefer durable MIND hubs_for_you order when present.
+        if (this.mindForYouIds.length) {
+          const byId = new Map(base.map((p) => [p.id, p]));
+          const ranked: CountryPost[] = [];
+          const used = new Set<string>();
+          for (const id of this.mindForYouIds) {
+            const hit = byId.get(id);
+            if (!hit || used.has(id)) continue;
+            ranked.push(hit);
+            used.add(id);
+          }
+          const rest = this.rankForYou(
+            base.filter((p) => !used.has(p.id)),
+            followingIDs,
+            viewerCountry
+          );
+          return [...ranked, ...rest];
+        }
         return this.rankForYou(base, followingIDs, viewerCountry);
       case 'trending':
         return base.slice().sort((a, b) => {
@@ -217,6 +322,16 @@ export class HubsCatalogService {
         return base.slice().sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
       default: {
         const slug = homeFilter;
+        const shelf = this.shelfCache.get(slug) || [];
+        if (shelf.length) {
+          const longShelf = shelf.filter((p) => this.isLongForm(p));
+          const ids = new Set(longShelf.map((p) => p.id));
+          const rest = base.filter((p) => {
+            if (ids.has(p.id)) return false;
+            return this.hubSlugOf(p) === slug;
+          });
+          return this.dedupeById([...longShelf, ...rest]);
+        }
         const byHub = base.filter((post) => {
           const hub = this.hubSlugOf(post);
           return hub === slug;

@@ -42,7 +42,7 @@ type HubsRail = {
     MatteryaTopbarComponent,
   ],
   template: `
-    <div class="hubs-shell">
+    <div class="hubs-shell m-social-shell">
       <app-matterya-topbar
         [title]="copy.matteryaHubs"
         (search)="showSearch = true"
@@ -51,6 +51,7 @@ type HubsRail = {
 
       <div class="home-bar" *ngIf="mode === 'home'">
         <button type="button" class="library-chip" (click)="openLibrary()">Library</button>
+        <span class="mind-chip" *ngIf="catalog.mindModel">For you · {{ catalog.mindModel }}</span>
       </div>
 
       <main class="hubs-body" *ngIf="mode === 'home'">
@@ -67,7 +68,7 @@ type HubsRail = {
               <img *ngIf="thumb(hero)" [src]="thumb(hero)" alt="" />
               <div class="hero-scrim"></div>
               <div class="hero-copy">
-                <div class="hero-kicker">People's cinema</div>
+                <div class="hero-kicker">{{ catalog.mindModel ? 'For you' : "People's cinema" }}</div>
                 <div class="hero-title">{{ catalog.displayHeadline(hero) }}</div>
                 <div class="hero-actions">
                   <span class="hero-play">Play</span>
@@ -293,7 +294,9 @@ type HubsRail = {
       }
       .home-bar {
         display: flex;
-        justify-content: flex-end;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
         padding: 6px var(--m-page-padding, 16px) 2px;
       }
       .library-chip {
@@ -307,6 +310,16 @@ type HubsRail = {
         padding: 8px 14px;
         border-radius: 999px;
         cursor: pointer;
+      }
+      .mind-chip {
+        font-size: 11px;
+        font-weight: 650;
+        color: var(--m-ink-muted, #948b82);
+        letter-spacing: 0.02em;
+        padding: 6px 10px;
+        border-radius: 999px;
+        background: var(--m-canvas-muted, #f2f0ec);
+        border: 0.5px solid var(--m-border, #ddd8d1);
       }
       .library-tabs {
         display: flex;
@@ -935,12 +948,14 @@ export class HubsPageComponent implements OnInit {
       }
 
       this.allVideos = await this.catalog.loadCatalog({
-        forceRefresh: false,
+        forceRefresh: true,
         followingIDs: [...this.followingIds],
         viewerCountry: this.homeCountry,
       });
       this.channels = this.catalog.currentChannels;
       this.rebuildRails();
+      // Warm parent shelves + page more hubs_for_you in the background.
+      void this.warmMindShelves();
     } catch (e: any) {
       this.error = e?.message || MatteryaCopy.hubsLoadError;
       this.allVideos = [];
@@ -949,6 +964,24 @@ export class HubsPageComponent implements OnInit {
     } finally {
       this.loading = false;
       this.paint();
+    }
+  }
+
+  private async warmMindShelves(): Promise<void> {
+    try {
+      const slugs = HUBS_HOME_FILTERS.map((f) => f.id).filter(
+        (id) => id !== 'all' && id !== 'trending' && id !== 'recent'
+      );
+      await Promise.all(slugs.slice(0, 8).map((slug) => this.catalog.loadShelf(slug, 24)));
+      const more = await this.catalog.appendHubsForYou(36);
+      if (more.length || this.catalog.currentCatalog.length !== this.allVideos.length) {
+        this.allVideos = this.catalog.currentCatalog;
+        this.channels = this.catalog.currentChannels;
+        this.rebuildRails();
+        this.paint();
+      }
+    } catch {
+      // best-effort MIND top-up
     }
   }
 

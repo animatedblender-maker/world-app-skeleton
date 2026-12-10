@@ -260,18 +260,20 @@ import { VideoPlayerComponent } from './video-player.component';
       }
       .card:not(.edge) {
         background: var(--m-surface, #fefdfb);
-        border: 0.5px solid var(--m-border, #ddd8d1);
+        border: 1px solid var(--m-border, #ddd8d1);
         border-radius: var(--m-card-radius, 12px);
         /* Full width of feed column; vertical gap from --m-feed-card-gap on desktop */
         margin: 0 0 16px;
         overflow: hidden;
-        box-shadow: 0 1px 2px rgba(44, 40, 37, 0.04);
+        box-shadow: 0 6px 20px rgba(44, 40, 37, 0.07);
       }
       @media (min-width: 900px) {
         .card:not(.edge) {
           margin-bottom: 0; /* parent .feed-body gap uses --m-feed-card-gap */
-          border-radius: var(--m-card-radius, 12px);
-          box-shadow: 0 1px 3px rgba(44, 40, 37, 0.06);
+          border-radius: 16px;
+          box-shadow:
+            0 1px 2px rgba(44, 40, 37, 0.04),
+            0 14px 36px rgba(44, 40, 37, 0.08);
         }
       }
       .journal-head {

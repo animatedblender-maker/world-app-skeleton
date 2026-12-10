@@ -4,6 +4,7 @@ import {
   ChangeDetectorRef,
   Component,
   ElementRef,
+  HostListener,
   OnDestroy,
   OnInit,
   ViewChild,
@@ -51,6 +52,28 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
 
       <div class="feed-layout m-social-layout">
         <main class="feed-body m-social-main" #feedBody>
+          <!-- Desktop-style composer (Facebook / IG web) -->
+          <section class="composer-card" *ngIf="!loading || posts.length">
+            <button type="button" class="composer-hit" (click)="openCreate()">
+              <span class="composer-avatar">
+                <img *ngIf="myAvatar" [src]="myAvatar" alt="" />
+                <span *ngIf="!myAvatar">{{ myInitials }}</span>
+              </span>
+              <span class="composer-prompt">What's happening in your world?</span>
+            </button>
+            <div class="composer-actions">
+              <button type="button" class="composer-action" (click)="openCreate()">Post</button>
+              <button type="button" class="composer-action" (click)="openSparks()">{{ copy.spark }}</button>
+              <button type="button" class="composer-action" (click)="openHubs()">Hubs</button>
+            </div>
+          </section>
+
+          <div class="feed-rank-bar" *ngIf="feedSurface">
+            <span class="feed-rank-title">For you</span>
+            <span class="feed-rank-meta" *ngIf="feedModelVersion">{{ feedModelVersion }}</span>
+            <span class="feed-rank-meta" *ngIf="feedMixLabel">{{ feedMixLabel }}</span>
+          </div>
+
           <!-- iOS FeedView: Sparks for you horizontal strip -->
           <app-sparks-strip
             *ngIf="sparksRail.length"
@@ -106,6 +129,21 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
               (changed)="onPostChanged($event)"
               (requestPlay)="onRequestPlay($event)"
             ></app-matterya-post-card>
+          </div>
+
+          <div class="feed-more" *ngIf="!loading && posts.length">
+            <div class="feed-state" *ngIf="loadingMore">Loading more…</div>
+            <button
+              type="button"
+              class="feed-more-btn"
+              *ngIf="!loadingMore && feedCursor"
+              (click)="loadMore()"
+            >
+              See more posts
+            </button>
+            <div class="feed-state subtle" *ngIf="!loadingMore && !feedCursor && posts.length">
+              You're caught up for now.
+            </div>
           </div>
         </main>
 
@@ -203,14 +241,134 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
         content-visibility: auto;
         contain-intrinsic-size: 720px;
       }
+      .composer-card {
+        display: grid;
+        gap: 10px;
+        padding: 14px 16px;
+        margin: 0 0 4px;
+        background: var(--m-surface, #fefdfb);
+        border: 1px solid var(--m-border, #ddd8d1);
+        border-radius: var(--m-card-radius, 12px);
+        box-shadow: 0 8px 24px rgba(44, 40, 37, 0.06);
+      }
+      .composer-hit {
+        display: grid;
+        grid-template-columns: var(--m-avatar-sm, 40px) 1fr;
+        gap: 12px;
+        align-items: center;
+        width: 100%;
+        border: 0;
+        background: transparent;
+        padding: 0;
+        cursor: pointer;
+        text-align: left;
+        color: inherit;
+        font: inherit;
+      }
+      .composer-avatar {
+        width: var(--m-avatar-sm, 40px);
+        height: var(--m-avatar-sm, 40px);
+        border-radius: 50%;
+        overflow: hidden;
+        display: grid;
+        place-items: center;
+        background: var(--m-canvas-muted, #f2f0ec);
+        border: 1px solid var(--m-border, #ddd8d1);
+        font-weight: 700;
+        font-size: 12px;
+      }
+      .composer-avatar img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      .composer-prompt {
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 16px;
+        border-radius: 999px;
+        background: var(--m-canvas-muted, #f2f0ec);
+        border: 1px solid var(--m-border, #ddd8d1);
+        color: var(--m-ink-muted, #948b82);
+        font-size: var(--m-text-base, 15px);
+      }
+      .composer-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding-top: 2px;
+      }
+      .composer-action {
+        border: 0;
+        background: transparent;
+        color: var(--m-ink, #2c2825);
+        font: inherit;
+        font-size: var(--m-text-sm, 13px);
+        font-weight: 650;
+        padding: 8px 12px;
+        border-radius: 999px;
+        cursor: pointer;
+        min-height: 40px;
+      }
+      .composer-action:hover {
+        background: rgba(44, 40, 37, 0.06);
+      }
+      .feed-rank-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        padding: 4px 2px 10px;
+      }
+      .feed-rank-title {
+        font-family: ui-serif, Georgia, serif;
+        font-size: var(--m-text-lg, 18px);
+        font-weight: 500;
+        color: var(--m-ink, #2c2825);
+      }
+      .feed-rank-meta {
+        font-size: 11px;
+        font-weight: 650;
+        color: var(--m-ink-muted, #948b82);
+        padding: 4px 8px;
+        border-radius: 999px;
+        background: rgba(44, 40, 37, 0.06);
+        border: 0.5px solid var(--m-border, #ddd8d1);
+      }
+      .feed-more {
+        padding: 8px 0 24px;
+        display: grid;
+        gap: 8px;
+        justify-items: center;
+      }
+      .feed-more-btn {
+        border: 1px solid var(--m-border, #ddd8d1);
+        background: var(--m-surface, #fefdfb);
+        color: var(--m-ink, #2c2825);
+        font: inherit;
+        font-size: var(--m-text-sm, 13px);
+        font-weight: 650;
+        padding: 12px 20px;
+        border-radius: 999px;
+        cursor: pointer;
+        min-height: 44px;
+        box-shadow: 0 6px 18px rgba(44, 40, 37, 0.06);
+      }
+      .feed-state.subtle {
+        padding: 12px;
+        font-size: 12px;
+      }
       .rail-card {
         background: var(--m-surface, #fffcf8);
         border: 1px solid var(--m-border, #ddd8d1);
-        border-radius: var(--m-card-radius, 12px);
-        padding: 14px;
+        border-radius: 16px;
+        padding: 16px;
         display: grid;
         gap: 10px;
-        box-shadow: 0 10px 28px rgba(44, 40, 37, 0.05);
+        box-shadow:
+          0 1px 2px rgba(44, 40, 37, 0.04),
+          0 14px 36px rgba(44, 40, 37, 0.08);
       }
       .rail-head {
         display: flex;
@@ -314,11 +472,19 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
         }
         .feed-body {
           padding: 0;
-          gap: var(--m-feed-card-gap, 12px);
+          gap: var(--m-feed-card-gap, 16px);
+        }
+        .composer-card {
+          margin: 0;
         }
         .continue-strip,
         app-sparks-strip {
           margin-bottom: 4px;
+          background: var(--m-surface, #fefdfb);
+          border: 1px solid var(--m-border, #ddd8d1);
+          border-radius: var(--m-card-radius, 12px);
+          padding: 12px 14px 14px;
+          box-shadow: 0 10px 28px rgba(44, 40, 37, 0.06);
         }
       }
 
@@ -431,11 +597,19 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     initials: string;
   }> = [];
   loading = true;
+  loadingMore = false;
   error = '';
   homeCountry: string | null = null;
   meId: string | null = null;
   myAvatar: string | null = null;
   myInitials = 'ME';
+  /** MIND home_for_you paging — preserve server order, never reshuffle. */
+  feedCursor: string | null = null;
+  feedSurface: string | null = null;
+  feedModelVersion: string | null = null;
+  feedMixLabel: string | null = null;
+  private feedSession: string | null = null;
+  private usingThinFeed = false;
   /** Single feed focus winner — only this card mounts AV (iOS playGate). */
   focusPostId: string | null = null;
   /**
@@ -1029,10 +1203,15 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       this.homeCountry = countryCode;
       this.paint();
 
-      // iOS path: thin /v1/feed first (Sparks + posts), GraphQL recent as fallback.
+      // iOS path: thin /v1/feed first (MIND home_for_you), GraphQL recent as fallback.
       // Keep Sparks on Home (SparkFeedCard) — Moments only are excluded.
+      this.feedCursor = null;
+      this.feedSurface = null;
+      this.feedModelVersion = null;
+      this.feedMixLabel = null;
+      this.usingThinFeed = false;
       const thin = await this.withTimeout(
-        this.surface.fetchHomeFeed(36),
+        this.surface.fetchHomeFeed(36, null, { session: this.feedSession }),
         6000,
         'thinFeed'
       ).catch(() => null);
@@ -1041,7 +1220,16 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       let feed = (thin?.items || []).filter(
         (p) => !this.postsService.isMoment(p) && !isAdultPost(p)
       );
+      if (thin && feed.length) {
+        this.usingThinFeed = true;
+        this.feedCursor = thin.nextCursor;
+        this.feedSurface = thin.surface || 'home_for_you';
+        this.feedModelVersion = thin.modelVersion;
+        this.feedMixLabel = this.formatMix(thin.candidateMix);
+        if (thin.session) this.feedSession = thin.session;
+      }
       if (!feed.length) {
+        this.usingThinFeed = false;
         feed = await this.withTimeout(
           this.postsService.listRecent(40),
           8000,
@@ -1051,6 +1239,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
             (rows || []).filter((p) => !this.postsService.isMoment(p) && !isAdultPost(p))
           )
           .catch(() => [] as CountryPost[]);
+        this.feedSurface = feed.length ? 'home_recent' : null;
       }
 
       // Paint posters first — do NOT await AV URL freshen on the open path.
@@ -1106,8 +1295,23 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     _followingIds: string[]
   ): Promise<void> {
     try {
-      const extras: CountryPost[] = [];
-      if (countryCode) {
+      // When MIND /v1/feed is active, keep the ranked spine intact.
+      // Secondary only tops up Sparks rail + People — never inserts into ranked posts.
+      const railExtras: CountryPost[] = [];
+
+      if (this.sparksRail.length < 8) {
+        const sparksPage = await this.withTimeout(
+          this.surface.fetchSparks(16),
+          6000,
+          'sparksRail'
+        ).catch(() => null);
+        if (sparksPage?.items?.length) {
+          railExtras.push(...sparksPage.items);
+          void this.frame0.prefetch(sparksPage.items.map((p) => p.id));
+        }
+      }
+
+      if (!this.usingThinFeed && countryCode) {
         const country = await this.withTimeout(
           this.postsService.listByCountry(countryCode, 20, {
             demoLimit: 10,
@@ -1116,52 +1320,129 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
           6000,
           'countryFeed'
         ).catch(() => [] as CountryPost[]);
-        extras.push(...(country || []));
-      }
-
-      // World Sparks top-up for the rail (iOS discoverSparks /v1/sparks).
-      if (this.sparksRail.length < 8) {
-        const sparksPage = await this.withTimeout(
-          this.surface.fetchSparks(16),
-          6000,
-          'sparksRail'
-        ).catch(() => null);
-        if (sparksPage?.items?.length) {
-          // Posters only for rail top-up — no playback freshen storm.
-          extras.push(...sparksPage.items);
-          void this.frame0.prefetch(sparksPage.items.map((p) => p.id));
+        const seen = new Set(this.posts.map((p) => p.id));
+        const appended: CountryPost[] = [];
+        for (const post of country || []) {
+          if (!post?.id || seen.has(post.id)) continue;
+          if (this.postsService.isMoment(post) || isAdultPost(post)) continue;
+          seen.add(post.id);
+          appended.push(post);
+        }
+        if (appended.length) {
+          this.posts = [...this.posts, ...appended].slice(0, 50);
+          this.observedIds.clear();
+          this.focusObserver?.disconnect();
+          this.focusObserver = null;
         }
       }
 
-      if (!extras.length) return;
+      if (railExtras.length && this.sparksRail.length < 8) {
+        const seenRail = new Set(this.sparksRail.map((p) => p.id));
+        const moreSparks = railExtras.filter(
+          (p) =>
+            this.postsService.isSpark(p) &&
+            !isAdultPost(p) &&
+            !seenRail.has(p.id)
+        );
+        this.sparksRail = this.preferUnwatched([
+          ...this.sparksRail,
+          ...moreSparks,
+        ]).slice(0, 12);
+      }
+      this.rebuildRailPeople();
+      this.paint();
+    } catch {
+      // secondary is best-effort
+    }
+  }
 
-      // Soft-merge: append only — never re-sort / reshuffle already-painted cards
-      // (iOS: engaged/watched stay pinned; silent reshuffle was a product bug).
+  @HostListener('window:scroll')
+  onWindowScroll(): void {
+    if (this.loading || this.loadingMore || !this.feedCursor || !this.usingThinFeed) return;
+    const doc = document.documentElement;
+    const remaining = doc.scrollHeight - (window.scrollY + window.innerHeight);
+    if (remaining < 1400) {
+      void this.loadMore();
+    }
+  }
+
+  async loadMore(): Promise<void> {
+    if (this.loadingMore || !this.usingThinFeed || !this.feedCursor) return;
+    this.loadingMore = true;
+    this.paint();
+    try {
+      const excludeIds = this.posts.map((p) => p.id).slice(0, 400);
+      const page = await this.withTimeout(
+        this.surface.fetchHomeFeed(36, this.feedCursor, {
+          session: this.feedSession,
+          excludeIds,
+        }),
+        8000,
+        'thinFeedMore'
+      ).catch(() => null);
+      if (!page) {
+        this.feedCursor = null;
+        return;
+      }
+      this.feedCursor = page.nextCursor;
+      if (page.session) this.feedSession = page.session;
+      if (page.modelVersion) this.feedModelVersion = page.modelVersion;
+      if (page.candidateMix?.length) this.feedMixLabel = this.formatMix(page.candidateMix);
+
       const seen = new Set(this.posts.map((p) => p.id));
       const appended: CountryPost[] = [];
-      for (const post of extras) {
+      for (const post of page.items || []) {
         if (!post?.id || seen.has(post.id)) continue;
         if (this.postsService.isMoment(post) || isAdultPost(post)) continue;
         seen.add(post.id);
         appended.push(post);
       }
-      if (!appended.length) return;
-      this.posts = [...this.posts, ...appended].slice(0, 50);
-      if (this.sparksRail.length < 8) {
-        const moreSparks = appended.filter((p) => this.postsService.isSpark(p));
+      if (!appended.length) {
+        if (!page.nextCursor) this.feedCursor = null;
+        return;
+      }
+      this.posts = [...this.posts, ...appended];
+      const moreSparks = appended.filter((p) => this.postsService.isSpark(p));
+      if (moreSparks.length) {
         this.sparksRail = this.preferUnwatched([
           ...this.sparksRail,
           ...moreSparks.filter((p) => !this.sparksRail.some((s) => s.id === p.id)),
         ]).slice(0, 12);
       }
-      // Re-observe new video slots without wiping existing ratio state mid-scroll.
+      this.rebuildRailPeople();
       this.observedIds.clear();
       this.focusObserver?.disconnect();
       this.focusObserver = null;
+      void this.frame0.prefetch(appended.filter((p) => this.isVideo(p)).map((p) => p.id));
+    } finally {
+      this.loadingMore = false;
       this.paint();
-    } catch {
-      // secondary is best-effort
     }
+  }
+
+  openCreate(): void {
+    const code =
+      this.homeCountry ||
+      this.location.getCachedLocation()?.countryCode?.trim().toUpperCase() ||
+      null;
+    if (code) {
+      void this.router.navigate(['/country', code]);
+      return;
+    }
+    void this.router.navigate(['/search']);
+  }
+
+  private formatMix(
+    mix: Array<{ lane: string; count: number }> | null | undefined
+  ): string | null {
+    if (!mix?.length) return null;
+    const top = mix
+      .slice()
+      .sort((a, b) => (b.count || 0) - (a.count || 0))
+      .slice(0, 3)
+      .map((row) => row.lane.replace(/^home_/, '').replace(/_/g, ' '))
+      .filter(Boolean);
+    return top.length ? top.join(' · ') : null;
   }
 
   private async withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {

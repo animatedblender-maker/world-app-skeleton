@@ -1,5 +1,11 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
+import {
+  ChangeDetectorRef,
+  Component,
+  HostListener,
+  OnDestroy,
+  OnInit,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 
@@ -330,6 +336,11 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
 
       <!-- Ready: Feed -->
       <main class="anon-body" *ngIf="phase === 'ready' && view.kind === 'shell' && shellTab === 'feed'">
+        <div class="feed-rank-bar" *ngIf="feedSurface || feedModelVersion">
+          <span class="feed-rank-title">For you</span>
+          <span class="feed-rank-meta" *ngIf="feedModelVersion">{{ feedModelVersion }}</span>
+          <span class="feed-rank-meta" *ngIf="feedMixLabel">{{ feedMixLabel }}</span>
+        </div>
         <div class="state" *ngIf="feedLoading && !feedPosts.length">Loading feed…</div>
         <div class="state error" *ngIf="!feedLoading && feedError">{{ feedError }}</div>
         <div class="state" *ngIf="!feedLoading && !feedError && !feedPosts.length">
@@ -1136,18 +1147,41 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         margin-left: auto;
         color: var(--m-ink, #2c2825);
       }
+      .feed-rank-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        padding: 4px 2px 12px;
+      }
+      .feed-rank-title {
+        font-family: ui-serif, Georgia, serif;
+        font-size: 18px;
+        font-weight: 500;
+        color: var(--m-ink, #2c2825);
+      }
+      .feed-rank-meta {
+        font-size: 11px;
+        font-weight: 650;
+        color: var(--m-ink-muted, #948b82);
+        padding: 4px 8px;
+        border-radius: 999px;
+        background: rgba(44, 40, 37, 0.06);
+        border: 0.5px solid var(--m-border, #ddd8d1);
+      }
       .space-card,
       .post-card {
         display: block;
         width: 100%;
         text-align: left;
-        border: 0.5px solid var(--m-border, #ddd8d1);
+        border: 1px solid var(--m-border, #ddd8d1);
         background: var(--m-surface, #fefdfb);
-        border-radius: 14px;
+        border-radius: 16px;
         padding: 14px 16px;
-        margin: 0 0 10px;
+        margin: 0 0 12px;
         color: inherit;
         cursor: pointer;
+        box-shadow: 0 10px 28px rgba(44, 40, 37, 0.06);
       }
       .space-card-top {
         display: flex;
@@ -1509,6 +1543,9 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
   feedCursor: string | null = null;
   feedLoading = false;
   feedError = '';
+  feedSurface: string | null = null;
+  feedModelVersion: string | null = null;
+  feedMixLabel: string | null = null;
 
   currentSpace: AnonymousSpace | null = null;
   spaceLoading = false;
@@ -1947,6 +1984,9 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
       this.feedPosts = [];
       this.feedCursor = null;
       this.feedError = '';
+      this.feedSurface = null;
+      this.feedModelVersion = null;
+      this.feedMixLabel = null;
     }
     this.paint();
     const res = await this.anon.feed({
@@ -1960,15 +2000,47 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
       this.paint();
       return;
     }
-    const ok = res as { posts: AnonymousPost[]; next_cursor: string | null };
+    const ok = res as {
+      posts: AnonymousPost[];
+      next_cursor: string | null;
+      surface: string | null;
+      modelVersion: string | null;
+      candidateMix: Array<{ lane: string; count: number }>;
+    };
+    // Preserve MIND masquerade_for_you order — append only, never reshuffle.
     this.feedPosts = reset ? ok.posts : [...this.feedPosts, ...ok.posts];
     this.feedCursor = ok.next_cursor;
+    if (ok.surface) this.feedSurface = ok.surface;
+    if (ok.modelVersion) this.feedModelVersion = ok.modelVersion;
+    if (ok.candidateMix?.length) {
+      this.feedMixLabel = ok.candidateMix
+        .slice(0, 3)
+        .map((row) => row.lane.replace(/_/g, ' '))
+        .filter(Boolean)
+        .join(' · ');
+    }
     this.paint();
   }
 
   loadMoreFeed(): void {
-    if (!this.feedCursor) return;
+    if (!this.feedCursor || this.feedLoading) return;
     void this.loadFeed(false);
+  }
+
+  @HostListener('window:scroll')
+  onWindowScroll(): void {
+    if (
+      this.phase !== 'ready' ||
+      this.view.kind !== 'shell' ||
+      this.shellTab !== 'feed' ||
+      this.feedLoading ||
+      !this.feedCursor
+    ) {
+      return;
+    }
+    const doc = document.documentElement;
+    const remaining = doc.scrollHeight - (window.scrollY + window.innerHeight);
+    if (remaining < 1200) this.loadMoreFeed();
   }
 
   openCreateSpace(): void {

@@ -1280,26 +1280,17 @@ export class PostsService {
       seen.add(post.id);
       deduped.push(post);
     }
-    // No recommender yet — always reshuffle so feed feels new every load.
+    // Preserve API / GraphQL order for real posts. MIND owns ranking on /v1/feed;
+    // client-side shuffle undoes home_for_you / hubs_for_you pages.
     if (real.length) {
       const realIds = new Set(real.map((post) => post.id));
-      const realOrdered = this.shufflePosts(
-        real.filter((post) => realIds.has(post.id) && this.allowArchiveMedia(post))
+      const realOrdered = real.filter(
+        (post) => realIds.has(post.id) && this.allowArchiveMedia(post)
       );
-      const demoOrdered = this.shufflePosts(deduped.filter((post) => !realIds.has(post.id)));
+      const demoOrdered = deduped.filter((post) => !realIds.has(post.id));
       return [...realOrdered, ...demoOrdered].slice(0, Math.max(1, limit));
     }
-    return this.shufflePosts(deduped).slice(0, Math.max(1, limit));
-  }
-
-  /** Temporary stand-in for a recommender: Fisher–Yates shuffle. */
-  private shufflePosts(posts: CountryPost[]): CountryPost[] {
-    const next = posts.slice();
-    for (let i = next.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [next[i], next[j]] = [next[j], next[i]];
-    }
-    return next;
+    return deduped.slice(0, Math.max(1, limit));
   }
 
   private estimateViewCount(id: string | null | undefined, likeCount: any, commentCount: any): number {

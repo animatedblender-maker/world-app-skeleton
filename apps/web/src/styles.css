@@ -165,11 +165,11 @@ body::before{
      * Left icon+label rail · centered feed ~680 · optional right rail ~320
      * Keep Matterya paper/ink/matte — never brown/gold accents.
      */
-    --m-sidebar-w: 244px;
-    --m-right-rail-w: 320px;
-    --m-page-padding: 16px;
+    --m-sidebar-w: 260px;
+    --m-right-rail-w: 300px;
+    --m-page-padding: 20px;
     --m-feed-gutter: 12px;
-    --m-card-radius: 12px;
+    --m-card-radius: 16px;
     --m-feed-col: 680px;
     --m-feed-col-px: 680px;
     --m-content-max: 680px;
@@ -188,7 +188,7 @@ body::before{
     --m-avatar-md: 56px;
     --m-avatar-lg: 120px;
     --m-avatar-xl: 150px;
-    --m-feed-card-gap: 12px;
+    --m-feed-card-gap: 16px;
     --m-icon-btn: 40px;
     --spark-stage-w: min(420px, 38vw);
     /* Bottom tab bar becomes side rail — free bottom safe area */
@@ -196,13 +196,16 @@ body::before{
     --tabs-safe: 0px;
   }
 
+  /* Unmistakable social canvas: muted wash behind floating cards */
   html.app-bg-feed,
   html.app-bg-light {
-    background-color: var(--m-paper) !important;
+    background-color: var(--m-canvas-muted) !important;
   }
   html.app-bg-feed body,
   html.app-bg-light body {
-    background: var(--m-paper) !important;
+    background:
+      radial-gradient(1200px 520px at 50% -8%, rgba(255, 252, 248, 0.85), transparent 62%),
+      var(--m-canvas-muted) !important;
   }
 
   /* Main app shifts right of the side rail */
@@ -273,10 +276,10 @@ body::before{
 
 @media (min-width: 1280px) {
   :root {
-    --m-sidebar-w: 244px;
+    --m-sidebar-w: 275px;
     --m-right-rail-w: 340px;
     --m-hubs-cols: 4;
-    --m-page-padding: 20px;
+    --m-page-padding: 24px;
     --m-content-max-wide: 1080px;
     --spark-stage-w: min(440px, 34vw);
   }
@@ -284,10 +287,10 @@ body::before{
 
 @media (min-width: 1600px) {
   :root {
-    --m-sidebar-w: 275px;
+    --m-sidebar-w: 288px;
     --m-right-rail-w: 360px;
     --m-hubs-cols: 5;
-    --m-page-padding: 24px;
+    --m-page-padding: 28px;
     --m-feed-col-px: 680px;
     --m-content-max-wide: 1180px;
     --m-content-max-xl: 1320px;
@@ -330,21 +333,17 @@ body::before{
 }
 @media (min-width: 900px) {
   .m-social-shell {
-    background: var(--m-canvas-muted);
+    background: transparent;
     min-height: 100dvh;
-    padding-bottom: 40px;
+    padding-bottom: 48px;
   }
   .m-social-layout {
-    padding: 16px var(--m-page-padding) 48px;
-  }
-}
-@media (min-width: 1280px) {
-  .m-social-layout {
-    grid-template-columns: minmax(0, var(--m-feed-col-px)) var(--m-right-rail-w);
-    gap: 24px;
+    padding: 20px var(--m-page-padding) 56px;
+    /* Show companion rail earlier so desktop ≥900 feels like a real social app */
+    grid-template-columns: minmax(0, var(--m-feed-col-px)) minmax(240px, var(--m-right-rail-w));
+    gap: 20px;
     justify-content: center;
     max-width: calc(var(--m-feed-col-px) + var(--m-right-rail-w) + 64px);
-    padding: 20px var(--m-page-padding) 56px;
   }
   .m-social-main {
     margin: 0;
@@ -355,6 +354,13 @@ body::before{
     position: sticky;
     top: 72px;
     align-self: start;
+  }
+}
+@media (min-width: 1280px) {
+  .m-social-layout {
+    gap: 28px;
+    max-width: calc(var(--m-feed-col-px) + var(--m-right-rail-w) + 80px);
+    padding: 24px var(--m-page-padding) 64px;
   }
 }
 

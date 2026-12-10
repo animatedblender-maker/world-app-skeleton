@@ -379,13 +379,14 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
           bottom: 0;
           left: 0;
           right: auto;
-          width: var(--m-sidebar-w, 244px);
+          width: var(--m-sidebar-w, 260px);
           transform: none !important;
           opacity: 1 !important;
           pointer-events: auto;
-          border-right: 0.5px solid var(--m-divider, #e2ded8);
+          border-right: 1px solid var(--m-divider, #e2ded8);
           background: var(--m-paper, #f8f6f2);
-          box-shadow: none;
+          box-shadow: 8px 0 28px rgba(44, 40, 37, 0.04);
+          z-index: 40;
         }
         :host.hidden {
           transform: translateX(calc(-1 * var(--m-sidebar-w, 244px) - 8px)) !important;
@@ -413,18 +414,18 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
         .rail-brand {
           display: block;
           font-family: var(--m-serif, 'Iowan Old Style', Palatino, Georgia, serif);
-          font-size: 28px;
+          font-size: 30px;
           font-weight: 400;
           letter-spacing: 0.01em;
           color: var(--m-ink, #2c2825);
-          padding: 8px 14px 18px;
-          margin-bottom: 4px;
+          padding: 12px 16px 22px;
+          margin-bottom: 6px;
           line-height: 1.15;
         }
         .tab-label {
           display: inline;
-          font-size: 15.5px;
-          font-weight: 500;
+          font-size: 16px;
+          font-weight: 550;
           letter-spacing: 0;
           color: inherit;
         }
@@ -433,18 +434,19 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
           flex-direction: row;
           align-items: center;
           justify-content: flex-start;
-          gap: 14px;
+          gap: 16px;
           width: 100%;
-          min-height: 50px;
-          padding: 12px 14px;
+          min-height: 52px;
+          padding: 12px 16px;
           border-radius: 999px;
           place-items: unset;
         }
         .tab-btn:hover {
-          background: rgba(44, 40, 37, 0.06);
+          background: rgba(44, 40, 37, 0.07);
         }
         .tab-btn.active {
-          background: rgba(44, 40, 37, 0.1);
+          background: rgba(44, 40, 37, 0.12);
+          font-weight: 700;
         }
         .tab-btn.active .tab-label {
           font-weight: 600;

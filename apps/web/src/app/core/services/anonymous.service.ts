@@ -288,7 +288,14 @@ export class AnonymousService {
     cursor?: string | null;
     limit?: number;
   }): Promise<
-    | { ok: true; posts: AnonymousPost[]; next_cursor: string | null }
+    | {
+        ok: true;
+        posts: AnonymousPost[];
+        next_cursor: string | null;
+        surface: string | null;
+        modelVersion: string | null;
+        candidateMix: Array<{ lane: string; count: number }>;
+      }
     | AnonymousApiError
   > {
     const q: Record<string, string> = {
@@ -296,7 +303,43 @@ export class AnonymousService {
       limit: String(Math.min(Math.max(opts?.limit ?? 20, 1), 48)),
     };
     if (opts?.cursor) q['cursor'] = opts.cursor;
-    return this.request('GET', '/v1/anonymous/feed', undefined, q);
+    const res = await this.request<any>('GET', '/v1/anonymous/feed', undefined, q);
+    if ('ok' in res && res.ok === false) return res as AnonymousApiError;
+    const data = res?.data ?? res;
+    const posts: AnonymousPost[] = Array.isArray(data?.posts)
+      ? data.posts
+      : Array.isArray(data?.items)
+        ? data.items
+        : [];
+    const mind = data?.mind && typeof data.mind === 'object' ? data.mind : null;
+    const mixRaw = Array.isArray(mind?.candidateMix)
+      ? mind.candidateMix
+      : Array.isArray(data?.candidateMix)
+        ? data.candidateMix
+        : [];
+    return {
+      ok: true,
+      posts,
+      next_cursor: data?.next_cursor ?? data?.nextCursor ?? null,
+      surface:
+        typeof mind?.surface === 'string'
+          ? mind.surface
+          : typeof data?.surface === 'string'
+            ? data.surface
+            : 'masquerade_for_you',
+      modelVersion:
+        typeof mind?.modelVersion === 'string'
+          ? mind.modelVersion
+          : typeof data?.modelVersion === 'string'
+            ? data.modelVersion
+            : null,
+      candidateMix: mixRaw
+        .map((row: any) => ({
+          lane: String(row?.lane || '').trim(),
+          count: Number(row?.count ?? 0),
+        }))
+        .filter((row: { lane: string }) => !!row.lane),
+    };
   }
 
   async search(
