@@ -2896,12 +2896,13 @@ struct InFrameVideoPlayer: View {
             guard FeedVideoFocus.shared.allowsFeedAVWarm else { return false }
         }
         guard preloadGate || playGate else { return false }
-        // Instant film: mount as soon as focused (playGate) even if warm is late —
-        // waiting forever on warmFirstFrameReady left Feed black while Bunny 404s
-        // lied "ok" and never retried R2. Preload-only still prefers a warm frame.
+        // Instant film: mount paused first-frame BEFORE enter when warm is ready.
+        // Cold playGate mount only as last resort (playGateAllowCold) — faking
+        // framesReady on enter was "fast but not on first frame."
         if !showsPosterUnderlay {
-            if playGate { return true }
-            return warmFirstFrameReady || playGateAllowCold
+            if warmFirstFrameReady { return true }
+            if playGate { return playGateAllowCold }
+            return false
         }
         return true
     }
@@ -3157,17 +3158,16 @@ struct InFrameVideoPlayer: View {
             syncPlayGate(immediate: true)
         }
         .task(id: "\(postID ?? url.absoluteString)-instant") {
-            // Instant film: allow cold mount immediately on playGate (no ~1s poll gate).
+            // Instant film: poll for paused first-frame BEFORE enter; only then mount.
+            // Do not fake framesReady — that painted enter-frame without frame 0.
             guard !showsPosterUnderlay else { return }
-            if playGate || preloadGate {
-                playGateAllowCold = true
-            }
-            for i in 0..<20 {
+            for i in 0..<48 {
                 if warmFirstFrameReady, framesReady { return }
                 if let postID, SparkWarmPool.shared.isReadyAtStart(postID: postID) {
                     preloadGate = true
                     warmFirstFrameReady = true
                     framesReady = true
+                    playGateAllowCold = false
                     return
                 }
                 if FeedVideoFocus.shared.autoplayUnlocked,
@@ -3177,19 +3177,17 @@ struct InFrameVideoPlayer: View {
                         postID: postID,
                         url: url,
                         deep: true,
-                        prioritize: playGate
+                        prioritize: playGate || preloadGate
                     )
                 }
-                if playGate || preloadGate {
+                // Last resort only after ~0.6–0.8s under playGate (Bunny miss / warm starve).
+                if playGate, i >= 20 {
                     playGateAllowCold = true
-                    framesReady = true
                 }
                 try? await Task.sleep(nanoseconds: playGate ? 16_000_000 : 40_000_000)
-                if i == 0 { continue }
             }
-            if playGate || preloadGate {
+            if playGate {
                 playGateAllowCold = true
-                framesReady = true
             }
         }
         .onChange(of: appState.feedVideosMuted) { _, globalMuted in
@@ -3358,23 +3356,25 @@ struct InFrameVideoPlayer: View {
             playGate = true
             if wasOff, FeedVideoFocus.shared.allowsFeedAVWarm {
                 preloadGate = true
-                // Instant film: never awaitReady(1.5s) before allowing mount — that was the
-                // remaining blank gap under finger. Mount/cold immediately; warm in parallel.
+                // Instant film: if tip already prerolled, paint paused frame 0 now.
+                // Never fake framesReady — cold mount only after the instant-poll timeout.
                 if !showsPosterUnderlay {
-                    playGateAllowCold = true
-                    framesReady = true
                     if let postID {
-                        if SparkWarmPool.shared.isReadyAtStart(postID: postID)
-                            || SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
-                            warmFirstFrameReady = SparkWarmPool.shared.isReadyAtStart(postID: postID)
-                            SparkWarmPool.shared.boostWarmPriority(postID: postID)
+                        let ready = SparkWarmPool.shared.isReadyAtStart(postID: postID)
+                        warmFirstFrameReady = ready
+                        if ready {
+                            framesReady = true
+                            playGateAllowCold = false
                         }
-                        SparkWarmPool.shared.warmSingle(
-                            postID: postID,
-                            url: url,
-                            deep: true,
-                            prioritize: true
-                        )
+                        SparkWarmPool.shared.boostWarmPriority(postID: postID)
+                        if !ready {
+                            SparkWarmPool.shared.warmSingle(
+                                postID: postID,
+                                url: url,
+                                deep: true,
+                                prioritize: true
+                            )
+                        }
                     }
                 } else {
                     playGateAllowCold = false
@@ -3515,11 +3515,9 @@ struct InFrameVideoPlayer: View {
             }
             if !preloadGate {
                 preloadGate = true
-                // Instant film: mount AV on peek so playGate only unmutes/plays.
-                if !showsPosterUnderlay {
-                    playGateAllowCold = true
-                }
             }
+            // Instant film: mount paused first-frame on peek only when already ready.
+            // Never arm playGateAllowCold here — that let enter-frame cold-mount without frame 0.
         } else if ratio < preloadT, preloadGate, !playGate {
             preloadGate = false
         }

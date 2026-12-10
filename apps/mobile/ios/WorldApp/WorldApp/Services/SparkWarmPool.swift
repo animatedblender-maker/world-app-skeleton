@@ -33,17 +33,18 @@ final class SparkWarmPool {
         static var isConstrained: Bool { physicalGB < 3.6 }
         static var isMid: Bool { physicalGB < 5.6 }
 
-        /// Ahead window is first-frame ready *before* enter — Feed and Sparks share depth.
-        /// Instagram-class: deeper pool so fast fling never lands on a cold card.
+        /// Rolling keep window (next N video ids). Light-warm fills this as slots free.
+        /// Tip deep-preroll is separate — only those are paused on first frame before enter.
         static var playerAhead: Int { playerAheadSparks }
         private static var coldOpen: Bool { ColdOpenGate.isActive }
-        /// Feed matches Sparks ahead window — same instant-land feel on scroll.
+        /// Feed matches Sparks rolling window — refill next 15 as the finger advances.
         static var playerAheadFeed: Int { playerAheadSparks }
         static var playerAheadSparks: Int {
-            // Tip + next 2 first-frame ready before enter (Hubs/Sparks on Feed).
-            if isConstrained { return 2 }
-            if isMid { return 2 }
-            return 3
+            // Rolling band: queue next ~15; only tip deep gets full first-frame before enter.
+            if coldOpen { return isConstrained ? 6 : 10 }
+            if isConstrained { return 8 }
+            if isMid { return 12 }
+            return 15
         }
         static var playerAheadHubs: Int {
             if coldOpen { return 2 }
@@ -53,24 +54,28 @@ final class SparkWarmPool {
         static var thumbAhead: Int { isConstrained ? 8 : 14 }
         /// Feed Instagram stills: decode thumbs this far ahead of the finger.
         static var thumbAheadFeed: Int { isConstrained ? 10 : 18 }
-        /// Deep preroll = full ahead window so next clips are frame-0 ready before enter.
+        /// Tip-deep: paused first-frame ready *before* enter (not the whole rolling 15).
         static var deepPrerollFeed: Int { deepPrerollSparks }
-        static var deepPrerollSparks: Int { playerAheadSparks }
+        static var deepPrerollSparks: Int {
+            if coldOpen { return 2 }
+            if isConstrained { return 2 }
+            if isMid { return 3 }
+            return 4
+        }
         static var deepPrerollHubs: Int {
             if coldOpen || isConstrained { return 2 }
-            return playerAheadHubs
+            return min(4, playerAheadHubs)
         }
-        /// Current + next 2 + prev. More slots → jetsam signal 9 + XPC thrash.
+        /// Parked AV cap — tip deep + a few light. Full 15 players jetsams (signal 9).
         static var maxSlots: Int {
-            if coldOpen { return 3 }
-            if isConstrained { return 3 }
-            if isMid { return 4 }
-            return 4
+            if coldOpen { return 4 }
+            if isConstrained { return 5 }
+            if isMid { return 6 }
+            return 7
         }
         /// Bidirectional keep — previous reel stays claimable for instant reverse swipe.
         static var playerBehind: Int { 1 }
-        /// Serial-ish: tip finishes readyToPlay before next steals Bunny QUIC.
-        /// Concurrent 2–3 on cellular timed out every Range (-1001) + ready=false.
+        /// Tip-first serial-ish: tip finishes readyToPlay before far-ahead steals Bunny QUIC.
         static var maxConcurrentWarms: Int {
             if coldOpen { return 1 }
             if isConstrained { return 1 }
@@ -83,8 +88,12 @@ final class SparkWarmPool {
         /// Warm first-frame ladder (AV upshifts after play). High Mbps was the multi-second wait.
         static var peakBitRateDeep: Double { isConstrained ? 450_000 : 700_000 }
         static var peakBitRateLight: Double { isConstrained ? 350_000 : 500_000 }
-        /// Mid-fling destination — keep tight so tip+next stay first-frame ready.
-        static var flingAhead: Int { isConstrained ? 2 : 3 }
+        /// Mid-fling destination stretch — still rolls toward the 15-band, tip stays deep.
+        static var flingAhead: Int {
+            if isConstrained { return 6 }
+            if isMid { return 10 }
+            return 15
+        }
     }
 
     /// How aggressively to warm the Sparks sliding window.
@@ -260,13 +269,13 @@ final class SparkWarmPool {
         guard FeedVideoFocus.shared.allowsFeedAVWarm else { return }
         let aheadN = ahead ?? (
             ScrollBudget.isFlinging
-                ? max(2, MediaBudget.flingAhead)
+                ? max(MediaBudget.deepPrerollFeed, MediaBudget.flingAhead)
                 : MediaBudget.playerAheadFeed
         )
         // Bidirectional like Sparks — reverse scroll reclaims the just-watched buffer.
         let behindN = behind ?? MediaBudget.playerBehind
-        // Entire ahead window gets silentBufferFill (frame 0) before cards enter view.
-        let deep = max(1, aheadN)
+        // Tip-deep only — rolling ahead-15 fills light as slots free (not 15 deep AV).
+        let deep = MediaBudget.deepPrerollFeed
         prepare(
             posts: posts,
             around: index,
@@ -459,8 +468,8 @@ final class SparkWarmPool {
             }
             let postIndex = posts.firstIndex(where: { $0.id == post.id }) ?? index
             let distanceAhead = postIndex - index
-            // Ahead (and current): always deep first-frame. Behind: light only.
-            let deep = distanceAhead >= 0 && distanceAhead <= max(deepLimit, ahead)
+            // Tip-deep first-frame before enter; rest of rolling window = lightReady.
+            let deep = distanceAhead >= 0 && distanceAhead <= deepLimit
             // Tip + next steal the concurrent-warm queue so enter-frame never waits behind far ahead.
             let prioritize = abs(distanceAhead) <= 1
             Task {
@@ -1253,9 +1262,10 @@ final class SparkWarmPool {
         }
 
         while slots.count >= maxSlots {
-            // Never evict the current keep window / in-use / continuing — that wiped
-            // Feed Hubs preload the moment a farther warm started.
-            let victim = slots
+            // Prefer far tails outside keep. If the rolling 15 already fills every slot,
+            // drop the oldest parked inside keep (not tip/in-use/continuing) so the window
+            // can roll forward as the finger advances.
+            let outsideKeep = slots
                 .filter { $0.key != postID }
                 .filter {
                     !lastKeepIDs.contains($0.key)
@@ -1264,6 +1274,20 @@ final class SparkWarmPool {
                 }
                 .min(by: { $0.value.parkedAt < $1.value.parkedAt })?
                 .key
+            let victim: String?
+            if let outsideKeep {
+                victim = outsideKeep
+            } else {
+                victim = slots
+                    .filter { $0.key != postID }
+                    .filter {
+                        !inUse.contains($0.key)
+                            && !continuingIDs.contains($0.key)
+                            && !pendingPriorityWarms.contains($0.key)
+                    }
+                    .min(by: { $0.value.parkedAt < $1.value.parkedAt })?
+                    .key
+            }
             if let victim {
                 evict(victim)
             } else {

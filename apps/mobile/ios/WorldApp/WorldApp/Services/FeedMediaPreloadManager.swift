@@ -247,12 +247,14 @@ final class FeedMediaPlane {
             ) ?? 0
         let isTight = tight ?? (constrained || expensive)
         let dirForward = lastDirection == .forward
+        // Rolling next-15 band (tight/constrained still keeps a wide light window).
         let videoAhead = fling
             ? SparkWarmPool.MediaBudget.flingAhead
             : (isTight
-                ? max(2, min(3, SparkWarmPool.MediaBudget.playerAheadFeed))
+                ? max(SparkWarmPool.MediaBudget.deepPrerollFeed, min(10, SparkWarmPool.MediaBudget.playerAheadFeed))
                 : SparkWarmPool.MediaBudget.playerAheadFeed)
         let videoBehind = SparkWarmPool.MediaBudget.playerBehind
+        let tipDeep = SparkWarmPool.MediaBudget.deepPrerollFeed
 
         // Map optional feed-index destination → video-queue index.
         var destWarm = warmIdx
@@ -319,12 +321,14 @@ final class FeedMediaPlane {
                 BunnyHotPathGate.shared.probeURL(url, postID: post.id)
                 continue
             }
-            let boost = tipBoost < 2
+            let distance = abs(vi - warmIdx)
+            let deep = distance <= tipDeep
+            let boost = tipBoost < tipDeep
             tipBoost += 1
             SparkWarmPool.shared.warmSingle(
                 postID: post.id,
                 url: url,
-                deep: true,
+                deep: deep,
                 prioritize: boost
             )
         }
@@ -332,7 +336,7 @@ final class FeedMediaPlane {
         // No BunnyEdgePrefetch — Range LocalDataTasks raced AV and timed out (-1001).
         // LongForm-only probe (1 at a time); ShortForm/country go straight to AV.
         let probeLo = max(0, warmIdx)
-        let probeHi = min(videos.count, warmIdx + 6)
+        let probeHi = min(videos.count, warmIdx + max(6, tipDeep + 2))
         if probeLo < probeHi {
             BunnyHotPathGate.shared.probeFeedVideos(Array(videos[probeLo..<probeHi]), limit: 1)
         }
