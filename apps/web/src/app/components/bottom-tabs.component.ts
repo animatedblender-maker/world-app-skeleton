@@ -179,6 +179,7 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
 
     <app-post-composer-modal
       [open]="postComposerOpen"
+      [mode]="postComposerMode"
       (openChange)="onPostComposerOpenChange($event)"
     ></app-post-composer-modal>
   `,
@@ -591,6 +592,7 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
   /** Desktop popover top (px); ignored on mobile bottom sheet. */
   createMenuTop: number | null = null;
   postComposerOpen = false;
+  postComposerMode: 'post' | 'hub' = 'post';
   avatarUrl: string | null = null;
   avatarInitials = 'ME';
 
@@ -604,7 +606,10 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
     if (!this.createMenuOpen) this.toggleCreateMenu();
   };
   private openPostComposerHandler = () => {
-    void this.openPostComposer();
+    void this.openPostComposer('post');
+  };
+  private openHubComposerHandler = () => {
+    void this.openPostComposer('hub');
   };
   @ViewChild(PostComposerModalComponent) postComposer?: PostComposerModalComponent;
 
@@ -646,6 +651,7 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
     window.addEventListener('resize', this.resizeHandler);
     window.addEventListener('matterya:open-create', this.openCreateHandler);
     window.addEventListener('matterya:open-post-composer', this.openPostComposerHandler);
+    window.addEventListener('matterya:open-hub-composer', this.openHubComposerHandler);
   }
 
   ngOnDestroy(): void {
@@ -658,6 +664,7 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
     window.removeEventListener('resize', this.resizeHandler);
     window.removeEventListener('matterya:open-create', this.openCreateHandler);
     window.removeEventListener('matterya:open-post-composer', this.openPostComposerHandler);
+    window.removeEventListener('matterya:open-hub-composer', this.openHubComposerHandler);
   }
 
   goFeed(): void {
@@ -725,21 +732,21 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
     this.createMenuOpen = false;
     this.createMenuTop = null;
     if (kind === 'video') {
-      // Hubs long-form publish still lives on Hubs until upload sheet is ported.
-      void this.router.navigate(['/hubs'], { queryParams: { compose: 'video' } });
+      void this.openPostComposer('hub');
       return;
     }
-    void this.openPostComposer();
+    void this.openPostComposer('post');
   }
 
-  async openPostComposer(): Promise<void> {
+  async openPostComposer(mode: 'post' | 'hub' = 'post'): Promise<void> {
     this.createMenuOpen = false;
     this.createMenuTop = null;
+    this.postComposerMode = mode;
     this.postComposerOpen = true;
     this.paint();
     // Wait a tick so *ngIf mounts the modal, then prepare profile/country.
     await Promise.resolve();
-    await this.postComposer?.prepare();
+    await this.postComposer?.prepare(mode);
     this.paint();
   }
 

@@ -27,6 +27,12 @@ import { Conversation, Message } from '../core/models/messages.model';
 import { AuthService } from '../core/services/auth.service';
 import { MessagesService } from '../core/services/messages.service';
 import { NotificationsUiService } from '../core/services/notifications-ui.service';
+import {
+  isShareBody,
+  parseShare,
+  sharePreviewLabel,
+} from '../core/utils/message-share.util';
+import { displayText } from '../core/utils/content-sanitize';
 
 type Phase =
   | 'loading'
@@ -520,7 +526,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
               (click)="openMasqueradeThread(c)"
             >
               <div class="dm-title">{{ dmTitle(c) }}</div>
-              <div class="dm-preview">{{ c.last_message?.body || 'No messages yet' }}</div>
+              <div class="dm-preview">{{ dmPreview(c) }}</div>
             </button>
           </section>
           <section class="inbox-pane">
@@ -631,7 +637,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
             *ngFor="let m of dmMessages; trackBy: trackMessage"
             [class.me]="m.sender_id === meId"
           >
-            <div class="dm-bubble-body">{{ m.body || (m.media_url ? '📎 Attachment' : '') }}</div>
+            <div class="dm-bubble-body">{{ dmMessageText(m) }}</div>
             <div class="dm-bubble-time">{{ relativeTime(m.created_at) }}</div>
           </div>
         </div>
@@ -2730,6 +2736,29 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
         return m?.is_verified === true || handle === 'matterya';
       }) || other;
     return (peer as any)?.display_name || (peer as any)?.username || 'Matterya';
+  }
+
+  /** Never paint raw __share__/__react__ pipes in Masquerade inbox. */
+  dmPreview(c: Conversation): string {
+    const body = String(c.last_message?.body || '').trim();
+    if (!body) return 'No messages yet';
+    const share = parseShare(body);
+    if (share) return share.note?.trim() || sharePreviewLabel(share);
+    if (isShareBody(body)) return 'Shared a post';
+    if (body.startsWith('__react__|')) return 'Liked a message';
+    const cleaned = displayText(body);
+    return cleaned || (c.last_message?.media_url ? 'Attachment' : 'Message');
+  }
+
+  dmMessageText(m: Message): string {
+    const body = String(m?.body || '').trim();
+    if (!body) return m?.media_url ? '📎 Attachment' : '';
+    const share = parseShare(body);
+    if (share) return share.note?.trim() || sharePreviewLabel(share);
+    if (isShareBody(body)) return 'Shared a post';
+    if (body.startsWith('__react__|')) return '❤️';
+    const cleaned = displayText(body);
+    return cleaned || (m.media_url ? '📎 Attachment' : '');
   }
 
   openMasqueradeThread(c: Conversation): void {

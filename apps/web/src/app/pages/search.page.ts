@@ -260,7 +260,7 @@ type SearchScope = 'top' | 'people' | 'content';
                     </div>
                   </div>
                   <div class="shared-title" *ngIf="shared.title">{{ shared.title }}</div>
-                  <div class="shared-body" *ngIf="shared.body">{{ postPreview(shared.body) }}</div>
+                  <div class="shared-body" *ngIf="postCaptionText(shared) as sharedCaption">{{ postPreview(sharedCaption) }}</div>
                   <div class="shared-media" *ngIf="shared.media_url && shared.media_type !== 'none'">
                     <ng-container *ngIf="postMediaUrls(shared) as sharedUrls">
                       <ng-container *ngIf="postMediaTypes(shared) as sharedTypes">

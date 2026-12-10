@@ -1,7 +1,8 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
+import { Subscription } from 'rxjs';
 
 import { BottomTabsComponent } from '../components/bottom-tabs.component';
 import { HubsVideoRowComponent } from '../components/hubs-video-row.component';
@@ -863,7 +864,7 @@ type HubsRail = {
     `,
   ],
 })
-export class HubsPageComponent implements OnInit {
+export class HubsPageComponent implements OnInit, OnDestroy {
   /** Product floor: unique media per dense Netflix row (iOS rails rebuild rule). */
   private static readonly railN = 15;
   private static readonly vibeRailCount = 3;
@@ -903,6 +904,8 @@ export class HubsPageComponent implements OnInit {
   continueVisibleCount = HubsPageComponent.railN;
   private readonly continuePageSize = HubsPageComponent.railN;
 
+  private routeSub?: Subscription;
+
   constructor(
     public catalog: HubsCatalogService,
     private auth: AuthService,
@@ -912,11 +915,28 @@ export class HubsPageComponent implements OnInit {
     private playback: HubsPlaybackService,
     private profiles: ProfileService,
     private notificationsUi: NotificationsUiService,
+    private route: ActivatedRoute,
     private router: Router
   ) {}
 
   ngOnInit(): void {
     void this.refresh();
+    this.routeSub = this.route.queryParamMap.subscribe((params) => {
+      if (params.get('compose') !== 'video') return;
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('matterya:open-hub-composer'));
+      }
+      void this.router.navigate([], {
+        relativeTo: this.route,
+        queryParams: { compose: null },
+        queryParamsHandling: 'merge',
+        replaceUrl: true,
+      });
+    });
+  }
+
+  ngOnDestroy(): void {
+    this.routeSub?.unsubscribe();
   }
 
   get playReels(): CountryPost[] {

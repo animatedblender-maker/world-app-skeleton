@@ -16,7 +16,7 @@ import {
   showsVerifiedBadge,
   type Profile,
 } from '../core/services/profile.service';
-import { isAdultPost } from '../core/utils/content-sanitize';
+import { displayText, isAdultPost } from '../core/utils/content-sanitize';
 import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util';
 import { NotificationsUiService } from '../core/services/notifications-ui.service';
 import { HubsCatalogService } from '../hubs/hubs-catalog.service';
@@ -617,7 +617,7 @@ export class OwnerProfilePageComponent implements OnInit {
   }
 
   postExcerpt(post: CountryPost): string {
-    const body = String(post.body || post.title || '').trim();
+    const body = displayText(post.body || post.title || '');
     return body || 'Post';
   }
 

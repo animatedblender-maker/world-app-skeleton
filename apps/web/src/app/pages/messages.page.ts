@@ -2984,6 +2984,13 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
     if (this.callActive || this.callConnecting || this.callIncoming) {
       this.cleanupCall();
     }
+    // Calls own audio — pause hubs mini + any in-thread video.
+    try {
+      this.hubsPlayback.setPlaying(false);
+    } catch {
+      // ignore
+    }
+    this.playingMessageId = null;
     this.callType = type;
     this.lastCallType = type;
     this.callConversationId = this.activeConversationId;
@@ -4152,6 +4159,12 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
 
   openMessageVideo(message: Message): void {
     if (!message?.id || !message.media_url) return;
+    // One AV owner app-wide — hush hubs mini before mounting chat video.
+    try {
+      this.hubsPlayback.setPlaying(false);
+    } catch {
+      // ignore
+    }
     this.playingMessageId = message.id;
     this.forceUi();
   }

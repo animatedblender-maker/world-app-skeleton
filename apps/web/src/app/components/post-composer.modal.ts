@@ -32,25 +32,25 @@ import { ProfileService } from '../core/services/profile.service';
       *ngIf="open"
       role="dialog"
       aria-modal="true"
-      aria-label="Create post"
+      [attr.aria-label]="mode === 'hub' ? 'Upload to Hubs' : 'Create post'"
       (click)="$event.stopPropagation()"
     >
       <header class="sheet-head">
         <button type="button" class="ghost" (click)="requestClose()" [disabled]="busy">Cancel</button>
-        <div class="sheet-title">New post</div>
+        <div class="sheet-title">{{ mode === 'hub' ? 'Hubs video' : 'New post' }}</div>
         <button
           type="button"
           class="post-btn"
           (click)="submit()"
           [disabled]="busy || !canSubmit"
         >
-          {{ busy ? 'Posting…' : 'Post' }}
+          {{ busy ? (mode === 'hub' ? 'Uploading…' : 'Posting…') : mode === 'hub' ? 'Publish' : 'Post' }}
         </button>
       </header>
 
       <div class="sheet-body">
         <div class="meta" *ngIf="countryLabel">
-          Posting to <b>{{ countryLabel }}</b>
+          {{ mode === 'hub' ? 'Publishing to Hubs · ' : 'Posting to ' }}<b>{{ countryLabel }}</b>
         </div>
         <div class="quote-banner" *ngIf="quotePostId">
           Quoting{{ quoteTitle ? ': ' + quoteTitle : ' a post' }}
@@ -63,7 +63,13 @@ import { ProfileService } from '../core/services/profile.service';
           [(ngModel)]="body"
           rows="5"
           maxlength="4000"
-          [placeholder]="quotePostId ? 'Add a comment…' : 'What is happening in your world?'"
+          [placeholder]="
+            mode === 'hub'
+              ? 'Title or description for your video…'
+              : quotePostId
+                ? 'Add a comment…'
+                : 'What is happening in your world?'
+          "
           [disabled]="busy"
         ></textarea>
 
@@ -71,12 +77,12 @@ import { ProfileService } from '../core/services/profile.service';
           <input
             #mediaInput
             type="file"
-            accept="image/*,video/*"
+            [attr.accept]="mode === 'hub' ? 'video/*' : 'image/*,video/*'"
             hidden
             (change)="onMediaPicked($event)"
           />
           <button type="button" class="media-btn" (click)="mediaInput.click()" [disabled]="busy">
-            Add photo or video
+            {{ mode === 'hub' ? 'Choose video' : 'Add photo or video' }}
           </button>
           <button
             type="button"
@@ -258,6 +264,8 @@ import { ProfileService } from '../core/services/profile.service';
 })
 export class PostComposerModalComponent implements OnDestroy {
   @Input() open = false;
+  /** `post` = feed post; `hub` = long-form Hubs upload. */
+  @Input() mode: 'post' | 'hub' = 'post';
   @Output() openChange = new EventEmitter<boolean>();
   @Output() posted = new EventEmitter<void>();
   @ViewChild('mediaInput') mediaInput?: ElementRef<HTMLInputElement>;
@@ -296,25 +304,24 @@ export class PostComposerModalComponent implements OnDestroy {
   }
 
   get canSubmit(): boolean {
-    return (
-      !!(this.body.trim() || this.mediaFile || this.quotePostId) &&
-      !!this.meId &&
-      !!this.countryCode
-    );
+    if (!this.meId || !this.countryCode) return false;
+    if (this.mode === 'hub') return !!this.mediaFile && this.mediaType === 'video';
+    return !!(this.body.trim() || this.mediaFile || this.quotePostId);
   }
 
   ngOnDestroy(): void {
     this.clearMedia();
   }
 
-  async prepare(): Promise<void> {
+  async prepare(nextMode: 'post' | 'hub' = this.mode): Promise<void> {
+    this.mode = nextMode;
     this.error = '';
     this.feedback = '';
     this.body = '';
     this.quotePostId = null;
     this.quoteTitle = null;
     this.clearMedia();
-    this.consumeQuoteDraft();
+    if (this.mode === 'post') this.consumeQuoteDraft();
     try {
       const user = await this.auth.getUser();
       this.meId = user?.id ?? null;
@@ -371,7 +378,13 @@ export class PostComposerModalComponent implements OnDestroy {
 
     const isImage = file.type.startsWith('image/');
     const isVideo = file.type.startsWith('video/');
-    if (!isImage && !isVideo) {
+    if (this.mode === 'hub') {
+      if (!isVideo) {
+        this.mediaError = 'Hubs uploads need a video file.';
+        this.paint();
+        return;
+      }
+    } else if (!isImage && !isVideo) {
       this.mediaError = 'Only images or videos are allowed.';
       this.paint();
       return;
@@ -408,7 +421,13 @@ export class PostComposerModalComponent implements OnDestroy {
   async submit(): Promise<void> {
     if (!this.canSubmit || this.busy || !this.meId) return;
     const body = this.body.trim();
-    if (!body && !this.mediaFile && !this.quotePostId) {
+    if (this.mode === 'hub') {
+      if (!this.mediaFile || this.mediaType !== 'video') {
+        this.error = 'Choose a video to publish on Hubs.';
+        this.paint();
+        return;
+      }
+    } else if (!body && !this.mediaFile && !this.quotePostId) {
       this.error = 'Add text or media before posting.';
       this.paint();
       return;
@@ -435,9 +454,10 @@ export class PostComposerModalComponent implements OnDestroy {
           (this.mediaFile.type.startsWith('video/') ? 'video' : 'image');
       }
 
+      const isHub = this.mode === 'hub';
       const created = await this.posts.createPost({
         authorId: this.meId,
-        title: null,
+        title: isHub ? body.slice(0, 120) || null : null,
         body:
           body ||
           (this.quotePostId
@@ -448,24 +468,32 @@ export class PostComposerModalComponent implements OnDestroy {
         countryCode: this.countryCode,
         countryName: this.countryName,
         cityName: this.cityName,
-        mediaType,
+        mediaType: isHub ? 'video' : mediaType,
         mediaUrl,
-        sharedPostId: this.quotePostId,
+        sharedPostId: isHub ? null : this.quotePostId,
+        externalRefType: isHub ? 'hub' : null,
+        externalRefId: isHub ? 'uploads' : null,
       });
 
-      this.feedback = 'Posted.';
+      this.feedback = isHub ? 'Published to Hubs.' : 'Posted.';
       this.quotePostId = null;
       this.quoteTitle = null;
       this.posted.emit();
       this.paint();
       setTimeout(() => {
         this.openChange.emit(false);
-        void this.router.navigate(['/post', created.id], {
-          state: { post: created, seedPost: created },
-        });
+        if (isHub) {
+          void this.router.navigate(['/hubs', 'watch', created.id], {
+            state: { post: created, seedPost: created },
+          });
+        } else {
+          void this.router.navigate(['/post', created.id], {
+            state: { post: created, seedPost: created },
+          });
+        }
       }, 350);
     } catch (e: any) {
-      this.error = e?.message || 'Could not post.';
+      this.error = e?.message || (this.mode === 'hub' ? 'Could not publish.' : 'Could not post.');
     } finally {
       this.busy = false;
       this.paint();

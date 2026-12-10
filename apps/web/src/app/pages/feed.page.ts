@@ -35,7 +35,7 @@ import { RemoteConfigService } from '../core/services/remote-config.service';
 import { HubsPlaybackService } from '../hubs/hubs-playback.service';
 import { HubsCatalogService } from '../hubs/hubs-catalog.service';
 import type { CountryPost } from '../core/models/post.model';
-import { isAdultPost } from '../core/utils/content-sanitize';
+import { displayText, isAdultPost } from '../core/utils/content-sanitize';
 import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util';
 
 @Component({
@@ -976,11 +976,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   }
 
   displayBody(post: CountryPost): string {
-    return String(post.body || '')
-      .split('\n')
-      .filter((line) => !line.trim().startsWith('__story__|'))
-      .join('\n')
-      .trim();
+    return displayText(post.body);
   }
 
   initialsFor(post: CountryPost): string {

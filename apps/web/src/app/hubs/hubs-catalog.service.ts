@@ -4,7 +4,7 @@ import { EngagementBatchService } from '../core/services/engagement-batch.servic
 import { PostsService } from '../core/services/posts.service';
 import { RemoteConfigService } from '../core/services/remote-config.service';
 import { SurfacePageService } from '../core/services/surface-page.service';
-import { rebrandCompetitorNames } from '../core/utils/content-sanitize';
+import { displayText } from '../core/utils/content-sanitize';
 import { resolveMediaUrl } from '../core/utils/media-url.util';
 import { HubsSeedService } from './hubs-seed.service';
 
@@ -763,14 +763,7 @@ export class HubsCatalogService {
   }
 
   displayBody(post: CountryPost): string {
-    let body = String(post.body || '');
-    body = body
-      .replace(/__spark__\|/g, '')
-      .replace(/__story__\|[^\n]*/g, '')
-      .replace(/__hub_origin__\|[^\n]*/gi, '')
-      .replace(/__hub__\|[^\n]*/gi, '')
-      .trim();
-    return rebrandCompetitorNames(body);
+    return displayText(post.body);
   }
 
   displayAuthor(post: CountryPost): string {
