@@ -1693,11 +1693,12 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         padding: 6px 10px;
         font-size: 11px;
       }
-      /* Desktop: wide relative column + larger chrome/cards/type */
+      /* Desktop: centered, wider column + larger chrome/cards/type */
       @media (min-width: 900px) {
         :host {
           --masq-pane: calc(100vw - var(--m-sidebar-w, 244px));
-          --masq-col: min(100%, clamp(40rem, calc(var(--masq-pane) * 0.78), 50rem));
+          /* Wider centered column in the content pane */
+          --masq-col: min(100%, clamp(44rem, calc(var(--masq-pane) * 0.88), 56rem));
           --masq-pad: clamp(1.125rem, 1.5vw, 1.75rem);
           --masq-title: clamp(1.5rem, 1.5vw, 1.75rem);
           --masq-body: clamp(1rem, 1.05vw, 1.125rem);
@@ -1714,7 +1715,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         }
         .anon-top {
           max-width: var(--masq-col);
-          margin-left: 0;
+          margin-left: auto;
           margin-right: auto;
           border-radius: 0 0 0.75rem 0.75rem;
           border-left: 0.5px solid var(--m-divider, #e2ded8);
@@ -1723,7 +1724,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         .anon-body {
           padding-top: 1.25rem;
           max-width: var(--masq-col);
-          margin-left: 0;
+          margin-left: auto;
           margin-right: auto;
         }
         .anon-title {
@@ -1742,14 +1743,14 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       }
       @media (min-width: 1280px) {
         :host {
-          --masq-col: min(100%, clamp(44rem, calc(var(--masq-pane) * 0.72), 54rem));
+          --masq-col: min(100%, clamp(48rem, calc(var(--masq-pane) * 0.85), 60rem));
           --masq-post-title: 1.25rem;
           --masq-body: 1.0625rem;
         }
       }
       @media (min-width: 1600px) {
         :host {
-          --masq-col: min(100%, clamp(48rem, calc(var(--masq-pane) * 0.65), 58rem));
+          --masq-col: min(100%, clamp(52rem, calc(var(--masq-pane) * 0.8), 64rem));
           --masq-pad: clamp(1.25rem, 1.4vw, 2rem);
           --masq-title: 1.875rem;
           --masq-post-title: 1.3125rem;
@@ -1757,7 +1758,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       }
       @media (min-width: 1920px) {
         :host {
-          --masq-col: min(100%, clamp(50rem, calc(var(--masq-pane) * 0.58), 62rem));
+          --masq-col: min(100%, clamp(56rem, calc(var(--masq-pane) * 0.72), 68rem));
         }
       }
     `,
