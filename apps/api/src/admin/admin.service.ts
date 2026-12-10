@@ -467,3 +467,146 @@ export async function getAdsAdminSummary(): Promise<AdsAdminSummary> {
     total_budget_cents: Number(row.total_budget_cents ?? 0),
   };
 }
+
+export type NewUsersReportPeriod = '7d' | '30d' | '90d' | '365d' | 'all';
+
+export type NewUsersReportUser = {
+  user_id: string;
+  email: string | null;
+  display_name: string | null;
+  username: string | null;
+  birthdate: string | null;
+  country_name: string | null;
+  created_at: string;
+};
+
+export type NewUsersReportBucket = {
+  date: string;
+  count: number;
+};
+
+export type NewUsersReport = {
+  period: NewUsersReportPeriod;
+  from: string | null;
+  to: string;
+  total: number;
+  by_day: NewUsersReportBucket[];
+  users: NewUsersReportUser[];
+};
+
+const PERIOD_DAYS: Record<Exclude<NewUsersReportPeriod, 'all'>, number> = {
+  '7d': 7,
+  '30d': 30,
+  '90d': 90,
+  '365d': 365,
+};
+
+function normalizeNewUsersPeriod(raw: unknown): NewUsersReportPeriod {
+  const value = String(raw ?? '30d').trim().toLowerCase();
+  if (value === '7d' || value === '30d' || value === '90d' || value === '365d' || value === 'all') {
+    return value;
+  }
+  return '30d';
+}
+
+/** New signups over a period with daily buckets for Admin Hub charts. */
+export async function getNewUsersReport(periodRaw?: unknown): Promise<NewUsersReport> {
+  const period = normalizeNewUsersPeriod(periodRaw);
+  const to = new Date();
+  const from =
+    period === 'all'
+      ? null
+      : new Date(to.getTime() - PERIOD_DAYS[period] * 24 * 60 * 60 * 1000);
+
+  const params: unknown[] = [];
+  let whereSql = '';
+  if (from) {
+    params.push(from.toISOString());
+    whereSql = `where p.created_at >= $1::timestamptz`;
+  }
+
+  const [totalRes, dayRes, usersRes] = await Promise.all([
+    pool.query<{ count: string }>(
+      `
+      select count(*)::text as count
+      from public.profiles p
+      ${whereSql}
+      `,
+      params
+    ),
+    pool.query<{ day: string; count: string }>(
+      `
+      select to_char(date_trunc('day', p.created_at at time zone 'UTC'), 'YYYY-MM-DD') as day,
+             count(*)::text as count
+      from public.profiles p
+      ${whereSql}
+      group by 1
+      order by 1 asc
+      `,
+      params
+    ),
+    pool.query<{
+      user_id: string;
+      email: string | null;
+      display_name: string | null;
+      username: string | null;
+      birthdate: string | null;
+      country_name: string | null;
+      created_at: string;
+    }>(
+      `
+      select
+        p.user_id::text as user_id,
+        p.email,
+        p.display_name,
+        p.username,
+        p.birthdate::text as birthdate,
+        p.country_name,
+        p.created_at::text as created_at
+      from public.profiles p
+      ${whereSql}
+      order by p.created_at desc
+      limit 500
+      `,
+      params
+    ),
+  ]);
+
+  const dayMap = new Map<string, number>();
+  for (const row of dayRes.rows) {
+    dayMap.set(row.day, Number(row.count ?? 0));
+  }
+
+  // Fill every day in the window so the chart has continuous dates.
+  const by_day: NewUsersReportBucket[] = [];
+  if (from) {
+    const cursor = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate()));
+    const end = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate()));
+    while (cursor.getTime() <= end.getTime()) {
+      const key = cursor.toISOString().slice(0, 10);
+      by_day.push({ date: key, count: dayMap.get(key) ?? 0 });
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+    }
+  } else {
+    for (const row of dayRes.rows) {
+      by_day.push({ date: row.day, count: Number(row.count ?? 0) });
+    }
+  }
+
+  return {
+    period,
+    from: from ? from.toISOString() : null,
+    to: to.toISOString(),
+    total: Number(totalRes.rows[0]?.count ?? 0),
+    by_day,
+    users: usersRes.rows.map((row) => ({
+      user_id: row.user_id,
+      email: row.email,
+      display_name: row.display_name,
+      username: row.username,
+      birthdate: row.birthdate,
+      country_name: row.country_name,
+      created_at: row.created_at,
+    })),
+  };
+}

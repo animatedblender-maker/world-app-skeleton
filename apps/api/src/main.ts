@@ -41,6 +41,7 @@ import {
   listReportedPosts,
   getAdsAdminSummary,
   moderateReportedPost,
+  getNewUsersReport,
 } from './admin/admin.service.js';
 import { clearCountryMoodCache } from './graphql/modules/insights/insights.service.js';
 import { startKafkaPipeline, stopKafkaPipeline } from './kafka/index.js';
@@ -1036,6 +1037,16 @@ app.get('/admin/overview', async (req: Request, res: Response) => {
   if (!hasAdminAccess(req)) return res.status(401).json({ error: 'unauthorized' });
   try {
     return res.json({ ok: true, overview: await getAdminOverview() });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message ?? 'failed' });
+  }
+});
+
+app.get('/admin/users/report', async (req: Request, res: Response) => {
+  if (!hasAdminAccess(req)) return res.status(401).json({ error: 'unauthorized' });
+  try {
+    const report = await getNewUsersReport(req.query.period);
+    return res.json({ ok: true, report });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message ?? 'failed' });
   }

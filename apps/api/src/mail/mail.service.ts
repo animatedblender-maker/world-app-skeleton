@@ -308,6 +308,110 @@ export function buildPasswordChangedEmailText(opts: {
   ].join('\n');
 }
 
+/** Ops alert when a brand-new Matterya account is created (not confirmation reissue). */
+export type OpsNewUserEmailInput = {
+  userId: string;
+  email: string;
+  birthdate?: string | null;
+  countryName?: string | null;
+  displayName?: string | null;
+  username?: string | null;
+  createdAt?: string | null;
+  adminUrl?: string;
+};
+
+export function buildOpsNewUserEmailHtml(opts: OpsNewUserEmailInput): string {
+  const adminUrl = opts.adminUrl || `${publicWebOrigin()}/admin`;
+  const rows: Array<[string, string]> = [
+    ['Email', opts.email],
+    ['User ID', opts.userId],
+    ['Birthdate', opts.birthdate || '—'],
+    ['Country', opts.countryName || '—'],
+    ['Display name', opts.displayName || '—'],
+    ['Username', opts.username || '—'],
+    ['Created at', opts.createdAt || new Date().toISOString()],
+  ];
+  const bodyRows = rows
+    .map(
+      ([label, value]) =>
+        `<tr>
+          <td style="padding:8px 0;font-size:13px;color:#78716c;width:140px;vertical-align:top;">${escapeHtml(label)}</td>
+          <td style="padding:8px 0;font-size:14px;color:#1c1917;word-break:break-all;"><strong>${escapeHtml(value)}</strong></td>
+        </tr>`
+    )
+    .join('');
+
+  return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>New Matterya user</title>
+</head>
+<body style="margin:0;padding:0;background:#f6f4ef;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1c1917;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f6f4ef;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" style="max-width:560px;background:#ffffff;border-radius:16px;border:1px solid #e7e5e4;overflow:hidden;">
+          <tr>
+            <td style="padding:28px 28px 8px;text-align:center;">
+              <div style="font-size:28px;font-weight:700;letter-spacing:-0.02em;">Matterya</div>
+              <div style="margin-top:6px;font-size:14px;color:#78716c;">New user created</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:12px 28px 8px;font-size:15px;line-height:1.55;color:#44403c;">
+              A new account was just created on Matterya. Details below.
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:8px 28px 12px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-top:1px solid #e7e5e4;border-bottom:1px solid #e7e5e4;">
+                ${bodyRows}
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td align="center" style="padding:20px 28px;">
+              <a href="${escapeHtml(adminUrl)}"
+                 style="display:inline-block;background:#0f766e;color:#ffffff;text-decoration:none;font-weight:700;font-size:15px;padding:14px 28px;border-radius:12px;">
+                Open Admin Hub
+              </a>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:8px 28px 28px;font-size:12px;line-height:1.5;color:#a8a29e;">
+              Automated ops notice from Matterya. Reply is not monitored on no-reply@.
+            </td>
+          </tr>
+        </table>
+        <div style="margin-top:16px;font-size:11px;color:#a8a29e;">© Matterya · matterya.com</div>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+export function buildOpsNewUserEmailText(opts: OpsNewUserEmailInput): string {
+  const adminUrl = opts.adminUrl || `${publicWebOrigin()}/admin`;
+  return [
+    'New Matterya user created',
+    '',
+    `Email: ${opts.email}`,
+    `User ID: ${opts.userId}`,
+    `Birthdate: ${opts.birthdate || '—'}`,
+    `Country: ${opts.countryName || '—'}`,
+    `Display name: ${opts.displayName || '—'}`,
+    `Username: ${opts.username || '—'}`,
+    `Created at: ${opts.createdAt || new Date().toISOString()}`,
+    '',
+    `Admin Hub: ${adminUrl}`,
+    '',
+    '— Matterya ops',
+  ].join('\n');
+}
+
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')

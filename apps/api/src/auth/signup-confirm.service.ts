@@ -8,6 +8,8 @@ import {
 import {
   buildConfirmEmailHtml,
   buildConfirmEmailText,
+  buildOpsNewUserEmailHtml,
+  buildOpsNewUserEmailText,
   mailConfigured,
   mailFromAddress,
   publicWebOrigin,
@@ -20,6 +22,62 @@ const TOKEN_BYTES = 32;
 const EXPIRES_HOURS = Number(process.env.EMAIL_CONFIRM_EXPIRES_HOURS ?? 48);
 const resendCooldownMs = 60_000;
 const lastResendByEmail = new Map<string, number>();
+
+/** Ops inbox for new-account alerts (override with OPS_NEW_USER_EMAIL). */
+function opsNewUserEmail(): string {
+  const raw = (process.env.OPS_NEW_USER_EMAIL ?? '').trim();
+  return raw || 'info@matterya.com';
+}
+
+/**
+ * Fire-and-forget ops notice to info@matterya.com when a brand-new user is created.
+ * Never throws into the signup path.
+ */
+export async function notifyOpsNewUser(opts: {
+  userId: string;
+  email: string;
+  birthdate?: string | null;
+  countryName?: string | null;
+  displayName?: string | null;
+  username?: string | null;
+}): Promise<{ emailed: boolean }> {
+  if (!mailConfigured()) {
+    console.warn('[auth] ops new-user notice skipped — RESEND_API_KEY missing');
+    return { emailed: false };
+  }
+  const to = opsNewUserEmail();
+  const createdAt = new Date().toISOString();
+  try {
+    const send = await sendMail({
+      to,
+      subject: `New Matterya user: ${opts.email}`,
+      html: buildOpsNewUserEmailHtml({
+        userId: opts.userId,
+        email: opts.email,
+        birthdate: opts.birthdate ?? null,
+        countryName: opts.countryName ?? null,
+        displayName: opts.displayName ?? null,
+        username: opts.username ?? null,
+        createdAt,
+        adminUrl: `${publicWebOrigin()}/admin`,
+      }),
+      text: buildOpsNewUserEmailText({
+        userId: opts.userId,
+        email: opts.email,
+        birthdate: opts.birthdate ?? null,
+        countryName: opts.countryName ?? null,
+        displayName: opts.displayName ?? null,
+        username: opts.username ?? null,
+        createdAt,
+        adminUrl: `${publicWebOrigin()}/admin`,
+      }),
+    });
+    return { emailed: !send.skipped };
+  } catch (err) {
+    console.warn('[auth] ops new-user notice failed', err instanceof Error ? err.message : err);
+    return { emailed: false };
+  }
+}
 
 export type SignupResult = {
   ok: true;
@@ -261,6 +319,16 @@ export async function signupWithMatteryaEmail(
       console.warn('[auth] profiles birthdate upsert failed:', msg);
     }
   }
+
+  // Ops alert to info@matterya.com — only on real create, never on confirm reissue.
+  void notifyOpsNewUser({
+    userId: created.id,
+    email,
+    birthdate,
+    countryName: 'Unknown',
+  }).catch((err) =>
+    console.warn('[auth] ops new-user notify threw', err instanceof Error ? err.message : err)
+  );
 
   const issued = await issueConfirmation(created.id, email);
   return {

@@ -25,7 +25,33 @@ const DEFAULT_SETTINGS: AdminSettings = {
   ollama_model: 'qwen3.5:397b-cloud',
 };
 
-type AdminTab = 'overview' | 'insights' | 'reports' | 'ads' | 'presence';
+type AdminTab = 'overview' | 'insights' | 'reports' | 'users' | 'ads' | 'presence';
+
+type NewUsersReportPeriod = '7d' | '30d' | '90d' | '365d' | 'all';
+
+type NewUsersReportUser = {
+  user_id: string;
+  email: string | null;
+  display_name: string | null;
+  username: string | null;
+  birthdate: string | null;
+  country_name: string | null;
+  created_at: string;
+};
+
+type NewUsersReportBucket = {
+  date: string;
+  count: number;
+};
+
+type NewUsersReport = {
+  period: NewUsersReportPeriod;
+  from: string | null;
+  to: string;
+  total: number;
+  by_day: NewUsersReportBucket[];
+  users: NewUsersReportUser[];
+};
 
 type AdminOverview = {
   total_profiles: number;
@@ -139,7 +165,7 @@ function normalizeSettings(input: Partial<AdminSettings> | null | undefined): Ad
           <div>
             <div class="eyebrow">Ops Portal</div>
             <h1>Admin Hub</h1>
-            <p>Phase 1 centralizes the feed controls we already have: insights, reported posts, ads health, and presence overrides.</p>
+            <p>Phase 1 centralizes the feed controls we already have: insights, reported posts, new users, ads health, and presence overrides.</p>
           </div>
           <div class="hero-actions">
             <button class="ghost" type="button" (click)="refreshBootstrap()" [disabled]="loadingBootstrap">
@@ -153,6 +179,7 @@ function normalizeSettings(input: Partial<AdminSettings> | null | undefined): Ad
           <button type="button" [class.active]="activeTab==='overview'" (click)="activeTab='overview'">Overview</button>
           <button type="button" [class.active]="activeTab==='insights'" (click)="activeTab='insights'">Insights</button>
           <button type="button" [class.active]="activeTab==='reports'" (click)="activeTab='reports'">Reported Posts</button>
+          <button type="button" [class.active]="activeTab==='users'" (click)="openUsersTab()">Users</button>
           <button type="button" [class.active]="activeTab==='ads'" (click)="activeTab='ads'">Ads</button>
           <button type="button" [class.active]="activeTab==='presence'" (click)="activeTab='presence'">Presence</button>
         </div>
@@ -330,6 +357,77 @@ function normalizeSettings(input: Partial<AdminSettings> | null | undefined): Ad
           <ng-template #noReports>
             <div class="empty-state">No reported posts right now.</div>
           </ng-template>
+        </div>
+
+        <div class="card" *ngIf="activeTab==='users'">
+          <div class="card-head">
+            <div>
+              <div class="card-title">New users report</div>
+              <div class="card-sub">Signups by date with daily diagram. New accounts also email info@matterya.com.</div>
+            </div>
+            <div class="head-actions">
+              <button type="button" (click)="generateUsersReport()" [disabled]="loadingUsersReport">
+                {{ loadingUsersReport ? 'Generating…' : 'Generate report' }}
+              </button>
+            </div>
+          </div>
+
+          <div class="tools">
+            <label class="period-label">
+              <span>Period</span>
+              <select [(ngModel)]="usersPeriod" (ngModelChange)="generateUsersReport()">
+                <option value="7d">Last 7 days</option>
+                <option value="30d">Last 30 days</option>
+                <option value="90d">Last 90 days</option>
+                <option value="365d">Last 365 days</option>
+                <option value="all">All time</option>
+              </select>
+            </label>
+            <div class="tools-meta" *ngIf="usersReport">
+              Total in period: <b>{{ usersReport.total }}</b>
+              <span *ngIf="usersReport.from"> · from {{ formatReportDate(usersReport.from) }}</span>
+              · to {{ formatReportDate(usersReport.to) }}
+            </div>
+          </div>
+
+          <div class="card-error" *ngIf="usersReportError">{{ usersReportError }}</div>
+
+          <div class="chart-wrap" *ngIf="usersReport as report">
+            <div class="chart-title">Signups per day</div>
+            <div class="bar-chart" *ngIf="report.by_day.length; else noUserChart">
+              <div class="bar-col" *ngFor="let bucket of report.by_day" [title]="bucket.date + ': ' + bucket.count">
+                <div class="bar-value">{{ bucket.count || '' }}</div>
+                <div class="bar" [style.height.%]="barHeight(bucket.count)"></div>
+                <div class="bar-label">{{ shortDay(bucket.date) }}</div>
+              </div>
+            </div>
+            <ng-template #noUserChart>
+              <div class="empty-state">No signup days in this period.</div>
+            </ng-template>
+
+            <div class="users-table-wrap" *ngIf="report.users.length; else noUsersList">
+              <div class="users-table-head">
+                <div>Created</div>
+                <div>Email</div>
+                <div>Name</div>
+                <div>Country</div>
+                <div>Birthdate</div>
+              </div>
+              <div class="users-table-row" *ngFor="let user of report.users">
+                <div>{{ formatReportDate(user.created_at) }}</div>
+                <div class="mono">{{ user.email || '—' }}</div>
+                <div>{{ user.display_name || user.username || '—' }}</div>
+                <div>{{ user.country_name || '—' }}</div>
+                <div>{{ user.birthdate || '—' }}</div>
+              </div>
+              <div class="card-sub" *ngIf="report.total > report.users.length">
+                Showing latest {{ report.users.length }} of {{ report.total }} users.
+              </div>
+            </div>
+            <ng-template #noUsersList>
+              <div class="empty-state">No users in this period.</div>
+            </ng-template>
+          </div>
         </div>
 
         <div class="panel-grid" *ngIf="activeTab==='ads'">
@@ -714,6 +812,99 @@ function normalizeSettings(input: Partial<AdminSettings> | null | undefined): Ad
         padding: 2px 6px;
         border-radius: 6px;
       }
+      .period-label {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        font-size: 12px;
+        opacity: 0.85;
+      }
+      .period-label select {
+        border-radius: 12px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: rgba(4, 10, 16, 0.9);
+        color: #e7f7ff;
+        padding: 10px 12px;
+        font-size: 13px;
+        min-width: 180px;
+      }
+      .chart-wrap {
+        margin-top: 18px;
+      }
+      .chart-title {
+        font-size: 13px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        opacity: 0.65;
+        margin-bottom: 12px;
+      }
+      .bar-chart {
+        display: flex;
+        align-items: flex-end;
+        gap: 4px;
+        min-height: 180px;
+        padding: 12px 8px 8px;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.03);
+        overflow-x: auto;
+      }
+      .bar-col {
+        flex: 1 0 18px;
+        min-width: 14px;
+        max-width: 36px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: flex-end;
+        height: 160px;
+        gap: 4px;
+      }
+      .bar-value {
+        font-size: 10px;
+        opacity: 0.75;
+        min-height: 12px;
+      }
+      .bar {
+        width: 100%;
+        min-height: 2px;
+        border-radius: 6px 6px 2px 2px;
+        background: linear-gradient(180deg, rgba(0, 255, 209, 0.85), rgba(0, 151, 255, 0.55));
+      }
+      .bar-label {
+        font-size: 9px;
+        opacity: 0.55;
+        writing-mode: horizontal-tb;
+        white-space: nowrap;
+      }
+      .users-table-wrap {
+        margin-top: 20px;
+        overflow-x: auto;
+      }
+      .users-table-head,
+      .users-table-row {
+        display: grid;
+        grid-template-columns: 150px minmax(180px, 1.4fr) minmax(120px, 1fr) 120px 110px;
+        gap: 10px;
+        align-items: start;
+        font-size: 13px;
+      }
+      .users-table-head {
+        padding-bottom: 8px;
+        font-size: 11px;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        opacity: 0.55;
+      }
+      .users-table-row {
+        padding: 10px 0;
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+      }
+      .mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 12px;
+        word-break: break-all;
+      }
       @media (max-width: 780px) {
         .hero {
           flex-direction: column;
@@ -760,6 +951,11 @@ export class AdminPresencePageComponent implements OnInit, OnDestroy {
   loadingBootstrap = false;
   bootstrapError = '';
   loadingReports = false;
+  loadingUsersReport = false;
+  usersReportError = '';
+  usersPeriod: NewUsersReportPeriod = '30d';
+  usersReport: NewUsersReport | null = null;
+  private usersChartMax = 1;
   savingSettings = false;
   cronRunning = false;
   settingsStatus = '';
@@ -898,6 +1094,56 @@ export class AdminPresencePageComponent implements OnInit, OnDestroy {
     } finally {
       this.loadingReports = false;
     }
+  }
+
+  openUsersTab(): void {
+    this.activeTab = 'users';
+    if (!this.usersReport && !this.loadingUsersReport) {
+      void this.generateUsersReport();
+    }
+  }
+
+  async generateUsersReport(): Promise<void> {
+    if (this.locked) return;
+    this.loadingUsersReport = true;
+    this.usersReportError = '';
+    try {
+      const period = encodeURIComponent(this.usersPeriod || '30d');
+      const data = await this.adminRequest<{ report: NewUsersReport }>(`/admin/users/report?period=${period}`);
+      this.usersReport = data.report;
+      const max = Math.max(1, ...(data.report?.by_day || []).map((b) => Number(b.count) || 0));
+      this.usersChartMax = max;
+    } catch (err: any) {
+      this.usersReportError = err?.message ?? 'Failed to generate users report.';
+      this.usersReport = null;
+    } finally {
+      this.loadingUsersReport = false;
+    }
+  }
+
+  barHeight(count: number): number {
+    const n = Number(count) || 0;
+    if (n <= 0) return 2;
+    return Math.max(4, Math.round((n / this.usersChartMax) * 100));
+  }
+
+  shortDay(isoDate: string): string {
+    const raw = String(isoDate || '');
+    if (raw.length >= 10) return raw.slice(5); // MM-DD
+    return raw;
+  }
+
+  formatReportDate(value: string | null | undefined): string {
+    if (!value) return '—';
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return String(value);
+    return d.toLocaleString(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
   }
 
   async runModerationAction(item: ReportedPostItem, action: ModerationAction): Promise<void> {
