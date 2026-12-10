@@ -657,7 +657,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
 
   async ngOnInit(): Promise<void> {
     // Fire-and-forget so a hung network never blocks bootstrap forever.
-    void this.refresh();
+    void this.refresh().then(() => this.restoreFeedPlace());
     this.hubsSub = this.hubsPlayback.changes$.subscribe((s) => {
       if (s.post) {
         this.mediaSession.claimHubs(s.post.id);
@@ -1019,8 +1019,9 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     const code = this.homeCountry || this.sparksRail[0]?.country_code || 'WORLD';
     // Prefer unwatched sparks up front (iOS endless unwatched).
     const seeds = this.preferUnwatched(this.sparksRail).slice(0, 24);
+    this.rememberFeedPlace();
     void this.router.navigate(['/sparks', code], {
-      state: { seedPosts: seeds, seedCountry: code },
+      state: { seedPosts: seeds, seedCountry: code, fromFeed: true },
     });
   }
 
@@ -1029,6 +1030,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     // Feed→Sparks mid-clip handoff when this card is the focus winner.
     const continueAt = this.focusPostId === post.id ? this.readFocusCurrentTime(post.id) : 0;
     const rest = this.preferUnwatched(this.sparksRail.filter((p) => p.id !== post.id));
+    this.rememberFeedPlace(post.id);
     void this.router.navigate(['/sparks', country], {
       queryParams: { post: post.id },
       state: {
@@ -1037,8 +1039,67 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         countryName: post.country_name,
         continueAt: continueAt > 0.35 ? continueAt : 0,
         continuePostId: post.id,
+        fromFeed: true,
       },
     });
+  }
+
+  /** Remember scroll + focus so Sparks close returns to the same Feed place. */
+  private rememberFeedPlace(focusId?: string | null): void {
+    try {
+      sessionStorage.setItem(
+        'matterya.feed.return.v1',
+        JSON.stringify({
+          y: typeof window !== 'undefined' ? window.scrollY : 0,
+          focusPostId: focusId || this.focusPostId || null,
+          at: Date.now(),
+        })
+      );
+    } catch {
+      // ignore quota / private mode
+    }
+  }
+
+  private restoreFeedPlace(): void {
+    let raw: string | null = null;
+    try {
+      raw = sessionStorage.getItem('matterya.feed.return.v1');
+      if (raw) sessionStorage.removeItem('matterya.feed.return.v1');
+    } catch {
+      return;
+    }
+    if (!raw) return;
+    try {
+      const data = JSON.parse(raw) as {
+        y?: number;
+        focusPostId?: string | null;
+        at?: number;
+      };
+      // Ignore stale bookmarks older than 30 minutes.
+      if (data.at && Date.now() - data.at > 30 * 60 * 1000) return;
+      const y = Number(data.y) || 0;
+      const focusId = data.focusPostId || null;
+      const apply = () => {
+        if (focusId) {
+          const slot = document.querySelector(
+            `.feed-card-slot[data-post-id="${focusId}"]`
+          ) as HTMLElement | null;
+          if (slot) {
+            slot.scrollIntoView({ behavior: 'auto', block: 'center' });
+            return;
+          }
+        }
+        window.scrollTo(0, y);
+      };
+      // Wait for posts to paint after thin feed load.
+      requestAnimationFrame(() => {
+        setTimeout(apply, 40);
+        setTimeout(apply, 280);
+        setTimeout(apply, 700);
+      });
+    } catch {
+      // ignore
+    }
   }
 
   /** Current playhead of the focused feed video (for Sparks handoff). */

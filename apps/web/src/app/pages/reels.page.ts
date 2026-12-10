@@ -1,5 +1,13 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, ElementRef, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import {
+  ChangeDetectorRef,
+  Component,
+  ElementRef,
+  HostListener,
+  OnDestroy,
+  OnInit,
+  ViewChild,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { Subscription } from 'rxjs';
@@ -28,10 +36,14 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
   standalone: true,
   imports: [CommonModule, FormsModule, VideoPlayerComponent, VerifiedBadgeComponent],
   template: `
-    <div class="reels-root" [class.comments-open]="!!commentOpenPostId">
+    <div
+      class="reels-root"
+      [class.comments-open]="!!commentOpenPostId"
+      (click)="onBackdropClick($event)"
+    >
       <div class="keep-toast" *ngIf="keepToast" aria-live="polite">{{ keepToast }}</div>
 
-      <div class="spark-stage">
+      <div class="spark-stage" (click)="$event.stopPropagation()">
         <header class="reels-chrome">
           <button type="button" class="chrome-btn" (click)="goBack()" [attr.aria-label]="'Close ' + copy.sparks.toLowerCase()">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -262,7 +274,11 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         </div>
       </div>
 
-      <div class="comments-backdrop" *ngIf="commentOpenPostId as openId" (click)="closeComments()">
+      <div
+        class="comments-backdrop"
+        *ngIf="commentOpenPostId as openId"
+        (click)="onCommentsShellClick($event)"
+      >
         <div class="comments-panel" (click)="$event.stopPropagation()">
           <div class="comments-head">
             <div class="comments-title">Comments</div>
@@ -989,42 +1005,44 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
       }
 
       /*
-       * Desktop Sparks ≈ YouTube Shorts desktop:
-       * height-first 9:16 phone stage (near-full viewport), centered on dark void.
-       * Chrome / progress overlay the stage; comments become a side pane.
+       * Desktop Sparks: large 9:16 stage on frosted blur overlay.
+       * Click outside the stage (and comments pane) returns to Feed.
        */
       @media (min-width: 900px) {
         :host {
-          background: #0a0908;
+          background: transparent;
         }
         .reels-root {
+          position: fixed;
+          inset: 0;
+          z-index: 80;
           display: flex;
           align-items: center;
           justify-content: center;
-          gap: 24px;
-          padding: 16px 28px;
+          gap: 28px;
+          padding: 12px 24px;
           box-sizing: border-box;
+          cursor: pointer;
           background:
-            radial-gradient(1100px 560px at 50% 18%, rgba(44, 40, 37, 0.28), transparent 58%),
-            #0a0908;
+            radial-gradient(900px 640px at 50% 40%, rgba(44, 40, 37, 0.35), transparent 70%),
+            rgba(10, 9, 8, 0.52);
+          backdrop-filter: blur(36px) saturate(1.15);
+          -webkit-backdrop-filter: blur(36px) saturate(1.15);
         }
         .spark-stage {
-          /*
-           * YouTube Shorts desktop: fill most of the viewport height,
-           * keep true 9:16, cap width so ultrawide stays phone-shaped.
-           */
-          --_cap-w: var(--spark-stage-w, 520px);
-          --_want-h: var(--spark-stage-h, min(calc(100dvh - 40px), 92dvh));
-          height: min(var(--_want-h), calc(var(--_cap-w) * 16 / 9), calc(100dvh - 32px));
+          --_cap-w: var(--spark-stage-w, 620px);
+          --_want-h: var(--spark-stage-h, min(calc(100dvh - 20px), 96dvh));
+          height: min(var(--_want-h), calc(var(--_cap-w) * 16 / 9), calc(100dvh - 16px));
           width: auto;
           aspect-ratio: 9 / 16;
           max-width: var(--_cap-w);
           flex: 0 0 auto;
-          border-radius: 18px;
+          border-radius: 22px;
           overflow: hidden;
+          cursor: default;
           box-shadow:
-            0 0 0 1px rgba(255, 255, 255, 0.1),
-            0 28px 72px rgba(0, 0, 0, 0.6);
+            0 0 0 1px rgba(255, 255, 255, 0.12),
+            0 32px 80px rgba(0, 0, 0, 0.55);
           z-index: 1;
         }
         .reels-chrome {
@@ -1066,38 +1084,42 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         .comments-backdrop {
           position: relative;
           inset: auto;
-          flex: 0 0 min(420px, 34vw);
-          width: min(420px, 34vw);
+          flex: 0 0 min(400px, 30vw);
+          width: min(400px, 30vw);
           height: min(
-            var(--spark-stage-h, min(calc(100dvh - 40px), 92dvh)),
-            calc(var(--spark-stage-w, 520px) * 16 / 9),
-            calc(100dvh - 32px)
+            var(--spark-stage-h, min(calc(100dvh - 20px), 96dvh)),
+            calc(var(--spark-stage-w, 620px) * 16 / 9),
+            calc(100dvh - 16px)
           );
           background: transparent;
           align-items: stretch;
           justify-content: stretch;
           display: flex;
           z-index: 2;
+          cursor: default;
         }
         .comments-panel {
           width: 100%;
           max-height: none;
           height: 100%;
           border-radius: 18px;
-          border: 1px solid rgba(255, 255, 255, 0.1);
+          border: 1px solid rgba(255, 255, 255, 0.12);
           box-shadow: 0 28px 72px rgba(0, 0, 0, 0.5);
+          background: rgba(20, 18, 16, 0.92);
+          backdrop-filter: blur(18px);
+          -webkit-backdrop-filter: blur(18px);
         }
       }
       @media (min-width: 1280px) {
         .comments-backdrop {
-          flex-basis: min(440px, 30vw);
-          width: min(440px, 30vw);
+          flex-basis: min(420px, 28vw);
+          width: min(420px, 28vw);
         }
       }
       @media (min-width: 1600px) {
         .comments-backdrop {
-          flex-basis: min(480px, 28vw);
-          width: min(480px, 28vw);
+          flex-basis: min(440px, 26vw);
+          width: min(440px, 26vw);
         }
       }
     `,
@@ -1368,16 +1390,44 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     void video.play().catch(() => undefined);
   }
 
+  /** Click the frosted void around the stage → return to Feed (or prior page). */
+  onBackdropClick(event: MouseEvent): void {
+    if (event.target !== event.currentTarget) return;
+    this.goBack();
+  }
+
+  onCommentsShellClick(event: MouseEvent): void {
+    event.stopPropagation();
+    // Mobile: dimmer wraps the sheet — tap outside panel closes comments.
+    if (typeof window !== 'undefined' && window.innerWidth < 900) {
+      this.closeComments();
+    }
+  }
+
+  @HostListener('document:keydown.escape', ['$event'])
+  onEscape(event: Event): void {
+    if (this.commentOpenPostId) {
+      event.preventDefault();
+      this.closeComments();
+      return;
+    }
+    if (this.overflowOpen) {
+      event.preventDefault();
+      this.overflowOpen = false;
+      this.paint();
+      return;
+    }
+    event.preventDefault();
+    this.goBack();
+  }
+
   goBack(): void {
+    // Prefer history so Feed scroll restore (session) lands on the same place.
     if (window.history.length > 1) {
       window.history.back();
       return;
     }
-    if (this.countryCode) {
-      void this.router.navigate(['/country', this.countryCode]);
-      return;
-    }
-    void this.router.navigate(['/hubs']);
+    void this.router.navigate(['/feed']);
   }
 
   goGlobe(): void {

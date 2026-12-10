@@ -191,9 +191,9 @@ body::before{
     --m-avatar-xl: 150px;
     --m-feed-card-gap: 16px;
     --m-icon-btn: 40px;
-    /* YT Shorts desktop: height-first 9:16; --spark-stage-w is max-width cap */
-    --spark-stage-h: min(calc(100dvh - 40px), 92dvh);
-    --spark-stage-w: 520px;
+    /* Sparks desktop overlay: tall phone stage, fills most of the viewport */
+    --spark-stage-h: min(calc(100dvh - 20px), 96dvh);
+    --spark-stage-w: 620px;
     /* Bottom tab bar becomes side rail — free bottom safe area */
     --tabs-height: 0px;
     --tabs-safe: 0px;
@@ -287,8 +287,8 @@ body::before{
     --m-hubs-cols: 4;
     --m-page-padding: 24px;
     --m-content-max-wide: 1180px;
-    --spark-stage-h: min(calc(100dvh - 36px), 94dvh);
-    --spark-stage-w: 560px;
+    --spark-stage-h: min(calc(100dvh - 16px), 97dvh);
+    --spark-stage-w: 700px;
   }
 }
 
@@ -303,8 +303,8 @@ body::before{
     --m-content-max: 860px;
     --m-content-max-wide: 1280px;
     --m-content-max-xl: 1440px;
-    --spark-stage-h: min(calc(100dvh - 32px), 95dvh);
-    --spark-stage-w: 600px;
+    --spark-stage-h: min(calc(100dvh - 12px), 98dvh);
+    --spark-stage-w: 760px;
   }
 }
 
@@ -314,7 +314,7 @@ body::before{
     --m-feed-col: 900px;
     --m-feed-col-px: 900px;
     --m-content-max: 900px;
-    --spark-stage-w: 640px;
+    --spark-stage-w: 820px;
   }
 }
 
