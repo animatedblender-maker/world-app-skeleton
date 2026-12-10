@@ -11,6 +11,7 @@ import { NotificationsUiService } from './core/services/notifications-ui.service
 import { RemoteConfigService } from './core/services/remote-config.service';
 import { NotificationsOverlayComponent } from './components/notifications-overlay.component';
 import { HubsMiniPlayerComponent } from './hubs/components/hubs-mini-player.component';
+import { HubsPlaybackService } from './hubs/hubs-playback.service';
 import type { Subscription } from 'rxjs';
 
 @Component({
@@ -229,7 +230,8 @@ export class AppComponent {
     private notifications: NotificationsService,
     private notificationEvents: NotificationEventsService,
     private notificationsUi: NotificationsUiService,
-    private remoteConfig: RemoteConfigService
+    private remoteConfig: RemoteConfigService,
+    private hubsPlayback: HubsPlaybackService
   ) {
     this.checkForAppUpdate();
     // iOS AppState: refresh remote flags early (kill switches / thin_* / seed).
@@ -243,6 +245,14 @@ export class AppComponent {
     }
     this.callService.incoming$.subscribe((call) => {
       this.incomingCall = call;
+      // Global incoming banner — hush hubs mini before the user accepts.
+      if (call) {
+        try {
+          this.hubsPlayback.setPlaying(false);
+        } catch {
+          // ignore
+        }
+      }
     });
     this.updateRouteFlags(this.router.url);
     this.syncRootBackground(this.router.url);
@@ -380,6 +390,11 @@ export class AppComponent {
 
   acceptCall(): void {
     if (!this.incomingCall) return;
+    try {
+      this.hubsPlayback.setPlaying(false);
+    } catch {
+      // ignore
+    }
     const { conversationId, callType, from, callId, roomName } = this.incomingCall;
     this.callService.clearIncomingCall();
     void this.router.navigate(['/messages'], {

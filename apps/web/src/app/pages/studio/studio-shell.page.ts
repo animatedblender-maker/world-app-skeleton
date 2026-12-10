@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit } from '@angular/core';
-import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 
 import { StudioService, type StudioChannel } from '../../core/services/studio.service';
 
@@ -41,10 +41,11 @@ import { StudioService, type StudioChannel } from '../../core/services/studio.se
           <h1>Open Matterya Studio</h1>
           <p>
             Studio is for Hubs channel owners — analytics, content, and reach for your videos.
-            Create a channel in the Matterya app, publish a Hubs video, then return here.
+            On web, tap <strong>Create → Hubs video</strong>, publish once, then return here.
           </p>
           <div class="empty-actions">
-            <a class="btn" routerLink="/hubs">Browse Hubs</a>
+            <button type="button" class="btn" (click)="goCreateHubsVideo()">Create Hubs video</button>
+            <a class="btn ghost" routerLink="/hubs">Browse Hubs</a>
             <a class="btn ghost" routerLink="/profile">Your profile</a>
           </div>
         </div>
@@ -171,6 +172,9 @@ import { StudioService, type StudioChannel } from '../../core/services/studio.se
         color: var(--m-paper, #f8f6f2);
         text-decoration: none;
         font-weight: 600;
+        border: 0;
+        cursor: pointer;
+        font: inherit;
       }
       .btn.ghost {
         background: transparent;
@@ -194,7 +198,10 @@ export class StudioShellPageComponent implements OnInit {
   channel: StudioChannel | null = null;
   error = '';
 
-  constructor(private studio: StudioService) {}
+  constructor(
+    private studio: StudioService,
+    private router: Router
+  ) {}
 
   async ngOnInit(): Promise<void> {
     this.loading = true;
@@ -209,5 +216,18 @@ export class StudioShellPageComponent implements OnInit {
     } finally {
       this.loading = false;
     }
+  }
+
+  /** Web path: Hubs + Create → Hubs video composer (creates the channel on publish). */
+  goCreateHubsVideo(): void {
+    void this.router.navigate(['/hubs']).then(() => {
+      window.setTimeout(() => {
+        try {
+          window.dispatchEvent(new CustomEvent('matterya:open-hub-composer'));
+        } catch {
+          // ignore
+        }
+      }, 180);
+    });
   }
 }

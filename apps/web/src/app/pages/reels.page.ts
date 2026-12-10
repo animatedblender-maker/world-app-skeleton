@@ -305,7 +305,7 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
                   <span class="comment-name">{{ comment.author?.display_name || comment.author?.username || 'Member' }}</span>
                   <span class="comment-time">{{ comment.created_at | date: 'short' }}</span>
                 </div>
-                <div class="comment-text">{{ comment.body }}</div>
+                <div class="comment-text">{{ displayCommentBody(comment) }}</div>
                 <div class="comment-actions">
                   <button
                     class="comment-action"
@@ -1659,6 +1659,10 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       displayText(post.title) ||
       ''
     );
+  }
+
+  displayCommentBody(comment: { body?: string | null }): string {
+    return displayText(comment?.body);
   }
 
   posterFor(post: CountryPost): string | null {

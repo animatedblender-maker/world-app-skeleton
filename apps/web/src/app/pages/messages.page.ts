@@ -17,7 +17,7 @@ import { PostAuthor } from '../core/models/post.model';
 import { VideoPlayerComponent } from '../components/video-player.component';
 import { environment } from '../../envirnoments/envirnoment';
 import { BottomTabsComponent } from '../components/bottom-tabs.component';
-import { formatInlineBold, stripInlineBold } from '../core/utils/content-sanitize';
+import { displayText, formatInlineBold, stripInlineBold } from '../core/utils/content-sanitize';
 import {
   buildShareBody,
   isShareBody,
@@ -2930,6 +2930,7 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
       return;
     }
 
+    this.hushOtherAv();
     this.callIncoming = true;
     this.callConnecting = false;
     this.callActive = false;
@@ -2985,12 +2986,7 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
       this.cleanupCall();
     }
     // Calls own audio — pause hubs mini + any in-thread video.
-    try {
-      this.hubsPlayback.setPlaying(false);
-    } catch {
-      // ignore
-    }
-    this.playingMessageId = null;
+    this.hushOtherAv();
     this.callType = type;
     this.lastCallType = type;
     this.callConversationId = this.activeConversationId;
@@ -3025,6 +3021,7 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
   }
 
   async acceptCall(): Promise<void> {
+    this.hushOtherAv();
     if (!this.incomingOffer) {
       const type = this.callType ?? 'audio';
       if (this.callConversationId && this.activeConversationId !== this.callConversationId) {
@@ -3195,6 +3192,7 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
       this.callType = callType;
       this.lastCallType = callType;
       this.callFromId = from;
+      this.hushOtherAv();
       this.callIncoming = true;
       this.callConnecting = false;
       this.callActive = false;
@@ -4160,13 +4158,19 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
   openMessageVideo(message: Message): void {
     if (!message?.id || !message.media_url) return;
     // One AV owner app-wide — hush hubs mini before mounting chat video.
+    this.hushOtherAv(false);
+    this.playingMessageId = message.id;
+    this.forceUi();
+  }
+
+  /** Pause hubs mini (+ optional in-thread video) so calls/chat AV own the bus. */
+  private hushOtherAv(clearMessageVideo = true): void {
     try {
       this.hubsPlayback.setPlaying(false);
     } catch {
       // ignore
     }
-    this.playingMessageId = message.id;
-    this.forceUi();
+    if (clearMessageVideo) this.playingMessageId = null;
   }
 
   messageVideoPoster(message: Message): string | null {
@@ -4191,16 +4195,16 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
     if (callLog) return this.formatCallLog(callLog);
     const reply = this.parseReply(trimmed);
     if (reply) {
-      const cleaned = reply.body.trim();
+      const cleaned = displayText(reply.body);
       if (cleaned) return cleaned;
       return '';
     }
     if (message?.id && trimmed === message.id) return '';
     if (this.looksLikeId(trimmed)) return '';
     if (this.stripTrailingMeta(trimmed) !== trimmed) {
-      return this.stripTrailingMeta(trimmed);
+      return displayText(this.stripTrailingMeta(trimmed));
     }
-    return body;
+    return displayText(body);
   }
 
   messageShare(message: Message): MessageShareInfo | null {
@@ -4558,7 +4562,7 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
     const share = parseShare(body);
     if (share) {
       const label = sharePreviewLabel(share);
-      return share.note ? stripInlineBold(share.note) : label;
+      return share.note ? stripInlineBold(displayText(share.note)) : label;
     }
     if (isShareBody(body)) return 'Shared a post';
     const reaction = this.parseReaction(body);
@@ -4567,11 +4571,15 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
     if (callLog) return this.formatCallLog(callLog);
     const reply = this.parseReply(body);
     if (reply) {
-      const cleaned = reply.body.trim();
+      const cleaned = displayText(reply.body);
       if (cleaned) return stripInlineBold(cleaned);
     }
-    if (body && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body)) {
-      return stripInlineBold(body);
+    const scrubbed = displayText(body);
+    if (
+      scrubbed &&
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(scrubbed)
+    ) {
+      return stripInlineBold(scrubbed);
     }
     if (last.media_type === 'video') return 'Video';
     if (last.media_type === 'image') return 'Photo';

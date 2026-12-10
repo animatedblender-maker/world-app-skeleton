@@ -492,7 +492,7 @@ type SearchScope = 'top' | 'people' | 'content';
                         <span class="comment-name">{{ comment.author?.display_name || comment.author?.username || 'Member' }}</span>
                         <span class="comment-time">{{ comment.created_at | date: 'mediumDate' }}</span>
                       </div>
-                      <div class="comment-text">{{ comment.body }}</div>
+                      <div class="comment-text">{{ displayCommentBody(comment) }}</div>
                       <div class="comment-actions">
                         <button
                           class="comment-action"
@@ -1678,6 +1678,10 @@ export class SearchPageComponent implements OnInit, OnDestroy {
     const body = displayText(post.body);
     if (body) return body;
     return displayText(post.title);
+  }
+
+  displayCommentBody(comment: { body?: string | null }): string {
+    return displayText(comment?.body);
   }
 
   postMediaUrls(post: CountryPost): string[] {

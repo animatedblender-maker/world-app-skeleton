@@ -11,6 +11,7 @@ import { AuthService } from '../core/services/auth.service';
 import { FollowService } from '../core/services/follow.service';
 import { PostsService } from '../core/services/posts.service';
 import { ProfileService } from '../core/services/profile.service';
+import { displayText } from '../core/utils/content-sanitize';
 import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util';
 import { HubsCatalogService } from '../hubs/hubs-catalog.service';
 import { HubsEngagementService } from '../hubs/hubs-engagement.service';
@@ -256,7 +257,7 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
                   <div class="c-main">
                     <div class="c-bubble">
                       <div class="c-name">{{ commentAuthor(c) }}</div>
-                      <div class="c-body">{{ c.body }}</div>
+                      <div class="c-body">{{ commentBody(c) }}</div>
                     </div>
                     <div class="c-actions">
                       <button
@@ -1860,6 +1861,10 @@ export class HubsWatchPageComponent implements OnInit, OnDestroy {
 
   commentAuthor(c: PostComment): string {
     return c.author?.display_name || c.author?.username || 'Member';
+  }
+
+  commentBody(c: PostComment): string {
+    return displayText(c?.body);
   }
 
   commentAvatar(c: PostComment): string | null {

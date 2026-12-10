@@ -9,6 +9,7 @@ import {
 import { NavigationEnd, Router } from '@angular/router';
 import { Subscription, filter } from 'rxjs';
 
+import { MediaSessionService } from '../../core/services/media-session.service';
 import { resolveMediaUrl } from '../../core/utils/media-url.util';
 import { HubsCatalogService } from '../hubs-catalog.service';
 import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.service';
@@ -389,6 +390,7 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
   dockInChat = false;
   private sub?: Subscription;
   private routeSub?: Subscription;
+  private mediaSub?: Subscription;
   private boundPostId: string | null = null;
   private boundSrc = '';
   private startApplied = false;
@@ -400,6 +402,7 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
   constructor(
     private playback: HubsPlaybackService,
     private catalog: HubsCatalogService,
+    private mediaSession: MediaSessionService,
     private router: Router
   ) {}
 
@@ -413,6 +416,12 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
       this.syncDockHostClass();
       // Defer DOM sync until *ngIf has created the <video>.
       this.queueFilmSync();
+    });
+    // Pause docked film when Feed/Sparks (or idle) steal the media session.
+    this.mediaSub = this.mediaSession.changes$.subscribe((session) => {
+      if (!this.state.post || !this.state.playing) return;
+      if (session.mode === 'hubs') return;
+      this.playback.setPlaying(false);
     });
     this.routeSub = this.router.events
       .pipe(filter((e): e is NavigationEnd => e instanceof NavigationEnd))
@@ -450,6 +459,7 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
     this.persistPosition(true);
     this.sub?.unsubscribe();
     this.routeSub?.unsubscribe();
+    this.mediaSub?.unsubscribe();
     this.clearDockHostClass();
   }
 
@@ -582,7 +592,9 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
     if (!src) return;
 
     // On full watch the main player owns audio — keep mini film warm but paused (no dual audio).
-    const shouldPlay = this.show && !!this.state.playing;
+    // Also stay silent when Feed/Sparks own MediaSession.
+    const sessionAllows = this.mediaSession.mode === 'hubs' || this.mediaSession.mode === 'idle';
+    const shouldPlay = this.show && !!this.state.playing && sessionAllows;
 
     if (this.boundPostId !== postId || this.boundSrc !== src) {
       this.boundPostId = postId;

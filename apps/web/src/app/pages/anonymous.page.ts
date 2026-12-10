@@ -418,8 +418,8 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
             <span>·</span>
             <span>{{ relativeTime(p.created_at) }}</span>
           </div>
-          <h2 class="post-title" *ngIf="p.title">{{ p.title }}</h2>
-          <p class="post-body">{{ p.body }}</p>
+          <h2 class="post-title" *ngIf="displayBody(p.title)">{{ displayBody(p.title) }}</h2>
+          <p class="post-body" *ngIf="displayBody(p.body)">{{ displayBody(p.body) }}</p>
           <div class="post-actions" (click)="$event.stopPropagation()">
             <button type="button" class="vote" [class.on]="p.my_vote === 1" (click)="votePost(p, 1)">▲</button>
             <span class="score">{{ p.score || 0 }}</span>
@@ -498,8 +498,8 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
               <span>·</span>
               <span>@{{ p.author.username }}</span>
             </div>
-            <h2 class="post-title" *ngIf="p.title">{{ p.title }}</h2>
-            <p class="post-body">{{ p.body }}</p>
+            <h2 class="post-title" *ngIf="displayBody(p.title)">{{ displayBody(p.title) }}</h2>
+            <p class="post-body" *ngIf="displayBody(p.body)">{{ displayBody(p.body) }}</p>
           </article>
         </section>
       </main>
@@ -553,8 +553,8 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
               [class.unread]="!n.read_at"
               (click)="openNotification(n)"
             >
-              <strong>{{ n.title || notifTitle(n) }}</strong>
-              <span>{{ n.body || '' }}</span>
+              <strong>{{ displayBody(n.title) || notifTitle(n) }}</strong>
+              <span>{{ displayBody(n.body) }}</span>
             </button>
           </section>
         </div>
@@ -570,7 +570,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         <button type="button" class="btn ghost" (click)="setSpaceFilter('joined')">
           View joined Spaces
         </button>
-        <button type="button" class="btn ghost" (click)="toastMePlaceholder(copy.anonymousExportPlaceholder)">
+        <button type="button" class="btn ghost" (click)="openMasqueradeDataPrivacy()">
           Export Masquerade data
         </button>
         <button type="button" class="btn ghost" (click)="toastMePlaceholder(copy.anonymousDeletePlaceholder)">
@@ -610,8 +610,8 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
               <span>·</span>
               <span>{{ relativeTime(p.created_at) }}</span>
             </div>
-            <h2 *ngIf="p.title">{{ p.title }}</h2>
-            <p>{{ p.body }}</p>
+            <h2 *ngIf="displayBody(p.title)">{{ displayBody(p.title) }}</h2>
+            <p *ngIf="displayBody(p.body)">{{ displayBody(p.body) }}</p>
             <div class="post-actions" (click)="$event.stopPropagation()">
               <button type="button" class="vote" (click)="votePost(p, 1)">▲ {{ p.score }}</button>
               <button type="button" class="vote" (click)="votePost(p, -1)">▼</button>
@@ -752,8 +752,8 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
               <span>·</span>
               <span>{{ relativeTime(p.created_at) }}</span>
             </div>
-            <h2 class="post-title" *ngIf="p.title">{{ p.title }}</h2>
-            <p class="post-body">{{ p.body }}</p>
+            <h2 class="post-title" *ngIf="displayBody(p.title)">{{ displayBody(p.title) }}</h2>
+            <p class="post-body" *ngIf="displayBody(p.body)">{{ displayBody(p.body) }}</p>
             <div class="post-actions" (click)="$event.stopPropagation()">
               <button type="button" class="vote" [class.on]="p.my_vote === 1" (click)="votePost(p, 1)">▲</button>
               <span class="score">{{ p.score || 0 }}</span>
@@ -795,8 +795,8 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
               <span>·</span>
               <span>{{ relativeTime(post.created_at) }}</span>
             </div>
-            <h1 class="post-title" *ngIf="post.title">{{ post.title }}</h1>
-            <p class="post-body detail-body">{{ post.body }}</p>
+            <h1 class="post-title" *ngIf="displayBody(post.title)">{{ displayBody(post.title) }}</h1>
+            <p class="post-body detail-body" *ngIf="displayBody(post.body)">{{ displayBody(post.body) }}</p>
             <div class="post-actions">
               <button type="button" class="vote" [class.on]="post.my_vote === 1" (click)="votePost(post, 1)">▲</button>
               <span class="score">{{ post.score || 0 }}</span>
@@ -815,7 +815,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
                 <span>·</span>
                 <span>{{ relativeTime(c.created_at) }}</span>
               </div>
-              <p>{{ c.body }}</p>
+              <p>{{ displayBody(c.body) }}</p>
               <div class="post-actions">
                 <button type="button" class="vote" [class.on]="c.my_vote === 1" (click)="voteComment(c, 1)">▲</button>
                 <span class="score">{{ c.score || 0 }}</span>
@@ -2740,6 +2740,15 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
         return m?.is_verified === true || handle === 'matterya';
       }) || other;
     return (peer as any)?.display_name || (peer as any)?.username || 'Matterya';
+  }
+
+  /** Never paint raw __hub__/__spark__/__share__ stamps in Masquerade UI. */
+  displayBody(value: string | null | undefined): string {
+    return displayText(value);
+  }
+
+  openMasqueradeDataPrivacy(): void {
+    void this.router.navigate(['/privacy']);
   }
 
   /** Never paint raw __share__/__react__ pipes in Masquerade inbox. */
