@@ -1149,8 +1149,14 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   private paintFromCache(): void {
     const blob = this.contentCache.feedBlob('homeFeed');
     if (!blob?.posts?.length) return;
-    this.posts = blob.posts.slice();
-    this.sparksRail = (blob.sparksRail || []).slice();
+    // Same Moments/NSFW scrub as network path — never flash dirty cache head.
+    this.posts = blob.posts.filter(
+      (p) => !!p?.id && !this.postsService.isMoment(p) && !isAdultPost(p)
+    );
+    if (!this.posts.length) return;
+    this.sparksRail = (blob.sparksRail || []).filter(
+      (p) => !!p?.id && this.postsService.isSpark(p) && !isAdultPost(p)
+    );
     if (!this.sparksRail.length) {
       this.sparksRail = this.preferUnwatched(
         this.posts.filter((p) => this.postsService.isSpark(p) && !isAdultPost(p))
@@ -1360,11 +1366,15 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         this.usingThinFeed = false;
         this.feedSession = null;
       }
+      // Cold reshape: no exclude. Soft path: compact exclude so ledger can still fill.
       const thin = await this.withTimeout(
         this.surface.fetchHomeFeed(36, null, {
           session: this.feedSession,
           idempotencyKey: newIdempotencyKey(),
-          excludeIds: hadCachedPaint ? this.posts.map((p) => p.id) : undefined,
+          excludeIds:
+            hadCachedPaint && !this.returningFromSparks
+              ? this.posts.map((p) => p.id)
+              : undefined,
         }),
         6000,
         'thinFeed'
@@ -1374,13 +1384,34 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       let feed = (thin?.items || []).filter(
         (p) => !this.postsService.isMoment(p) && !isAdultPost(p)
       );
-      if (thin && feed.length) {
+      if (thin) {
         this.usingThinFeed = true;
         this.feedCursor = thin.nextCursor ?? this.feedCursor;
         this.feedSurface = thin.surface || this.feedSurface || 'home_for_you';
         this.feedModelVersion = thin.modelVersion || this.feedModelVersion;
         this.feedMixLabel = this.formatMix(thin.candidateMix) || this.feedMixLabel;
         if (thin.session) this.feedSession = thin.session;
+      }
+      // iOS expandFreshHead: walk empty pages with nextCursor before Sparks/Hubs top-up.
+      let walkCursor = thin?.nextCursor ?? null;
+      let walks = 0;
+      while (!feed.length && walkCursor && walks < 3) {
+        walks += 1;
+        const more = await this.withTimeout(
+          this.surface.fetchHomeFeed(36, walkCursor, {
+            session: this.feedSession,
+            idempotencyKey: newIdempotencyKey(),
+          }),
+          5000,
+          `thinFeedWalk${walks}`
+        ).catch(() => null);
+        if (!more) break;
+        walkCursor = more.nextCursor;
+        this.feedCursor = more.nextCursor;
+        if (more.session) this.feedSession = more.session;
+        feed = (more.items || []).filter(
+          (p) => !this.postsService.isMoment(p) && !isAdultPost(p)
+        );
       }
       if (!feed.length && !hadCachedPaint) {
         this.usingThinFeed = false;
@@ -1588,7 +1619,9 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         return;
       }
       this.posts = [...this.posts, ...appended];
-      const moreSparks = appended.filter((p) => this.postsService.isSpark(p));
+      const moreSparks = appended.filter(
+        (p) => this.postsService.isSpark(p) && !isAdultPost(p)
+      );
       if (moreSparks.length) {
         this.sparksRail = this.preferUnwatched([
           ...this.sparksRail,
@@ -1607,12 +1640,19 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   }
 
   openCreate(): void {
+    // Same create sheet as bottom-tabs (Post | Hubs video) — iOS CreateMenuSheet.
+    try {
+      window.dispatchEvent(new CustomEvent('matterya:open-create'));
+      return;
+    } catch {
+      // fall through
+    }
     const code =
       this.homeCountry ||
       this.location.getCachedLocation()?.countryCode?.trim().toUpperCase() ||
       null;
     if (code) {
-      void this.router.navigate(['/country', code]);
+      void this.router.navigate(['/country', code], { queryParams: { compose: '1' } });
       return;
     }
     void this.router.navigate(['/search']);

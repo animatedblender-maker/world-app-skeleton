@@ -1822,7 +1822,6 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       // Thin /v1/sparks is the spine — preserve MIND order (no cold Fisher–Yates).
       let pool: CountryPost[] = thin?.items || [];
       this.sparksCursor = thin?.nextCursor ?? null;
-      const mindLen = pool.length;
 
       // Country GraphQL append-only after MIND (never ahead of ranked spine).
       if (this.countryCode && this.countryCode !== 'WORLD') {
@@ -1862,11 +1861,13 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
 
       this.posts = pool;
       const playable = pool.filter(
-        (p) => !!this.reelMediaSrc(p) && this.passesFeedback(p)
+        (p) =>
+          !!this.reelMediaSrc(p) &&
+          this.passesFeedback(p) &&
+          !this.viewedPostIds.has(p.id)
       );
-      // Preserve MIND head order; unwatched preference without reshuffle.
-      this.videoPosts =
-        mindLen > 0 ? this.orderUnwatchedStable(playable) : this.orderUnwatchedFirst(playable);
+      // Preserve order; hard-drop viewed (iOS GlobalSparks — no silent recycle).
+      this.videoPosts = this.orderUnwatchedStable(playable);
       if (!this.countryName) {
         this.countryName =
           this.videoPosts.find((p) => p.country_name)?.country_name ||
@@ -1924,9 +1925,12 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
 
   private appendPlayable(batch: CountryPost[]): void {
     const seen = new Set(this.videoPosts.map((p) => p.id));
+    const keepHead = this.continuePostId;
     const added: CountryPost[] = [];
     for (const post of batch) {
       if (!post?.id || seen.has(post.id)) continue;
+      // iOS GlobalSparks: hard-drop viewed except the opened head (no silent recycle).
+      if (this.viewedPostIds.has(post.id) && post.id !== keepHead) continue;
       if (!this.passesFeedback(post)) continue;
       const src = this.playback.resolvedSrc(post) || this.rawVideoUrl(post);
       if (!src) continue;
@@ -1997,11 +2001,12 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         (!!this.rawVideoUrl(post) || !!post.media_url) && this.passesFeedback(post)
     );
     if (!videos.length) return false;
-    // Keep first seed (opened clip) first; prefer unwatched in the rest — iOS feed→Sparks.
+    // Keep first seed (opened clip) first; stable unwatched order (no Fisher–Yates on MIND/seed).
     const [head, ...rest] = videos;
+    const restFresh = rest.filter((p) => !this.viewedPostIds.has(p.id) || p.id === head?.id);
     this.videoPosts = head
-      ? [head, ...this.orderUnwatchedFirst(rest)]
-      : this.orderUnwatchedFirst(videos);
+      ? [head, ...this.orderUnwatchedStable(restFresh.filter((p) => p.id !== head.id))]
+      : this.orderUnwatchedStable(restFresh);
     this.countryName = state.countryName || this.countryName;
     const at = Number(state.continueAt) || 0;
     if (at > 0.35) {

@@ -263,7 +263,8 @@ export class HubsCatalogService {
     this.mindForYouCursor = page.nextCursor;
     if (page.session) this.mindSession = page.session;
     if (page.modelVersion) this.mindModelVersion = page.modelVersion;
-    const fresh = page.items.filter((p) => this.isPlayEligible(p));
+    // Same long-form gate as cold buildCatalog — never dilute MIND spine with Sparks.
+    const fresh = page.items.filter((p) => this.isPlayEligible(p) && this.isLongForm(p));
     const seen = new Set(this.catalog.map((p) => p.id));
     const appended: CountryPost[] = [];
     for (const post of fresh) {
@@ -273,8 +274,8 @@ export class HubsCatalogService {
       this.mindForYouIds.push(post.id);
     }
     if (appended.length) {
+      // Append-only — never sync rebuildChannels on hot path (tab freeze).
       this.catalog = this.applyLocalEngagement([...this.catalog, ...appended]);
-      this.channels = this.buildChannels(this.catalog);
     }
     return appended;
   }
@@ -290,14 +291,16 @@ export class HubsCatalogService {
     const cached = this.shelfCache.get(clean);
     if (cached?.length) return cached;
     const page = await this.surface.fetchHubsShelf(clean, limit);
-    const items = (page?.items || []).filter((p) => this.isPlayEligible(p));
+    const items = (page?.items || []).filter(
+      (p) => this.isPlayEligible(p) && this.isLongForm(p)
+    );
     if (items.length) {
       this.shelfCache.set(clean, items);
       const seen = new Set(this.catalog.map((p) => p.id));
       const extra = items.filter((p) => !seen.has(p.id));
       if (extra.length) {
+        // Append-only — defer channel rebuild to cold load / explicit expand.
         this.catalog = this.applyLocalEngagement([...this.catalog, ...extra]);
-        this.channels = this.buildChannels(this.catalog);
       }
     }
     return items;

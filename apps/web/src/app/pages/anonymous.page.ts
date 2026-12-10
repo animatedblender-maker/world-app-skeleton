@@ -112,22 +112,35 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
               class="anon-chip"
               *ngIf="phase === 'ready' && view.kind === 'shell'"
             >
-              Masquerade mode
+              {{ copy.anonymousModeChip }}
             </div>
           </div>
-          <button
-            *ngIf="phase === 'ready'"
-            type="button"
-            class="icon-btn"
-            aria-label="Notifications"
-            (click)="openNotifications()"
-          >
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5">
-              <path d="M6 9a6 6 0 0 1 12 0c0 4 1.5 5.5 1.5 5.5H4.5S6 13 6 9z" stroke-linejoin="round" />
-              <path d="M10 18.5a2 2 0 0 0 4 0" stroke-linecap="round" />
-            </svg>
-          </button>
-          <div *ngIf="phase !== 'ready'" class="icon-btn" aria-hidden="true"></div>
+          <div class="anon-top-actions" *ngIf="phase === 'ready'; else topActionsSpacer">
+            <button
+              *ngIf="view.kind === 'shell'"
+              type="button"
+              class="icon-btn"
+              aria-label="Create"
+              (click)="toggleMasqueradeCreate()"
+            >
+              +
+            </button>
+            <button
+              type="button"
+              class="icon-btn"
+              aria-label="Notifications"
+              (click)="openNotifications()"
+            >
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M6 9a6 6 0 0 1 12 0c0 4 1.5 5.5 1.5 5.5H4.5S6 13 6 9z" stroke-linejoin="round" />
+                <path d="M10 18.5a2 2 0 0 0 4 0" stroke-linecap="round" />
+              </svg>
+              <span class="icon-dot" *ngIf="inboxUnreadTotal > 0"></span>
+            </button>
+          </div>
+          <ng-template #topActionsSpacer>
+            <div class="icon-btn" aria-hidden="true"></div>
+          </ng-template>
         </div>
 
         <div class="wilde" *ngIf="showWildeEpigraph">
@@ -144,9 +157,23 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
             (click)="setShellTab(t.id)"
           >
             {{ t.title }}
+            <span class="tab-dot" *ngIf="t.id === 'inbox' && inboxUnreadTotal > 0"></span>
           </button>
         </nav>
       </header>
+
+      <div class="masq-create-sheet" *ngIf="masqueradeCreateOpen" role="menu" aria-label="Create">
+        <button type="button" class="masq-create-backdrop" aria-label="Close" (click)="masqueradeCreateOpen = false"></button>
+        <div class="masq-create-panel">
+          <div class="masq-create-title">{{ copy.anonymousCreateMenuTitle }}</div>
+          <button type="button" class="masq-create-row" (click)="masqueradeCreateOpen = false; openCreateSpace()">
+            {{ copy.anonymousCreateSpace }}
+          </button>
+          <button type="button" class="masq-create-row" (click)="startMasqueradeCreatePost()">
+            {{ copy.anonymousCreatePost }}
+          </button>
+        </div>
+      </div>
 
       <!-- Phases -->
       <main class="anon-body" *ngIf="phase === 'loading'">
@@ -864,11 +891,79 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       }
       .anon-top-row {
         display: grid;
-        grid-template-columns: 44px 1fr 44px;
+        grid-template-columns: 44px 1fr auto;
         align-items: center;
         gap: 4px;
         padding: 8px 12px;
         padding-top: calc(8px + env(safe-area-inset-top));
+      }
+      .anon-top-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+      }
+      .icon-dot,
+      .tab-dot {
+        position: absolute;
+        top: 6px;
+        right: 6px;
+        width: 7px;
+        height: 7px;
+        border-radius: 999px;
+        background: var(--m-danger, #ea000b);
+      }
+      .shell-tab .tab-dot {
+        top: 4px;
+        right: 2px;
+      }
+      .masq-create-sheet {
+        position: fixed;
+        inset: 0;
+        z-index: 80;
+        pointer-events: none;
+      }
+      .masq-create-backdrop {
+        position: absolute;
+        inset: 0;
+        border: 0;
+        background: rgba(44, 40, 37, 0.28);
+        pointer-events: auto;
+      }
+      .masq-create-panel {
+        position: absolute;
+        top: calc(env(safe-area-inset-top) + 56px);
+        right: 12px;
+        width: min(280px, calc(100vw - 24px));
+        background: var(--m-paper, #f8f6f2);
+        border: 0.5px solid var(--m-border, #ddd8d1);
+        border-radius: 14px;
+        box-shadow: 0 16px 40px rgba(44, 40, 37, 0.18);
+        padding: 10px;
+        pointer-events: auto;
+      }
+      .masq-create-title {
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--m-ink-muted, #948b82);
+        padding: 6px 8px 10px;
+      }
+      .masq-create-row {
+        display: block;
+        width: 100%;
+        text-align: left;
+        border: 0;
+        background: transparent;
+        color: var(--m-ink, #2c2825);
+        font-size: 15px;
+        font-weight: 600;
+        padding: 12px 10px;
+        border-radius: 10px;
+        cursor: pointer;
+      }
+      .masq-create-row:hover {
+        background: var(--m-canvas-muted, #f2f0ec);
       }
       .anon-brand {
         text-align: center;
@@ -925,6 +1020,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         color: var(--m-ink-muted, #948b82);
       }
       .icon-btn {
+        position: relative;
         border: 0;
         background: transparent;
         color: var(--m-ink, #2c2825);
@@ -1585,6 +1681,7 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
   feedSurface: string | null = null;
   feedModelVersion: string | null = null;
   feedMixLabel: string | null = null;
+  masqueradeCreateOpen = false;
 
   currentSpace: AnonymousSpace | null = null;
   spaceLoading = false;
@@ -2165,6 +2262,32 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
     const doc = document.documentElement;
     const remaining = doc.scrollHeight - (window.scrollY + window.innerHeight);
     if (remaining < 1200) this.loadMoreFeed();
+  }
+
+  get inboxUnreadTotal(): number {
+    // Alerts + any DM threads the API marks unread (best-effort).
+    const dmUnread = (this.dmThreads || []).reduce((n, c) => {
+      const u = Number((c as any).unread_count ?? (c as any).unreadCount ?? 0);
+      return n + (Number.isFinite(u) ? u : 0);
+    }, 0);
+    return dmUnread + (this.notifUnread || 0);
+  }
+
+  toggleMasqueradeCreate(): void {
+    this.masqueradeCreateOpen = !this.masqueradeCreateOpen;
+    this.paint();
+  }
+
+  startMasqueradeCreatePost(): void {
+    this.masqueradeCreateOpen = false;
+    const joined = (this.spaces || []).find((s) => s.joined);
+    if (joined) {
+      this.openSpace(joined);
+      this.toastMePlaceholder('Write your post below');
+      return;
+    }
+    this.setShellTab('spaces');
+    this.toastMePlaceholder('Join a Space, then post');
   }
 
   openCreateSpace(): void {

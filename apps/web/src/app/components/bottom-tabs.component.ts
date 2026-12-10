@@ -593,6 +593,9 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
   private lastScrollTop = 0;
   private scrollHandler = (event: Event) => this.handleScroll(event);
   private resizeHandler = () => this.repositionCreateMenu();
+  private openCreateHandler = () => {
+    if (!this.createMenuOpen) this.toggleCreateMenu();
+  };
 
   constructor(
     private router: Router,
@@ -630,6 +633,7 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
     this.unreadPollTimer = window.setInterval(() => this.refreshUnreadMessages(), 20000);
     window.addEventListener('scroll', this.scrollHandler, true);
     window.addEventListener('resize', this.resizeHandler);
+    window.addEventListener('matterya:open-create', this.openCreateHandler);
   }
 
   ngOnDestroy(): void {
@@ -640,6 +644,7 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
     }
     window.removeEventListener('scroll', this.scrollHandler, true);
     window.removeEventListener('resize', this.resizeHandler);
+    window.removeEventListener('matterya:open-create', this.openCreateHandler);
   }
 
   goFeed(): void {

@@ -1125,7 +1125,8 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   private applyStartTime(video?: HTMLVideoElement | null): void {
     if (!video || this.startTimeApplied) return;
     const t = Number(this.startTime);
-    if (!Number.isFinite(t) || t < 1) return;
+    // Align with Feed→Sparks continueAt handoff (≥0.35s), not ≥1s.
+    if (!Number.isFinite(t) || t < 0.35) return;
     if (Number.isFinite(video.duration) && video.duration > 0 && t >= video.duration - 1) return;
     try {
       video.currentTime = t;

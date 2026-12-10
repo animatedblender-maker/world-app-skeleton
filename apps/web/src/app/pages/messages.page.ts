@@ -307,10 +307,27 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
                               alt=""
                               (click)="openImageLightbox(message.media_url)"
                             />
-                            <app-video-player
-                              *ngIf="message.media_type === 'video'"
-                              [src]="message.media_url"
-                            ></app-video-player>
+                            <!-- Poster-first: only one live player at a time (no AV storm). -->
+                            <ng-container *ngIf="message.media_type === 'video'">
+                              <app-video-player
+                                *ngIf="playingMessageId === message.id"
+                                [src]="message.media_url"
+                              ></app-video-player>
+                              <button
+                                *ngIf="playingMessageId !== message.id"
+                                type="button"
+                                class="msg-video-poster"
+                                (click)="openMessageVideo(message)"
+                                aria-label="Play video"
+                              >
+                                <img
+                                  *ngIf="messageVideoPoster(message) as poster"
+                                  [src]="poster"
+                                  alt=""
+                                />
+                                <span class="msg-video-play" aria-hidden="true">▶</span>
+                              </button>
+                            </ng-container>
                           </div>
 
                           <div class="bubble" *ngIf="messageHtml(message) as html">
@@ -1126,6 +1143,35 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
       width:100%;
       height:100%;
       object-fit:contain;
+    }
+    .msg-video-poster{
+      position:relative;
+      display:block;
+      width:220px;
+      max-width:100%;
+      border:0;
+      padding:0;
+      border-radius:14px;
+      overflow:hidden;
+      background:#0c0a09;
+      cursor:pointer;
+    }
+    .msg-video-poster img{
+      display:block;
+      width:100%;
+      max-height:280px;
+      min-height:120px;
+      object-fit:cover;
+    }
+    .msg-video-play{
+      position:absolute;
+      inset:0;
+      display:grid;
+      place-items:center;
+      color:#fff;
+      font-size:28px;
+      background:rgba(0,0,0,0.28);
+      text-shadow:0 1px 4px rgba(0,0,0,0.45);
     }
     .reaction-strip{ display:flex; gap:6px; }
     .reaction-chip{
@@ -3674,6 +3720,26 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
   closeImageLightbox(): void {
     this.lightboxUrl = null;
     this.forceUi();
+  }
+
+  /** Single in-thread video mount — poster cells elsewhere stay silent. */
+  playingMessageId: string | null = null;
+
+  openMessageVideo(message: Message): void {
+    if (!message?.id || !message.media_url) return;
+    this.playingMessageId = message.id;
+    this.forceUi();
+  }
+
+  messageVideoPoster(message: Message): string | null {
+    const url = String(message?.media_url || '').trim();
+    if (!url) return null;
+    // YouTube thumb when possible; otherwise leave empty (play glyph still shows).
+    const yt =
+      url.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|shorts\/))([A-Za-z0-9_-]{6,})/) ||
+      url.match(/[?&]v=([A-Za-z0-9_-]{6,})/);
+    if (yt?.[1]) return `https://i.ytimg.com/vi/${yt[1]}/hqdefault.jpg`;
+    return null;
   }
 
   messageText(message: Message): string {
