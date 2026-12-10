@@ -84,7 +84,8 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
   styles: [
     `
       /*
-       * Floating mini = bottom-right 16:9 PiP (large corner card).
+       * Floating mini = bottom-right quarter of the viewport (16:9).
+       * Width/height fit inside ~50vw × 50dvh so it reads as the BR quadrant.
        * Messages thread keeps the thin dock-in-chat strip above the composer.
        */
       .mini-wrap {
@@ -93,7 +94,12 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
         right: max(12px, env(safe-area-inset-right, 0px));
         bottom: calc(var(--tabs-safe, 49px) + 12px);
         z-index: 130;
-        width: min(88vw, 420px);
+        /* Largest 16:9 that still fits the bottom-right quarter */
+        width: min(
+          calc(50vw - 16px),
+          calc((50dvh - var(--tabs-safe, 49px) - 24px) * 16 / 9),
+          calc(100vw - 24px)
+        );
         max-width: calc(100vw - 24px);
         padding: 0;
         pointer-events: none;
@@ -320,7 +326,10 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
       }
       @media (min-width: 700px) {
         .mini-wrap:not(.dock-in-chat) {
-          width: min(52vw, 560px);
+          width: min(
+            calc(50vw - 24px),
+            calc((50dvh - var(--tabs-safe, 0px) - 32px) * 16 / 9)
+          );
           right: max(16px, env(safe-area-inset-right, 0px));
           bottom: calc(var(--tabs-safe, 0px) + 16px);
         }
@@ -334,9 +343,13 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
         }
       }
       @media (min-width: 900px) {
-        /* Large bottom-right PiP — ~half content width, clear of left rail. */
+        /* Bottom-right quadrant of the content canvas (clear of left rail). */
         .mini-wrap:not(.dock-in-chat) {
-          width: min(48vw, 720px);
+          width: min(
+            calc((100vw - var(--m-sidebar-w, 244px)) * 0.5 - 24px),
+            calc(50vw - 24px),
+            calc((50dvh - 48px) * 16 / 9)
+          );
           right: max(24px, env(safe-area-inset-right, 0px));
           bottom: 24px;
         }
@@ -372,12 +385,20 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
       }
       @media (min-width: 1280px) {
         .mini-wrap:not(.dock-in-chat) {
-          width: min(44vw, 800px);
+          width: min(
+            calc((100vw - var(--m-sidebar-w, 260px)) * 0.5 - 28px),
+            calc(50vw - 28px),
+            calc((50dvh - 48px) * 16 / 9)
+          );
         }
       }
       @media (min-width: 1600px) {
         .mini-wrap:not(.dock-in-chat) {
-          width: min(40vw, 880px);
+          width: min(
+            calc((100vw - var(--m-sidebar-w, 275px)) * 0.5 - 32px),
+            calc(50vw - 32px),
+            calc((50dvh - 56px) * 16 / 9)
+          );
         }
       }
     `,
