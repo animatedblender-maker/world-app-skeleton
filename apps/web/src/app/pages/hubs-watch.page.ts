@@ -642,11 +642,12 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           max-width: none;
           margin: 0;
           display: grid;
-          grid-template-columns: minmax(0, var(--watch-player-max-w)) var(--watch-side);
+          /* Player capped · related fills the rest — no empty right gutter */
+          grid-template-columns: minmax(0, var(--watch-player-max-w)) minmax(var(--watch-side), 1fr);
           column-gap: var(--watch-gap);
           row-gap: var(--watch-gap);
           align-items: start;
-          justify-content: start;
+          justify-content: stretch;
           padding: var(--watch-pad-y) var(--watch-pad-x) 0;
           box-sizing: border-box;
         }
@@ -713,9 +714,9 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
         }
         .secondary {
           display: block;
-          width: var(--watch-side);
+          width: auto;
           min-width: var(--watch-side);
-          max-width: var(--watch-side);
+          max-width: none;
           min-height: 240px;
           height: auto;
           /* No inner scroller — page scroll owns related (YouTube/Dailymotion). */
@@ -723,7 +724,7 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           max-height: none;
           overflow: visible;
           padding: 0 0 24px;
-          align-self: start;
+          align-self: stretch;
           border-left: none;
           background: transparent;
           scrollbar-width: none;
