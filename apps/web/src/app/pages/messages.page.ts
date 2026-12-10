@@ -18,6 +18,15 @@ import { VideoPlayerComponent } from '../components/video-player.component';
 import { environment } from '../../envirnoments/envirnoment';
 import { BottomTabsComponent } from '../components/bottom-tabs.component';
 import { formatInlineBold, stripInlineBold } from '../core/utils/content-sanitize';
+import {
+  isShareBody,
+  isSparkShare,
+  isVideoShare,
+  parseShare,
+  shareHeadline,
+  sharePreviewLabel,
+  type MessageShareInfo,
+} from '../core/utils/message-share.util';
 import { HubsPlaybackService } from '../hubs/hubs-playback.service';
 
 @Component({
@@ -172,23 +181,41 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
                   Delete
                 </button>
               </div>
-              <div class="inbox-actions" *ngIf="inboxFolder === 'primary'">
+              <!-- iOS: Archive/Delete via swipe (mobile) or … menu (desktop) — never always-on chips. -->
+              <div class="inbox-more" *ngIf="inboxFolder === 'primary'">
                 <button
                   type="button"
-                  class="inbox-btn archive"
-                  [disabled]="inboxBusyId === convo.id"
-                  (click)="archiveConversation(convo); $event.stopPropagation()"
+                  class="inbox-more-btn"
+                  [attr.aria-expanded]="inboxMenuId === convo.id"
+                  aria-label="Conversation options"
+                  (click)="toggleInboxMenu(convo, $event)"
                 >
-                  Archive
+                  ⋮
                 </button>
-                <button
-                  type="button"
-                  class="inbox-btn delete"
-                  [disabled]="inboxBusyId === convo.id"
-                  (click)="deleteConversation(convo); $event.stopPropagation()"
+                <div
+                  class="inbox-menu"
+                  *ngIf="inboxMenuId === convo.id"
+                  role="menu"
+                  (click)="$event.stopPropagation()"
                 >
-                  Delete
-                </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    [disabled]="inboxBusyId === convo.id"
+                    (click)="archiveConversation(convo); closeInboxMenu()"
+                  >
+                    Archive
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class="danger"
+                    [disabled]="inboxBusyId === convo.id"
+                    (click)="deleteConversation(convo); closeInboxMenu()"
+                  >
+                    Delete
+                  </button>
+                </div>
               </div>
             </div>
           </aside>
@@ -300,39 +327,77 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
                             <div class="reply-text">{{ reply.text }}</div>
                           </div>
 
-                          <div class="message-media" *ngIf="message.media_type && message.media_url">
-                            <img
-                              *ngIf="message.media_type === 'image'"
-                              [src]="message.media_url"
-                              alt=""
-                              (click)="openImageLightbox(message.media_url)"
-                            />
-                            <!-- Poster-first: only one live player at a time (no AV storm). -->
-                            <ng-container *ngIf="message.media_type === 'video'">
-                              <app-video-player
-                                *ngIf="playingMessageId === message.id"
-                                [src]="message.media_url"
-                              ></app-video-player>
-                              <button
-                                *ngIf="playingMessageId !== message.id"
-                                type="button"
-                                class="msg-video-poster"
-                                (click)="openMessageVideo(message)"
-                                aria-label="Play video"
-                              >
+                          <!-- iOS ChatShareCard — never paint raw __share__| pipe text -->
+                          <ng-container *ngIf="messageShare(message) as share; else plainMedia">
+                            <div
+                              class="share-note"
+                              *ngIf="share.note"
+                            >{{ share.note }}</div>
+                            <button
+                              type="button"
+                              class="share-card"
+                              [class.spark]="isSparkShareMsg(share)"
+                              (click)="openMessageShare(share)"
+                              [attr.aria-label]="sharePreviewLabelFor(share)"
+                            >
+                              <div class="share-media">
                                 <img
-                                  *ngIf="messageVideoPoster(message) as poster"
+                                  *ngIf="sharePoster(share) as poster"
                                   [src]="poster"
                                   alt=""
                                 />
-                                <span class="msg-video-play" aria-hidden="true">▶</span>
-                              </button>
-                            </ng-container>
-                          </div>
+                                <div class="share-media-fallback" *ngIf="!sharePoster(share)"></div>
+                                <span
+                                  class="share-play"
+                                  *ngIf="!isSparkShareMsg(share) && isVideoShareMsg(share)"
+                                  aria-hidden="true"
+                                >▶</span>
+                              </div>
+                              <div class="share-copy">
+                                <div class="share-title" *ngIf="shareHeadlineFor(share) as headline">
+                                  {{ headline }}
+                                </div>
+                                <div class="share-author" *ngIf="share.authorName">
+                                  {{ share.authorName }}
+                                </div>
+                              </div>
+                            </button>
+                          </ng-container>
+                          <ng-template #plainMedia>
+                            <div class="message-media" *ngIf="message.media_type && message.media_url">
+                              <img
+                                *ngIf="message.media_type === 'image'"
+                                [src]="message.media_url"
+                                alt=""
+                                (click)="openImageLightbox(message.media_url)"
+                              />
+                              <!-- Poster-first: only one live player at a time (no AV storm). -->
+                              <ng-container *ngIf="message.media_type === 'video'">
+                                <app-video-player
+                                  *ngIf="playingMessageId === message.id"
+                                  [src]="message.media_url"
+                                ></app-video-player>
+                                <button
+                                  *ngIf="playingMessageId !== message.id"
+                                  type="button"
+                                  class="msg-video-poster"
+                                  (click)="openMessageVideo(message)"
+                                  aria-label="Play video"
+                                >
+                                  <img
+                                    *ngIf="messageVideoPoster(message) as poster"
+                                    [src]="poster"
+                                    alt=""
+                                  />
+                                  <span class="msg-video-play" aria-hidden="true">▶</span>
+                                </button>
+                              </ng-container>
+                            </div>
 
-                          <div class="bubble" *ngIf="messageHtml(message) as html">
-                            <div class="body" [innerHTML]="html"></div>
-                          </div>
+                            <div class="bubble" *ngIf="messageHtml(message) as html">
+                              <div class="body" [innerHTML]="html"></div>
+                            </div>
+                          </ng-template>
 
                           <div class="reaction-strip" *ngIf="messageLikeCount(message) > 0">
                             <span class="reaction-chip">❤️ {{ messageLikeCount(message) }}</span>
@@ -345,31 +410,49 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
                           </div>
 
                           <div class="message-tools" *ngIf="!isEditing(message) && !isPendingMessage(message)">
-                            <button type="button" class="tool" (click)="startReply(message)">Reply</button>
                             <button
                               type="button"
-                              class="tool"
-                              [class.on]="isMessageLikedByMe(message)"
-                              (click)="toggleMessageLike(message)"
+                              class="tool-more"
+                              [attr.aria-expanded]="messageMenuId === message.id"
+                              aria-label="Message options"
+                              (click)="toggleMessageMenu(message, $event)"
                             >
-                              {{ isMessageLikedByMe(message) ? 'Liked' : 'Like' }}
+                              ⋮
                             </button>
-                            <button
-                              type="button"
-                              class="tool"
-                              *ngIf="message.sender_id === meId"
-                              (click)="startEditMessage(message)"
+                            <div
+                              class="message-menu"
+                              *ngIf="messageMenuId === message.id"
+                              role="menu"
+                              (click)="$event.stopPropagation()"
                             >
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              class="tool danger"
-                              *ngIf="message.sender_id === meId"
-                              (click)="deleteMessage(message)"
-                            >
-                              Unsend
-                            </button>
+                              <button type="button" role="menuitem" (click)="startReply(message); closeMessageMenu()">
+                                Reply
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                (click)="toggleMessageLike(message); closeMessageMenu()"
+                              >
+                                {{ isMessageLikedByMe(message) ? 'Unlike' : 'Like' }}
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                *ngIf="message.sender_id === meId"
+                                (click)="startEditMessage(message); closeMessageMenu()"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                class="danger"
+                                *ngIf="message.sender_id === meId"
+                                (click)="deleteMessage(message); closeMessageMenu()"
+                              >
+                                Unsend
+                              </button>
+                            </div>
                           </div>
 
                           <div class="message-edit" *ngIf="isEditing(message)">
@@ -838,6 +921,142 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
       color:var(--m-danger, #ea000b);
       border:0.5px solid color-mix(in srgb, var(--m-danger, #ea000b) 35%, transparent);
     }
+    .inbox-more{
+      position:relative;
+      display:flex;
+      justify-content:flex-end;
+      padding:0 10px 6px;
+    }
+    .inbox-more-btn{
+      width:32px;
+      height:32px;
+      border:0;
+      border-radius:999px;
+      background:transparent;
+      color:var(--m-ink-muted, #948b82);
+      font:inherit;
+      font-size:18px;
+      line-height:1;
+      cursor:pointer;
+    }
+    .inbox-more-btn:hover,
+    .inbox-more-btn[aria-expanded="true"]{
+      background:var(--m-matte, #f0ebe4);
+      color:var(--m-ink, #2c2825);
+    }
+    .inbox-menu{
+      position:absolute;
+      right:10px;
+      top:34px;
+      z-index:8;
+      min-width:148px;
+      padding:6px;
+      border-radius:12px;
+      background:var(--m-surface, #fefdfb);
+      border:0.5px solid var(--m-border, #ddd8d1);
+      box-shadow:0 10px 28px rgba(44,40,37,0.14);
+      display:grid;
+      gap:2px;
+    }
+    .inbox-menu button{
+      border:0;
+      border-radius:8px;
+      background:transparent;
+      color:var(--m-ink, #2c2825);
+      font:inherit;
+      font-size:13px;
+      font-weight:600;
+      text-align:left;
+      padding:10px 12px;
+      cursor:pointer;
+    }
+    .inbox-menu button:hover{ background:var(--m-matte, #f0ebe4); }
+    .inbox-menu button.danger{ color:var(--m-danger, #ea000b); }
+    .inbox-menu button:disabled{ opacity:0.5; cursor:default; }
+    .share-note{
+      max-width:240px;
+      margin:0 0 6px;
+      padding:8px 12px;
+      border-radius:14px;
+      background:var(--m-surface, #fefdfb);
+      border:0.5px solid var(--m-border, #ddd8d1);
+      color:var(--m-ink, #2c2825);
+      font-size:14px;
+      line-height:1.35;
+      white-space:pre-wrap;
+      word-break:break-word;
+    }
+    .message.me .share-note{
+      background:var(--m-matte-deep, #efeae3);
+      margin-left:auto;
+    }
+    .share-card{
+      display:block;
+      width:228px;
+      max-width:min(72vw, 228px);
+      padding:0;
+      border:0.5px solid rgba(44,40,37,0.18);
+      border-radius:12px;
+      overflow:hidden;
+      background:var(--m-surface, #fefdfb);
+      color:inherit;
+      font:inherit;
+      text-align:left;
+      cursor:pointer;
+    }
+    .message.me .share-card{ margin-left:auto; }
+    .share-media{
+      position:relative;
+      width:100%;
+      aspect-ratio:16/9;
+      background:var(--m-canvas-muted, #ebe6df);
+      overflow:hidden;
+    }
+    .share-card.spark .share-media{ aspect-ratio:1 / 1.15; }
+    .share-media img,
+    .share-media-fallback{
+      display:block;
+      width:100%;
+      height:100%;
+      object-fit:cover;
+    }
+    .share-media-fallback{ background:var(--m-canvas-muted, #ebe6df); }
+    .share-play{
+      position:absolute;
+      inset:0;
+      margin:auto;
+      width:34px;
+      height:34px;
+      border-radius:999px;
+      background:rgba(0,0,0,0.42);
+      color:#fff;
+      display:grid;
+      place-items:center;
+      font-size:12px;
+      pointer-events:none;
+    }
+    .share-copy{
+      padding:8px 10px 10px;
+      display:grid;
+      gap:3px;
+    }
+    .share-title{
+      font-size:13px;
+      font-weight:650;
+      color:var(--m-ink, #2c2825);
+      line-height:1.3;
+      display:-webkit-box;
+      -webkit-line-clamp:2;
+      -webkit-box-orient:vertical;
+      overflow:hidden;
+    }
+    .share-author{
+      font-size:12px;
+      color:var(--m-ink-muted, #948b82);
+      white-space:nowrap;
+      overflow:hidden;
+      text-overflow:ellipsis;
+    }
     .conversation{
       display:flex;
       align-items:center;
@@ -1196,23 +1415,59 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
       color:var(--m-ink-muted, #948b82);
     }
     .message-tools{
+      position:relative;
       display:flex;
-      flex-wrap:wrap;
-      gap:10px;
+      justify-content:flex-start;
       padding:0 2px;
-      opacity:0.85;
+      opacity:0.9;
     }
-    .message-tools .tool{
+    .message.me .message-tools{ justify-content:flex-end; }
+    .message-tools .tool-more{
+      width:28px;
+      height:28px;
       border:0;
+      border-radius:999px;
       background:transparent;
-      padding:0;
-      font-size:12px;
-      font-weight:650;
       color:var(--m-ink-muted, #948b82);
+      font:inherit;
+      font-size:16px;
+      line-height:1;
       cursor:pointer;
     }
-    .message-tools .tool.on{ color:var(--m-ink, #2c2825); }
-    .message-tools .tool.danger{ color:var(--m-danger, #ea000b); }
+    .message-tools .tool-more:hover,
+    .message-tools .tool-more[aria-expanded="true"]{
+      background:var(--m-matte, #f0ebe4);
+      color:var(--m-ink, #2c2825);
+    }
+    .message-menu{
+      position:absolute;
+      top:30px;
+      left:0;
+      z-index:6;
+      min-width:132px;
+      padding:6px;
+      border-radius:12px;
+      background:var(--m-surface, #fefdfb);
+      border:0.5px solid var(--m-border, #ddd8d1);
+      box-shadow:0 10px 28px rgba(44,40,37,0.14);
+      display:grid;
+      gap:2px;
+    }
+    .message.me .message-menu{ left:auto; right:0; }
+    .message-menu button{
+      border:0;
+      border-radius:8px;
+      background:transparent;
+      color:var(--m-ink, #2c2825);
+      font:inherit;
+      font-size:13px;
+      font-weight:600;
+      text-align:left;
+      padding:10px 12px;
+      cursor:pointer;
+    }
+    .message-menu button:hover{ background:var(--m-matte, #f0ebe4); }
+    .message-menu button.danger{ color:var(--m-danger, #ea000b); }
     .reply-preview{
       width:100%;
       max-width:220px;
@@ -1838,8 +2093,8 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
         padding-bottom:16px;
       }
       .hubs-dock-hole{ height:var(--hubs-mini-dock-h, 56px); }
-      /* Desktop: explicit Archive/Delete; swipe chrome unused */
-      .inbox-actions{ display:flex; }
+      /* Desktop: … menu for Archive/Delete; swipe chrome unused */
+      .inbox-more{ display:flex; }
       .swipe-actions{ display:none !important; }
       .conversation-block.swipe-open .conversation-slide{ transform:none !important; }
     }
@@ -1861,8 +2116,8 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
       .layout.thread-only{ height:100%; }
       .thread{ min-height:0; height:100%; }
       .messages, .message-list{ min-height:0; }
-      /* Mobile: swipe reveal; keep compact explicit buttons too */
-      .inbox-actions{ padding-top:2px; }
+      /* Mobile: swipe reveal Archive/Delete; hide desktop … row */
+      .inbox-more{ display:none; }
       /* Composer clears hubs dock + bottom tabs when list shown */
       .composer{
         padding-bottom:calc(12px + env(safe-area-inset-bottom));
@@ -1924,6 +2179,10 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
   requestBusyId: string | null = null;
   inboxBusyId: string | null = null;
   inboxFeedback = '';
+  /** Desktop conversation overflow menu (Archive / Delete). */
+  inboxMenuId: string | null = null;
+  /** Per-message overflow (Reply / Like / Edit / Unsend). */
+  messageMenuId: string | null = null;
   private inboxFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
   /** Mobile swipe-reveal open conversation id (iOS swipeActions parity). */
   swipeOpenId: string | null = null;
@@ -2282,6 +2541,9 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
   }
 
   onConversationRowClick(convo: Conversation): void {
+    if (this.inboxMenuId) {
+      this.inboxMenuId = null;
+    }
     if (this.swipeMoved) {
       this.swipeMoved = false;
       return;
@@ -3747,6 +4009,8 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
     const trimmed = body.trim();
     if (!trimmed) return '';
     if (this.isReactionMessage(message)) return '';
+    // Never surface raw __share__| payloads in the bubble.
+    if (isShareBody(trimmed) || parseShare(trimmed)) return '';
     const callLog = this.parseCallLog(trimmed);
     if (callLog) return this.formatCallLog(callLog);
     const reply = this.parseReply(trimmed);
@@ -3761,6 +4025,108 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
       return this.stripTrailingMeta(trimmed);
     }
     return body;
+  }
+
+  messageShare(message: Message): MessageShareInfo | null {
+    return parseShare(message?.body);
+  }
+
+  isSparkShareMsg(share: MessageShareInfo): boolean {
+    return isSparkShare(share);
+  }
+
+  isVideoShareMsg(share: MessageShareInfo): boolean {
+    return isVideoShare(share);
+  }
+
+  shareHeadlineFor(share: MessageShareInfo): string | null {
+    return shareHeadline(share);
+  }
+
+  sharePreviewLabelFor(share: MessageShareInfo): string {
+    return sharePreviewLabel(share);
+  }
+
+  sharePoster(share: MessageShareInfo): string | null {
+    const poster = String(share.posterUrl || '').trim();
+    if (poster && !this.looksLikeVideoUrl(poster)) return poster;
+    const media = String(share.mediaUrl || '').trim();
+    if (!media) return null;
+    const yt =
+      media.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|shorts\/))([A-Za-z0-9_-]{6,})/) ||
+      media.match(/[?&]v=([A-Za-z0-9_-]{6,})/);
+    if (yt?.[1]) return `https://i.ytimg.com/vi/${yt[1]}/hqdefault.jpg`;
+    if (!this.looksLikeVideoUrl(media)) return media;
+    return null;
+  }
+
+  openMessageShare(share: MessageShareInfo): void {
+    if (!share?.postId) return;
+    if (isSparkShare(share)) {
+      void this.router.navigate(['/sparks'], {
+        queryParams: { post: share.postId },
+        state: {
+          seedPost: {
+            id: share.postId,
+            title: share.title,
+            body: share.bodyText || '',
+            media_url: share.mediaUrl,
+            thumb_url: share.posterUrl,
+            media_type: share.mediaType || 'reel',
+            author_id: share.authorId || '',
+            author: share.authorName
+              ? { user_id: share.authorId || '', display_name: share.authorName }
+              : null,
+          },
+        },
+      });
+      return;
+    }
+    if (share.kind === 'hub' || (isVideoShare(share) && !isSparkShare(share))) {
+      void this.router.navigate(['/hubs', 'watch', share.postId], {
+        state: {
+          seedPost: {
+            id: share.postId,
+            title: share.title,
+            body: share.bodyText || '',
+            media_url: share.mediaUrl,
+            thumb_url: share.posterUrl,
+            media_type: share.mediaType || 'video',
+            author_id: share.authorId || '',
+          },
+        },
+      });
+      return;
+    }
+    void this.router.navigate(['/post', share.postId]);
+  }
+
+  private looksLikeVideoUrl(raw: string): boolean {
+    const lower = String(raw || '').trim().toLowerCase();
+    if (!lower || lower.startsWith('{')) return false;
+    return /\.(mp4|webm|mov|m4v|m3u8)(\?|$)/i.test(lower) || lower.includes('/video.');
+  }
+
+  toggleInboxMenu(convo: Conversation, event?: Event): void {
+    event?.stopPropagation();
+    this.inboxMenuId = this.inboxMenuId === convo.id ? null : convo.id;
+    this.forceUi();
+  }
+
+  closeInboxMenu(): void {
+    this.inboxMenuId = null;
+    this.forceUi();
+  }
+
+  toggleMessageMenu(message: Message, event?: Event): void {
+    event?.stopPropagation();
+    this.messageMenuId = this.messageMenuId === message.id ? null : message.id;
+    this.forceUi();
+  }
+
+  closeMessageMenu(): void {
+    this.messageMenuId = null;
+    this.forceUi();
   }
 
   /** Bubble body with `**bold**` rendered (HTML-escaped first). */
@@ -4013,6 +4379,12 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
     const last = convo.last_message;
     if (!last) return 'Start a conversation';
     const body = String(last.body || '').trim();
+    const share = parseShare(body);
+    if (share) {
+      const label = sharePreviewLabel(share);
+      return share.note ? stripInlineBold(share.note) : label;
+    }
+    if (isShareBody(body)) return 'Shared a post';
     const reaction = this.parseReaction(body);
     if (reaction) return 'Liked a message';
     const callLog = this.parseCallLog(body);

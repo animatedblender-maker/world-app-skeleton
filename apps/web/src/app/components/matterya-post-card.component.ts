@@ -133,9 +133,33 @@ import { VideoPlayerComponent } from './video-player.component';
             loading="lazy"
             decoding="async"
             (load)="onPhotoLoad($event)"
-            (click)="openPost()"
+            (click)="openPhotoLightbox(); $event.stopPropagation()"
           />
         </ng-template>
+      </div>
+
+      <!-- iOS MatteryaPhotoLightbox — image tap expands; does not open legacy /post. -->
+      <div
+        class="photo-lightbox"
+        *ngIf="lightboxUrl"
+        (click)="closePhotoLightbox()"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Photo"
+      >
+        <button
+          type="button"
+          class="photo-lightbox-close"
+          (click)="closePhotoLightbox(); $event.stopPropagation()"
+          aria-label="Close"
+        >
+          ×
+        </button>
+        <img
+          [src]="lightboxUrl"
+          alt=""
+          (click)="$event.stopPropagation()"
+        />
       </div>
 
       <!-- One caption: body when present; headline only when body empty (never both). -->
@@ -650,6 +674,37 @@ import { VideoPlayerComponent } from './video-player.component';
         background: var(--m-divider, #e2ded8);
         margin: 4px 0 12px;
       }
+      .photo-lightbox {
+        position: fixed;
+        inset: 0;
+        z-index: 12000;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background: rgba(12, 10, 9, 0.92);
+        cursor: zoom-out;
+      }
+      .photo-lightbox img {
+        max-width: min(960px, 100%);
+        max-height: min(92dvh, 100%);
+        object-fit: contain;
+        border-radius: 8px;
+        cursor: default;
+      }
+      .photo-lightbox-close {
+        position: absolute;
+        top: max(12px, env(safe-area-inset-top));
+        right: max(12px, env(safe-area-inset-right));
+        width: 40px;
+        height: 40px;
+        border: 0;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.12);
+        color: #fff;
+        font-size: 28px;
+        line-height: 1;
+        cursor: pointer;
+      }
     `,
   ],
 })
@@ -670,6 +725,8 @@ export class MatteryaPostCardComponent implements OnChanges {
   saved = false;
   /** iOS expandsCommentsInline — stay on the feed card */
   commentsExpanded = false;
+  /** iOS MatteryaPhotoLightbox */
+  lightboxUrl: string | null = null;
   /**
    * Facebook photo frame height (px).
    * natural height at full card width, capped to min(520, width×5/4) — portrait max 4:5.
@@ -956,6 +1013,26 @@ export class MatteryaPostCardComponent implements OnChanges {
     }
     // Request feed focus so parent mounts the player for this card.
     this.requestPlay.emit(this.post);
+  }
+
+  openPhotoLightbox(): void {
+    const url = this.mediaSrc || this.poster;
+    if (!url) return;
+    this.lightboxUrl = url;
+    try {
+      this.cdr.detectChanges();
+    } catch {
+      // destroyed
+    }
+  }
+
+  closePhotoLightbox(): void {
+    this.lightboxUrl = null;
+    try {
+      this.cdr.detectChanges();
+    } catch {
+      // destroyed
+    }
   }
 
   async toggleLike(): Promise<void> {
