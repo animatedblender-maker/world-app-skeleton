@@ -105,14 +105,6 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
           </div>
         </header>
 
-        <div class="progress-rail" *ngIf="videoPosts.length > 1" aria-hidden="true">
-          <span
-            class="progress-seg"
-            *ngFor="let post of progressWindow; let i = index"
-            [class.active]="i === activeIndex % progressWindow.length"
-          ></span>
-        </div>
-
         <div class="reels-feed" #feed (scroll)="onFeedScroll($event)">
           <div class="reels-state" *ngIf="loading">Loading {{ copy.sparks.toLowerCase() }}…</div>
           <div class="reels-state error" *ngIf="!loading && error">{{ error }}</div>
@@ -458,30 +450,6 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         font-weight: 600;
         box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18);
         white-space: nowrap;
-      }
-      .progress-rail {
-        position: absolute;
-        top: calc(env(safe-area-inset-top) + 56px);
-        left: 16px;
-        right: 16px;
-        z-index: 7;
-        display: flex;
-        gap: 3px;
-        pointer-events: none;
-      }
-      .progress-seg {
-        flex: 1 1 0;
-        height: 2.5px;
-        border-radius: 999px;
-        background: rgba(255, 255, 255, 0.28);
-        max-width: 18px;
-        transition: background 0.18s ease, max-width 0.18s ease;
-      }
-      .progress-seg.active {
-        /* iOS Theme.reelsAccent = accentBright */
-        background: var(--m-accent-bright, #f6f3ef);
-        max-width: 18px;
-        flex: 0 0 18px;
       }
       .reels-feed {
         position: relative;
@@ -1050,11 +1018,6 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
           padding-left: 12px;
           padding-right: 12px;
         }
-        .progress-rail {
-          top: 56px;
-          left: 16px;
-          right: 16px;
-        }
         .keep-toast {
           top: 56px;
         }
@@ -1209,10 +1172,6 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     } catch {
       // destroyed
     }
-  }
-
-  get progressWindow(): CountryPost[] {
-    return this.videoPosts.slice(0, Math.min(this.videoPosts.length, 12));
   }
 
   ngOnInit(): void {

@@ -1003,8 +1003,9 @@ export class HubsPageComponent implements OnInit {
         }
       }
 
+      // Warm cache first (iOS). Force-refresh only when empty so we don't re-hit GraphQL.
       this.allVideos = await this.catalog.loadCatalog({
-        forceRefresh: true,
+        forceRefresh: this.catalog.currentCatalog.length === 0,
         followingIDs: [...this.followingIds],
         viewerCountry: this.homeCountry,
       });
@@ -1070,7 +1071,12 @@ export class HubsPageComponent implements OnInit {
     const continueSeed = history.length
       ? history
       : this.catalog.continueWatchingFeed(this.allVideos, railN * 2);
-    this.heroPost = continueSeed[0] ?? ranked[0] ?? this.allVideos.find((p) => this.catalog.isLongForm(p)) ?? null;
+    // Billboard = MIND For you head (iOS), not stale local watch history.
+    this.heroPost =
+      ranked[0] ??
+      continueSeed[0] ??
+      this.allVideos.find((p) => this.catalog.isLongForm(p)) ??
+      null;
 
     const claimedIds = new Set<string>();
     const claimedMedia = new Set<string>();

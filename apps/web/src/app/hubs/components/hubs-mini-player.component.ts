@@ -494,9 +494,12 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
     return !!this.state.post && !this.state.expanded;
   }
 
-  /** Keep <video> in DOM while hubs session is active (watch or mini) to reduce collapse remount flicker. */
+  /**
+   * Mount mini <video> only while the dock is visible.
+   * Keeping it alive on /hubs/watch doubles decode with the main player and freezes the tab.
+   */
   get mounted(): boolean {
-    return !!this.state.post;
+    return this.show;
   }
 
   get title(): string {

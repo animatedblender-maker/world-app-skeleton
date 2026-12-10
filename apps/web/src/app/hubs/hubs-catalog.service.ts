@@ -162,51 +162,47 @@ export class HubsCatalogService {
     followingIDs?: string[];
     viewerCountry?: string | null;
   }): Promise<CountryPost[]> {
-    // MIND hubs_for_you first — same surface as iOS Hubs For You.
+    // iOS SlugShelfStore: GET /v1/hubs/for-you is the Hubs spine — never GraphQL recentPosts.
     let mindPage: CountryPost[] = [];
     try {
       const page = await this.surface.fetchHubsForYou(48, null, {
         session: this.mindSession,
       });
       if (page?.items?.length) {
-        mindPage = page.items.filter((p) => this.isPlayEligible(p));
+        mindPage = page.items.filter((p) => this.isPlayEligible(p) && this.isLongForm(p));
         this.mindForYouIds = mindPage.map((p) => p.id);
         this.mindForYouCursor = page.nextCursor;
         this.mindModelVersion = page.modelVersion;
         if (page.session) this.mindSession = page.session;
       }
     } catch {
-      // fall through to network / seed
+      // fall through
     }
 
-    // Seed catalog only when Archive is enabled (see HubsSeedService.ARCHIVE_CONTENT_ENABLED).
+    // Seed catalog only when Archive is enabled.
     const [seedSparks, seedLong] = await Promise.all([
       this.seed.sparkSeedVideos().catch(() => [] as CountryPost[]),
       this.seed.longFormVideos(8).catch(() => [] as CountryPost[]),
     ]);
 
-    let networkReels: CountryPost[] = [];
-    let networkLong: CountryPost[] = [];
-    try {
-      // Recent network posts only (seed catalog covers offline hubs when Archive is on).
-      // Fat first page so Netflix rails can approach the product floor of ~15/row.
-      const recent = await this.posts.listRecent(120).catch(() => [] as CountryPost[]);
-      const networkVideos = (recent || [])
-        .filter((p: CountryPost) => this.isPlayEligible(p))
-        .filter((p: CountryPost) => this.allowArchiveMedia(p));
-      networkReels = networkVideos.filter((p: CountryPost) => this.isReel(p));
-      networkLong = networkVideos.filter((p: CountryPost) => !this.isReel(p));
-    } catch {
-      // network optional — seed-only when Archive is on
+    // Only if MIND is empty: small GraphQL fallback (never dilute a live MIND spine).
+    let networkFallback: CountryPost[] = [];
+    if (!mindPage.length) {
+      try {
+        const recent = await this.posts.listRecent(36).catch(() => [] as CountryPost[]);
+        networkFallback = (recent || [])
+          .filter((p: CountryPost) => this.isLongForm(p))
+          .filter((p: CountryPost) => this.allowArchiveMedia(p));
+      } catch {
+        // optional
+      }
     }
 
-    // Ranked MIND head first, then network / seed fillers (deduped).
     const merged = this.dedupeById([
       ...mindPage,
-      ...networkReels,
-      ...networkLong,
-      ...seedSparks,
+      ...networkFallback,
       ...seedLong,
+      ...seedSparks,
     ]);
 
     this.catalog = this.applyLocalEngagement(merged);
@@ -282,8 +278,8 @@ export class HubsCatalogService {
       this.catalog[idx] = next;
       return;
     }
+    // Prepend only — never rebuild channels here (that freezes the tab on large catalogs).
     this.catalog = [next, ...this.catalog];
-    this.channels = this.buildChannels(this.catalog);
   }
 
   /**
@@ -726,7 +722,12 @@ export class HubsCatalogService {
 
   displayBody(post: CountryPost): string {
     let body = String(post.body || '');
-    body = body.replace(/__spark__\|/g, '').replace(/__story__\|[^\n]*/g, '').trim();
+    body = body
+      .replace(/__spark__\|/g, '')
+      .replace(/__story__\|[^\n]*/g, '')
+      .replace(/__hub_origin__\|[^\n]*/gi, '')
+      .replace(/__hub__\|[^\n]*/gi, '')
+      .trim();
     return rebrandCompetitorNames(body);
   }
 
