@@ -126,6 +126,16 @@ export class NotificationsUiService {
     ) {
       // Stay generic: post detail works from any screen (no globe detour).
       void this.router.navigate(['/post', notif.entity_id]);
+      return;
+    }
+    // Fallback so the row never feels dead.
+    const actor = notif.actor?.username?.trim() || notif.actor_id;
+    if (actor) {
+      void this.router.navigate(['/user', actor]);
+      return;
+    }
+    if (notif.entity_id) {
+      void this.router.navigate(['/post', notif.entity_id]);
     }
   }
 

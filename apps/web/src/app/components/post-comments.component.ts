@@ -14,7 +14,7 @@ import { AuthService } from '../core/services/auth.service';
 import { PostsService } from '../core/services/posts.service';
 import { ProfileService } from '../core/services/profile.service';
 import { resolveAvatarUrl } from '../core/utils/media-url.util';
-import { rebrandCompetitorNames } from '../core/utils/content-sanitize';
+import { displayText } from '../core/utils/content-sanitize';
 import { HubsCatalogService } from '../hubs/hubs-catalog.service';
 import { HubsEngagementService } from '../hubs/hubs-engagement.service';
 
@@ -446,7 +446,7 @@ export class PostCommentsComponent implements OnChanges {
   }
 
   displayBody(c: PostComment): string {
-    return rebrandCompetitorNames(c.body || '');
+    return displayText(c.body);
   }
 
   initialsOf(c: PostComment): string {

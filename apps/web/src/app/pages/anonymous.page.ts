@@ -2568,7 +2568,11 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
   }
 
   openNotifications(): void {
-    this.notificationsUi.open();
+    // Bell badge is Masquerade DM/alerts unread — open Masquerade inbox, not social notifications.
+    if (this.view.kind !== 'shell') {
+      this.view = { kind: 'shell' };
+    }
+    this.setShellTab('inbox');
   }
 
   goProfileSetup(): void {
