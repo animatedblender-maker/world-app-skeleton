@@ -29,7 +29,7 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
 
 const SPARKS_VIEWED_KEY = 'matterya.sparks.viewed.v1';
 import { CountryPost, PostComment } from '../core/models/post.model';
-import { displayText } from '../core/utils/content-sanitize';
+import { displayText, isAdultPost } from '../core/utils/content-sanitize';
 import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util';
 
 /** iOS FeedFeedbackStore — suppress Not interested / Hide across Sparks session. */
@@ -1624,7 +1624,9 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
 
   async sharePost(post: CountryPost): Promise<void> {
     const url = `${window.location.origin}/post/${post.id}`;
-    const title = post.title || this.captionFor(post) || 'Matterya Spark';
+    const title =
+      displayText(post.title) || this.captionFor(post) || 'Matterya Spark';
+    const bodyText = displayText(post.body) || null;
     try {
       sessionStorage.setItem(
         'matterya.share.draft',
@@ -1632,7 +1634,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
           postId: post.id,
           kind: 'reel',
           title,
-          bodyText: post.body || null,
+          bodyText,
           authorName: post.author?.display_name || post.author?.username || null,
           authorId: post.author_id || post.author?.user_id || null,
           mediaUrl: post.media_url || null,
@@ -1906,6 +1908,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         (p) =>
           !!this.reelMediaSrc(p) &&
           this.passesFeedback(p) &&
+          !isAdultPost(p) &&
           !this.viewedPostIds.has(p.id)
       );
       // Preserve order; hard-drop viewed (iOS GlobalSparks — no silent recycle).
@@ -1973,7 +1976,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       if (!post?.id || seen.has(post.id)) continue;
       // iOS GlobalSparks: hard-drop viewed except the opened head (no silent recycle).
       if (this.viewedPostIds.has(post.id) && post.id !== keepHead) continue;
-      if (!this.passesFeedback(post)) continue;
+      if (!this.passesFeedback(post) || isAdultPost(post)) continue;
       const src = this.playback.resolvedSrc(post) || this.rawVideoUrl(post);
       if (!src) continue;
       this.resolvedSrc.set(post.id, src);
@@ -2040,7 +2043,9 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     const seedPosts = Array.isArray(state.seedPosts) ? state.seedPosts : [];
     const videos = seedPosts.filter(
       (post) =>
-        (!!this.rawVideoUrl(post) || !!post.media_url) && this.passesFeedback(post)
+        (!!this.rawVideoUrl(post) || !!post.media_url) &&
+        this.passesFeedback(post) &&
+        !isAdultPost(post)
     );
     if (!videos.length) return false;
     // Keep first seed (opened clip) first; stable unwatched order (no Fisher–Yates on MIND/seed).

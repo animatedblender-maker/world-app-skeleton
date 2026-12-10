@@ -25,7 +25,10 @@ import { resolveAvatarUrl } from '../core/utils/media-url.util';
 
       <section class="people-body">
         <div class="people-state" *ngIf="loading && !people.length">Loading people…</div>
-        <div class="people-state error" *ngIf="error && !people.length">{{ error }}</div>
+        <div class="people-state error" *ngIf="error && !people.length">
+          <div>{{ error }}</div>
+          <button type="button" class="people-retry" (click)="retryPeople()">Try again</button>
+        </div>
         <div class="people-state" *ngIf="!loading && !error && !people.length">
           No people yet. Check back soon for new members.
         </div>
@@ -134,6 +137,20 @@ import { resolveAvatarUrl } from '../core/utils/media-url.util';
       }
       .people-state.error {
         color: var(--m-danger, #ea000b);
+        display: grid;
+        gap: 12px;
+        justify-items: center;
+      }
+      .people-retry {
+        border: 0.5px solid var(--m-border, #ddd8d1);
+        border-radius: 999px;
+        background: var(--m-matte, #f6f3ef);
+        color: var(--m-ink, #2c2825);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 650;
+        padding: 8px 14px;
+        cursor: pointer;
       }
       .people-list {
         display: flex;
@@ -341,6 +358,10 @@ export class PeoplePageComponent implements OnInit, OnDestroy {
       this.followBusyMap.delete(key);
       this.paint();
     }
+  }
+
+  retryPeople(): void {
+    void this.loadPeople(true);
   }
 
   async loadMore(): Promise<void> {

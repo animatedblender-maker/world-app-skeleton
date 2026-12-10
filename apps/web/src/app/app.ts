@@ -266,7 +266,7 @@ export class AppComponent {
   private updateRouteFlags(url: string): void {
     this.isMessagesRoute = url.startsWith('/messages');
     this.isProfileRoute = url.startsWith('/me') || url.startsWith('/user');
-    this.isReelsRoute = url.startsWith('/reels');
+    this.isReelsRoute = url.startsWith('/reels') || url.startsWith('/sparks');
     let parsed: URL | null = null;
     try {
       parsed = new URL(url, window.location.origin);

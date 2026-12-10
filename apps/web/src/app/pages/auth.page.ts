@@ -282,6 +282,25 @@ export class AuthPageComponent {
     }
   }
 
+  /** Returning users missing birthdate/name land on setup — don’t flash Feed first. */
+  private async navigateAfterAuth(): Promise<void> {
+    try {
+      const { meProfile } = await Promise.race([
+        this.profiles.meProfile(),
+        new Promise<{ meProfile: null }>((resolve) =>
+          setTimeout(() => resolve({ meProfile: null }), 3500)
+        ),
+      ]);
+      if (meProfile && !this.profiles.isComplete(meProfile)) {
+        await this.router.navigateByUrl('/profile-setup');
+        return;
+      }
+    } catch {
+      // Guard will still catch incomplete profiles on next navigation.
+    }
+    await this.router.navigateByUrl('/feed');
+  }
+
   clearMsgs(): void {
     this.errorMsg = '';
     this.accountExists = false;
@@ -407,7 +426,7 @@ export class AuthPageComponent {
       if (this.tab === 'login') {
         await this.auth.login(email, pass);
         await this.reactivateIfNeeded();
-        await this.router.navigateByUrl('/feed');
+        await this.navigateAfterAuth();
         return;
       }
 
@@ -429,7 +448,7 @@ export class AuthPageComponent {
         return;
       }
 
-      await this.router.navigateByUrl('/feed');
+      await this.navigateAfterAuth();
     } catch (e: any) {
       const msg = this.normalizeError(e);
 

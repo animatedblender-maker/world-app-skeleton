@@ -413,6 +413,14 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
                               <button
                                 type="button"
                                 role="menuitem"
+                                *ngIf="copyableMessageText(message)"
+                                (click)="copyMessage(message); closeMessageMenu()"
+                              >
+                                Copy
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
                                 *ngIf="message.sender_id === meId"
                                 (click)="startEditMessage(message); closeMessageMenu()"
                               >
@@ -453,6 +461,32 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
               *ngIf="hubsMiniDocked"
               aria-hidden="true"
             ></div>
+
+            <!-- iOS ConversationView pendingRequest banner — Accept / Delete before primary inbox. -->
+            <div class="request-banner" *ngIf="activeConversation && isActiveRequest">
+              <div class="request-banner-title">Message request</div>
+              <div class="request-banner-copy">
+                Accept to move this chat into your primary inbox, or delete the request.
+              </div>
+              <div class="request-banner-actions">
+                <button
+                  type="button"
+                  class="request-banner-btn ghost"
+                  [disabled]="requestBusyId === activeConversation.id"
+                  (click)="declineRequest(activeConversation)"
+                >
+                  Delete
+                </button>
+                <button
+                  type="button"
+                  class="request-banner-btn"
+                  [disabled]="requestBusyId === activeConversation.id"
+                  (click)="acceptRequest(activeConversation)"
+                >
+                  {{ requestBusyId === activeConversation.id ? '…' : 'Accept' }}
+                </button>
+              </div>
+            </div>
 
             <!-- iOS composerBar: photo + field + paperplane circle -->
             <form
@@ -1507,6 +1541,46 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
       .message-media app-video-player ::ng-deep .video-shell{ max-height:240px; }
       .message-media app-video-player ::ng-deep video{ max-height:240px; }
     }
+    .request-banner{
+      flex:0 0 auto;
+      padding:12px 14px;
+      border-top:0.5px solid var(--m-divider, #e2ded8);
+      background: var(--m-matte, #f6f3ef);
+      display:grid;
+      gap:8px;
+    }
+    .request-banner-title{
+      font-size:13px;
+      font-weight:700;
+      color:var(--m-ink, #2c2825);
+    }
+    .request-banner-copy{
+      font-size:12px;
+      line-height:1.4;
+      color:var(--m-ink-muted, #948b82);
+    }
+    .request-banner-actions{
+      display:flex;
+      gap:10px;
+      flex-wrap:wrap;
+    }
+    .request-banner-btn{
+      border:0;
+      border-radius:999px;
+      padding:8px 14px;
+      font:inherit;
+      font-size:13px;
+      font-weight:650;
+      cursor:pointer;
+      background:var(--m-ink, #2c2825);
+      color:var(--m-paper, #f8f6f2);
+    }
+    .request-banner-btn.ghost{
+      background:transparent;
+      color:var(--m-ink, #2c2825);
+      border:0.5px solid var(--m-border, #ddd8d1);
+    }
+    .request-banner-btn:disabled{ opacity:0.55; cursor:not-allowed; }
     /* iOS: reserved band for GlobalHubPlaybackLayer mini above composer (56px Android bar). */
     .hubs-dock-hole{
       flex-shrink:0;
@@ -2471,6 +2545,16 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
     void this.loadConversations();
   }
 
+  /** iOS ConversationView.pendingRequest — Requests tab or pending request_status. */
+  get isActiveRequest(): boolean {
+    const convo = this.activeConversation;
+    if (!convo) return false;
+    if (this.inboxFolder === 'requests') return true;
+    if (convo.is_request === true) return true;
+    const status = String(convo.request_status || '').toLowerCase();
+    return status === 'pending' || status === 'request' || status === 'incoming';
+  }
+
   async acceptRequest(convo: Conversation): Promise<void> {
     if (!convo?.id || this.requestBusyId) return;
     this.requestBusyId = convo.id;
@@ -2485,6 +2569,7 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
       this.enterThreadView();
       await this.loadConversations(accepted.id);
       void this.loadMessages(accepted.id, false);
+      void this.flushPendingShareIfReady();
     } catch (e: any) {
       this.conversationError = e?.message ?? String(e);
     } finally {
@@ -3749,6 +3834,8 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
   private async flushPendingShareIfReady(): Promise<void> {
     if (!this.pendingShare || !this.activeConversationId || !this.meId) return;
     if (this.messageBusy) return;
+    // Never auto-send shares into an unaccepted message request.
+    if (this.isActiveRequest) return;
 
     const draft = this.pendingShare;
     this.pendingShare = null;
@@ -4818,6 +4905,24 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
 
   isEditing(message: Message): boolean {
     return !!message && this.editingMessageId === message.id;
+  }
+
+  copyableMessageText(message: Message): string {
+    if (!message || this.isPendingMessage(message) || this.isCallLogMessage(message)) return '';
+    if (this.isReactionMessage(message) || this.messageShare(message)) return '';
+    return String(this.messageText(message) || '').trim();
+  }
+
+  async copyMessage(message: Message): Promise<void> {
+    const text = this.copyableMessageText(message);
+    if (!text || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      this.showInboxFeedback('Copied');
+    } catch {
+      this.messageError = 'Could not copy message.';
+      this.forceUi();
+    }
   }
 
   startEditMessage(message: Message): void {

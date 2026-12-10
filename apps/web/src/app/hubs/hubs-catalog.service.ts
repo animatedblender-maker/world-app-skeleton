@@ -4,7 +4,7 @@ import { EngagementBatchService } from '../core/services/engagement-batch.servic
 import { PostsService } from '../core/services/posts.service';
 import { RemoteConfigService } from '../core/services/remote-config.service';
 import { SurfacePageService } from '../core/services/surface-page.service';
-import { displayText } from '../core/utils/content-sanitize';
+import { displayText, isAdultPost } from '../core/utils/content-sanitize';
 import { resolveMediaUrl } from '../core/utils/media-url.util';
 import { HubsSeedService } from './hubs-seed.service';
 
@@ -142,6 +142,8 @@ export class HubsCatalogService {
   isPlayEligible(post: CountryPost | null | undefined): boolean {
     if (!post) return false;
     if (this.posts.isMoment(post)) return false;
+    // Match Home feed — never surface adult / sensitive rows on Hubs shelves.
+    if (isAdultPost(post)) return false;
     return this.hasVideo(post);
   }
 

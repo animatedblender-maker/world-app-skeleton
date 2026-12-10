@@ -2276,7 +2276,7 @@ export class HubsWatchPageComponent implements OnInit, OnDestroy {
           postId: p.id,
           kind,
           title,
-          bodyText: p.body || null,
+          bodyText: displayText(p.body) || null,
           authorName: p.author?.display_name || p.author?.username || null,
           authorId: p.author_id || p.author?.user_id || null,
           mediaUrl,
