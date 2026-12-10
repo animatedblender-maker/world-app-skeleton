@@ -265,7 +265,6 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
 
             <ng-template #emptyThread>
               <div class="thread-empty">
-                <div class="thread-empty-icon" aria-hidden="true">💬</div>
                 <div class="thread-empty-title">Your messages</div>
                 <div class="thread-empty-sub">Select a conversation to start chatting.</div>
               </div>
@@ -1214,7 +1213,6 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
       color:var(--m-ink-muted, #948b82);
       min-height:0;
     }
-    .thread-empty-icon{ font-size:42px; line-height:1; margin-bottom:10px; opacity:0.65; }
     .thread-empty-title{
       font-family:var(--m-serif, Georgia, serif);
       font-size:22px;
