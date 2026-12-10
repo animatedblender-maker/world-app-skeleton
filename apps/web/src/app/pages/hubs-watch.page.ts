@@ -327,7 +327,7 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           </div>
         </div>
 
-        <aside class="secondary" (scroll)="onRelatedScroll($event)">
+        <aside class="secondary">
           <section class="related">
             <div class="section-title">More on Hubs</div>
             <div class="related-empty" *ngIf="!related.length">No more videos right now.</div>
@@ -611,7 +611,7 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           --watch-pad-y: 24px;
           --watch-sticky-top: 0px;
           --watch-side: 402px;
-          /* Height cap only — width fills remaining space after rail + related */
+          /* Width fills the column; height soft-capped like YouTube theater */
           --watch-player-max-h: min(78vh, 810px);
           --watch-title: 20px;
           --watch-body: 14px;
@@ -641,23 +641,21 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
           width: 100%;
           max-width: none;
           margin: 0;
-          /* Flex pack — player + related hug the left rail (YouTube/Dailymotion). */
-          display: flex;
-          flex-wrap: wrap;
-          justify-content: flex-start;
-          align-items: flex-start;
-          gap: var(--watch-gap);
+          /* Full-bleed YouTube grid: player grows, related pinned to the right edge. */
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) var(--watch-side);
+          column-gap: var(--watch-gap);
+          row-gap: var(--watch-gap);
+          align-items: start;
           padding: var(--watch-pad-y) var(--watch-pad-x) 0;
           box-sizing: border-box;
         }
         .primary {
           display: block;
-          flex: 1 1 640px;
-          min-width: min(100%, 480px);
-          /* Cap primary to the 16:9 height budget so the stage never letterboxes wide. */
-          max-width: min(100%, calc(var(--watch-player-max-h) * 16 / 9));
+          min-width: 0;
+          width: 100%;
+          max-width: none;
           min-height: 0;
-          width: auto;
           height: auto;
           max-height: none;
           background: transparent;
@@ -715,21 +713,25 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
         }
         .secondary {
           display: block;
-          flex: 0 0 var(--watch-side);
           width: var(--watch-side);
           min-width: var(--watch-side);
           max-width: var(--watch-side);
           min-height: 240px;
           height: auto;
-          position: sticky;
-          top: var(--watch-sticky-top);
-          max-height: calc(100dvh - var(--watch-sticky-top));
-          overflow: auto;
+          /* No inner scroller — page scroll owns related (YouTube/Dailymotion). */
+          position: static;
+          max-height: none;
+          overflow: visible;
           padding: 0 0 24px;
-          overscroll-behavior: contain;
           align-self: start;
           border-left: none;
           background: transparent;
+          scrollbar-width: none;
+        }
+        .secondary::-webkit-scrollbar {
+          display: none;
+          width: 0;
+          height: 0;
         }
         .related {
           display: flex !important;
@@ -878,7 +880,7 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
       @media (min-width: 1600px) {
         :host {
           --watch-gap: 24px;
-          --watch-pad-x: 32px;
+          --watch-pad-x: 24px;
           --watch-side: 402px;
           --watch-player-max-h: min(84vh, 960px);
           --watch-title: 22px;
@@ -2007,11 +2009,13 @@ export class HubsWatchPageComponent implements OnInit, OnDestroy {
     return c.id;
   }
 
-  onRelatedScroll(ev: Event): void {
-    const el = ev.target as HTMLElement | null;
-    if (!el || this.relatedLoading || !this.post) return;
-    if (el.scrollTop + el.clientHeight < el.scrollHeight - 160) return;
-    this.appendRelatedPage();
+  /** Related has no inner scroller — top up when the page nears the bottom. */
+  @HostListener('window:scroll')
+  onWindowScrollRelated(): void {
+    if (this.relatedLoading || !this.post || !this.related.length) return;
+    const doc = document.documentElement;
+    const remaining = doc.scrollHeight - (window.scrollY + window.innerHeight);
+    if (remaining < 900) this.appendRelatedPage();
   }
 
   private resetRelatedFeed(post: CountryPost, catalog: CountryPost[]): void {
