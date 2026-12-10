@@ -83,24 +83,38 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
   `,
   styles: [
     `
+      /*
+       * Floating mini = bottom-right 16:9 PiP (~¼ screen width).
+       * Messages thread keeps the thin dock-in-chat strip above the composer.
+       */
       .mini-wrap {
         position: fixed;
-        left: 0;
-        right: 0;
-        bottom: calc(var(--tabs-safe, 49px) + 8px);
+        left: auto;
+        right: max(12px, env(safe-area-inset-right, 0px));
+        bottom: calc(var(--tabs-safe, 49px) + 12px);
         z-index: 130;
-        width: 100%;
-        padding: 0 var(--m-page-padding, 16px);
+        width: min(78vw, 340px);
+        max-width: calc(100vw - 24px);
+        padding: 0;
         pointer-events: none;
         box-sizing: border-box;
       }
       /* iOS/Android: when a conversation is open, dock into the hole above the composer (tabs hidden). */
       .mini-wrap.dock-in-chat {
+        left: 0;
+        right: 0;
+        width: 100%;
+        max-width: none;
         bottom: var(--chat-composer-safe, calc(64px + env(safe-area-inset-bottom, 0px)));
         padding: 0;
         z-index: 8;
       }
       .mini-wrap.dock-in-chat .mini {
+        display: flex;
+        align-items: center;
+        flex-direction: row;
+        aspect-ratio: auto;
+        width: 100%;
         max-width: none;
         margin: 0;
         border-radius: 0;
@@ -113,22 +127,32 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
         border-right: 0;
         border-bottom: 0;
         background: var(--m-surface, #fefdfb);
+        overflow: visible;
       }
       .mini-wrap.dock-in-chat .thumb-btn {
+        position: relative;
+        inset: auto;
         width: 72px;
         height: 40px;
         border-radius: 6px;
         box-shadow: none;
       }
       .mini-wrap.dock-in-chat .side {
+        position: static;
+        inset: auto;
+        padding: 0;
+        background: transparent;
         gap: 0;
         justify-content: center;
+        flex: 1;
+        min-width: 0;
       }
       .mini-wrap.dock-in-chat .title {
         font-size: 13px;
         font-weight: 650;
         -webkit-line-clamp: 1;
         line-height: 1.25;
+        color: var(--m-ink, #2c2825);
       }
       .mini-wrap.dock-in-chat .sub {
         display: none;
@@ -158,30 +182,33 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
       }
       .mini {
         pointer-events: auto;
-        display: flex;
-        align-items: center;
-        gap: 14px;
-        padding: 12px;
-        border-radius: 18px;
-        background: var(--m-surface, #fefdfb);
-        border: 0.5px solid var(--m-border, #ddd8d1);
-        box-shadow: 0 12px 28px rgba(44, 40, 37, 0.16);
+        position: relative;
+        display: block;
         width: 100%;
-        max-width: min(100%, 520px);
-        margin: 0 auto;
+        margin: 0;
+        padding: 0;
+        border-radius: 14px;
+        overflow: hidden;
+        aspect-ratio: 16 / 9;
+        background: #171412;
+        border: 0.5px solid rgba(44, 40, 37, 0.35);
+        box-shadow:
+          0 10px 28px rgba(12, 10, 9, 0.28),
+          0 2px 8px rgba(12, 10, 9, 0.18);
       }
       .thumb-btn {
-        width: 200px;
-        height: 112px;
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
         flex-shrink: 0;
         border: 0;
         padding: 0;
-        border-radius: 12px;
+        border-radius: 0;
         overflow: hidden;
-        background: var(--m-ink, #2c2825);
-        position: relative;
+        background: #171412;
         cursor: pointer;
-        box-shadow: 0 3px 8px rgba(44, 40, 37, 0.16);
+        box-shadow: none;
       }
       .thumb-btn .film,
       .thumb-btn .poster-floor {
@@ -204,24 +231,33 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
       .expand-badge {
         position: absolute;
         right: 8px;
-        bottom: 8px;
-        z-index: 3;
-        width: 26px;
-        height: 26px;
+        top: 8px;
+        bottom: auto;
+        z-index: 5;
+        width: 28px;
+        height: 28px;
         border-radius: 999px;
-        background: rgba(0, 0, 0, 0.5);
+        background: rgba(0, 0, 0, 0.55);
         color: rgba(255, 255, 255, 0.95);
         font-size: 12px;
         display: grid;
         place-items: center;
         pointer-events: none;
       }
+      /* Chrome over the film (PiP). */
       .side {
-        flex: 1;
-        min-width: 0;
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 4;
         display: flex;
         flex-direction: column;
-        gap: 12px;
+        gap: 8px;
+        padding: 28px 10px 10px;
+        background: linear-gradient(to top, rgba(12, 10, 9, 0.82) 0%, rgba(12, 10, 9, 0.35) 55%, transparent 100%);
+        min-width: 0;
+        box-sizing: border-box;
       }
       .meta {
         border: 0;
@@ -233,19 +269,19 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
         width: 100%;
       }
       .title {
-        font-size: 15px;
+        font-size: 13px;
         font-weight: 650;
-        color: var(--m-ink, #2c2825);
+        color: #faf7f2;
         line-height: 1.3;
         display: -webkit-box;
-        -webkit-line-clamp: 2;
+        -webkit-line-clamp: 1;
         -webkit-box-orient: vertical;
         overflow: hidden;
       }
       .sub {
-        margin-top: 4px;
-        font-size: 13px;
-        color: var(--m-ink-muted, #948b82);
+        margin-top: 2px;
+        font-size: 11px;
+        color: rgba(250, 247, 242, 0.72);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -253,108 +289,73 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
       .controls {
         display: flex;
         align-items: center;
-        gap: 12px;
+        gap: 8px;
       }
       .flex {
         flex: 1;
       }
       .circle {
-        width: 40px;
-        height: 40px;
+        width: 34px;
+        height: 34px;
         border-radius: 999px;
         border: 0;
         cursor: pointer;
         display: grid;
         place-items: center;
-        font-size: 13px;
+        font-size: 12px;
         font-weight: 700;
-        /* iOS mini chrome: matte glyph on ink disc (dark-video accents OK) */
         color: var(--m-matte, #f6f3ef);
-        background: color-mix(in srgb, var(--m-ink, #2c2825) 55%, transparent);
+        background: rgba(44, 40, 37, 0.55);
       }
       .circle.play {
-        background: color-mix(in srgb, var(--m-ink, #2c2825) 72%, transparent);
+        background: rgba(44, 40, 37, 0.72);
         color: var(--m-matte, #f6f3ef);
-        box-shadow: 0 2px 4px rgba(44, 40, 37, 0.18);
+        box-shadow: 0 2px 4px rgba(12, 10, 9, 0.25);
       }
       .circle.close {
-        width: 36px;
-        height: 36px;
+        width: 32px;
+        height: 32px;
         color: var(--m-matte, #f6f3ef);
         font-size: 12px;
       }
-      @media (max-width: 520px) {
-        .thumb-btn {
-          width: 148px;
-          height: 84px;
-        }
-        .circle {
-          width: 36px;
-          height: 36px;
-        }
-      }
       @media (min-width: 700px) {
         .mini-wrap:not(.dock-in-chat) {
+          width: min(42vw, 420px);
+          right: max(16px, env(safe-area-inset-right, 0px));
           bottom: calc(var(--tabs-safe, 0px) + 16px);
-          padding: 0 20px;
-        }
-        .mini-wrap:not(.dock-in-chat) .mini {
-          max-width: min(720px, calc(100% - 0px));
-          padding: 14px 16px;
-          gap: 18px;
-          border-radius: 20px;
-        }
-        .mini-wrap:not(.dock-in-chat) .thumb-btn {
-          width: 280px;
-          height: 158px;
-          border-radius: 14px;
         }
         .mini-wrap:not(.dock-in-chat) .title {
-          font-size: 17px;
-        }
-        .mini-wrap:not(.dock-in-chat) .sub {
           font-size: 14px;
         }
         .mini-wrap:not(.dock-in-chat) .circle {
-          width: 46px;
-          height: 46px;
-          font-size: 14px;
-        }
-        .mini-wrap:not(.dock-in-chat) .circle.close {
-          width: 42px;
-          height: 42px;
+          width: 36px;
+          height: 36px;
+          font-size: 13px;
         }
       }
       @media (min-width: 900px) {
+        /* Bottom-right quarter of the desktop canvas (clear of left rail). */
         .mini-wrap:not(.dock-in-chat) {
-          left: var(--m-sidebar-w, 200px);
-          right: 0;
-          width: auto;
+          width: min(36vw, 480px);
+          right: max(24px, env(safe-area-inset-right, 0px));
           bottom: 24px;
-          padding: 0 28px;
         }
         .mini-wrap:not(.dock-in-chat) .mini {
-          max-width: min(820px, 52vw);
-          margin-left: auto;
-          margin-right: 0;
-          padding: 16px 18px;
-          gap: 20px;
+          border-radius: 16px;
         }
-        .mini-wrap:not(.dock-in-chat) .thumb-btn {
-          width: 340px;
-          height: 191px;
+        .mini-wrap:not(.dock-in-chat) .side {
+          padding: 32px 12px 12px;
         }
         .mini-wrap:not(.dock-in-chat) .title {
-          font-size: 18px;
-          -webkit-line-clamp: 2;
-        }
-        .mini-wrap:not(.dock-in-chat) .sub {
           font-size: 14px;
         }
+        .mini-wrap:not(.dock-in-chat) .sub {
+          font-size: 12px;
+        }
         .mini-wrap:not(.dock-in-chat) .circle {
-          width: 48px;
-          height: 48px;
-          font-size: 15px;
+          width: 38px;
+          height: 38px;
+          font-size: 13px;
         }
         .mini-wrap:not(.dock-in-chat) .expand-badge {
           width: 30px;
@@ -369,15 +370,8 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
         }
       }
       @media (min-width: 1280px) {
-        .mini-wrap:not(.dock-in-chat) .mini {
-          max-width: min(920px, 48vw);
-        }
-        .mini-wrap:not(.dock-in-chat) .thumb-btn {
-          width: 400px;
-          height: 225px;
-        }
-        .mini-wrap:not(.dock-in-chat) .title {
-          font-size: 19px;
+        .mini-wrap:not(.dock-in-chat) {
+          width: min(32vw, 520px);
         }
       }
     `,
