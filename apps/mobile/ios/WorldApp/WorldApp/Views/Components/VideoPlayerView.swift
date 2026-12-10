@@ -234,30 +234,42 @@ struct VideoPlayerView: View {
                 await loadLightPathTranscriptIfNeeded()
             }
             .task(id: "\(postID ?? url.absoluteString)-warm-claim") {
-                // Pool-first: claim/adopt as soon as the warm slot exists (ready or loading).
-                // Do not cold-install here — that raced a second AVPlayer (XPC black).
+                // Focus: adopt/claim ASAP. Peek: only when first frame ready (paused film
+                // before enter). Do not cold-install — dual AVPlayer → XPC black.
                 guard let postID else { return }
                 guard preloadsWhenInactive || feedInstantFilm || liveGate.isActive else { return }
-                // Focus: 16ms poll (~instant adopt). Peek: 40ms (save MainActor).
-                let focus = liveGate.isActive || feedInstantFilm
-                let spins = focus ? 180 : 120
-                let nap: UInt64 = focus ? 16_000_000 : 40_000_000
+                let focus = liveGate.isActive
+                let spins = focus ? 180 : 150
+                let nap: UInt64 = focus ? 16_000_000 : 32_000_000
                 for _ in 0..<spins {
                     if player != nil { return }
-                    if SparkWarmPool.shared.isReadyAtStart(postID: postID)
-                        || SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
-                        if focus {
+                    if focus {
+                        if SparkWarmPool.shared.isReadyAtStart(postID: postID)
+                            || SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
                             SparkWarmPool.shared.boostWarmPriority(postID: postID)
+                            await ensurePlayer(forceRebuild: false)
+                            if player != nil { return }
+                        } else if FeedVideoFocus.shared.allowsFeedAVWarm || !sharesFeedMute {
+                            SparkWarmPool.shared.warmSingle(
+                                postID: postID,
+                                url: url,
+                                deep: true,
+                                prioritize: true
+                            )
                         }
+                    } else if SparkWarmPool.shared.isReadyAtStart(postID: postID) {
+                        // Peek: paused first frame before the card enters.
                         await ensurePlayer(forceRebuild: false)
                         if player != nil { return }
                     } else if FeedVideoFocus.shared.allowsFeedAVWarm || !sharesFeedMute {
-                        SparkWarmPool.shared.warmSingle(
-                            postID: postID,
-                            url: url,
-                            deep: true,
-                            prioritize: focus
-                        )
+                        if !SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
+                            SparkWarmPool.shared.warmSingle(
+                                postID: postID,
+                                url: url,
+                                deep: true,
+                                prioritize: false
+                            )
+                        }
                     }
                     try? await Task.sleep(nanoseconds: nap)
                 }
@@ -1275,11 +1287,12 @@ struct VideoPlayerView: View {
                 }
             }
             if !installedClaim {
-                // Peek / inactive: pool-only. Never markInUse + cold while warm is
-                // in-flight (that spawned a second AVPlayer → PlayerRemoteXPC black).
+                // Peek / inactive: mount ONLY when first frame is ready (paused at t≈0).
+                // Adopting in-flight stole tip's Bunny pipe → every adopt ready=false.
                 if !liveGate.isActive, preloadsWhenInactive {
                     if let postID {
-                        if let claimed = SparkWarmPool.shared.claimReadyOrAdopt(postID: postID) {
+                        if SparkWarmPool.shared.isReadyAtStart(postID: postID),
+                           let claimed = SparkWarmPool.shared.claim(postID: postID) {
                             installClaimedPlayer(claimed)
                             return
                         }
@@ -1292,7 +1305,7 @@ struct VideoPlayerView: View {
                             )
                         }
                     }
-                    // warm-claim task installs when the pool hits readyToPlay.
+                    // warm-claim poll mounts the paused first frame when ready.
                     return
                 }
                 // Focus miss: ONE player only. warmSingle + cold install = PlayerRemoteXPC black.

@@ -205,16 +205,15 @@ enum RecommendationClient {
                 return
             }
             recordWarmSuccess(ids: Array(fresh))
+            // Bunny-only: NEVER fire parallel URLSession Range GETs on media.matterya.com —
+            // that stampeded cellular QUIC (-1001) and left every Feed adopt ready=false.
+            // FeedMediaPlane / SparkWarmPool owns tip+next AV warm for Hubs+Sparks on Feed.
+            if MediaURLResolver.bunnyOnlyNoR2Backup {
+                return
+            }
             for row in items {
                 guard let play = row["url"] as? String, let playURL = URL(string: play) else { continue }
                 let postID = row["id"] as? String
-                Task.detached(priority: .utility) {
-                    var head = URLRequest(url: playURL)
-                    head.httpMethod = "GET"
-                    head.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
-                    head.timeoutInterval = 2.5
-                    _ = try? await URLSession.shared.data(for: head)
-                }
                 if ArchiveVideoPlayback.isArchiveURL(playURL) {
                     ArchiveVideoPlayback.warmResolve(playURL)
                 }

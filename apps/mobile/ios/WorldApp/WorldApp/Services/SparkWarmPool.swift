@@ -40,10 +40,10 @@ final class SparkWarmPool {
         /// Feed matches Sparks ahead window — same instant-land feel on scroll.
         static var playerAheadFeed: Int { playerAheadSparks }
         static var playerAheadSparks: Int {
-            // Instagram ~3-player pool feel — deep ahead + 6 concurrent was XPC thrash/black.
-            if isConstrained { return 3 }
-            if isMid { return 4 }
-            return 5
+            // Tip + next 2 first-frame ready before enter (Hubs/Sparks on Feed).
+            if isConstrained { return 2 }
+            if isMid { return 2 }
+            return 3
         }
         static var playerAheadHubs: Int {
             if coldOpen { return 2 }
@@ -60,21 +60,21 @@ final class SparkWarmPool {
             if coldOpen || isConstrained { return 2 }
             return playerAheadHubs
         }
-        /// Focus + ahead (parked + claimed). Cap hard — 12–14 slots → PlayerRemoteXPC black.
+        /// Current + next 2 + prev. More slots → jetsam signal 9 + XPC thrash.
         static var maxSlots: Int {
-            if coldOpen { return 4 }
-            if isConstrained { return 5 }
-            if isMid { return 6 }
-            return 7
+            if coldOpen { return 3 }
+            if isConstrained { return 3 }
+            if isMid { return 4 }
+            return 4
         }
         /// Bidirectional keep — previous reel stays claimable for instant reverse swipe.
-        static var playerBehind: Int { isConstrained ? 1 : 1 }
-        /// Tip + next only in parallel. 5–6 concurrent opened dual XPC pipes under finger.
+        static var playerBehind: Int { 1 }
+        /// Serial-ish: tip finishes readyToPlay before next steals Bunny QUIC.
+        /// Concurrent 2–3 on cellular timed out every Range (-1001) + ready=false.
         static var maxConcurrentWarms: Int {
-            if coldOpen { return 2 }
-            if isConstrained { return 2 }
-            if isMid { return 3 }
-            return 3
+            if coldOpen { return 1 }
+            if isConstrained { return 1 }
+            return 2
         }
         // First-frame only — tiny buffer + ultra-low peak so readyToPlay lands in one Range RTT.
         // Deepen on claim/play (see deepenForwardBufferIfNeeded).
@@ -83,8 +83,8 @@ final class SparkWarmPool {
         /// Warm first-frame ladder (AV upshifts after play). High Mbps was the multi-second wait.
         static var peakBitRateDeep: Double { isConstrained ? 450_000 : 700_000 }
         static var peakBitRateLight: Double { isConstrained ? 350_000 : 500_000 }
-        /// Mid-fling destination band — LazyVStack skips cells; warm ahead of tip.
-        static var flingAhead: Int { isConstrained ? 3 : 5 }
+        /// Mid-fling destination — keep tight so tip+next stay first-frame ready.
+        static var flingAhead: Int { isConstrained ? 2 : 3 }
     }
 
     /// How aggressively to warm the Sparks sliding window.
@@ -1278,69 +1278,67 @@ final class SparkWarmPool {
             parkedAt: Date(),
             r2ResourceLoader: retainedLoader
         )
-        // Fire-and-forget fill so maxConcurrentWarms frees for the next neighbor.
-        // Bunny-only: never /v1/playback on soft timeout or hard fail (Feed/Sparks/
-        // Hubs/Masquerade). Soft timeout leaves the slot loading; hard fail evicts.
+        // Await first-frame fill WHILE holding the concurrent warm slot.
+        // Fire-and-forget freed the slot early → N AVPlayers raced Bunny QUIC,
+        // every adopt stayed ready=false, tip waited until enter-frame.
+        // Tip finishes paused at t≈0; then next warm starts (Instagram ahead).
         let deep = deepPreroll
-        let src = sourceURL
+        let src = playURL
         let allowLegacyR2 = allowPlaybackRetry && !MediaURLResolver.bunnyOnlyNoR2Backup
-        Task { @MainActor in
-            let ok: Bool
-            if deep {
-                ok = await self.silentBufferFill(postID: postID, player: player)
-            } else {
-                ok = await self.lightReady(postID: postID, player: player)
-            }
-            if ok {
-                BunnyHotPathGate.shared.markOK(url: src)
-                return
-            }
-
-            let itemFailed =
-                player.status == .failed || player.currentItem?.status == .failed
-            // Soft timeout: leave the slot — Bunny may still become readyToPlay.
-            guard itemFailed else { return }
-
-            // Bunny-only: drop the dead slot + gate Feed so unsynced LongForm is skipped
-            // (no white forever, no REST stampede, no R2 host swap).
-            if MediaURLResolver.bunnyOnlyNoR2Backup {
-                BunnyHotPathGate.shared.markMissing(url: src, postID: postID)
-                if let bunny = MediaURLResolver.bunnyCDNURL(rewriting: src) {
-                    BunnyHotPathGate.shared.markMissing(url: bunny, postID: postID)
-                }
-                self.evict(postID)
-                return
-            }
-
-            let canRetryHost = MediaURLResolver.looksLikeR2HostedURL(src)
-                || MediaURLResolver.looksLikeBunnyCDNURL(src)
-            let isFocus = FeedVideoFocus.shared.matchesPostID(postID)
-            guard allowLegacyR2, canRetryHost, isFocus else {
-                self.evict(postID)
-                return
-            }
-
-            await R2PlaybackResolver.shared.invalidate(postID: postID)
-            guard let live = await R2PlaybackResolver.shared.playURL(
-                postID: postID,
-                fallback: nil,
-                priority: .focus
-            ),
-                  !MediaURLResolver.isBlockedR2PublicURL(live),
-                  live.absoluteString != src.absoluteString
-            else {
-                self.evict(postID)
-                return
-            }
-            self.evict(postID)
-            await self.warm(
-                postID: postID,
-                sourceURL: live,
-                deepPreroll: deep,
-                allowPlaybackRetry: false,
-                prioritize: true
-            )
+        let ok: Bool
+        if deep {
+            ok = await silentBufferFill(postID: postID, player: player)
+        } else {
+            ok = await lightReady(postID: postID, player: player)
         }
+        if ok {
+            BunnyHotPathGate.shared.markOK(url: src)
+            return
+        }
+
+        let itemFailed =
+            player.status == .failed || player.currentItem?.status == .failed
+        // Soft timeout: leave the slot loading; next neighbor may still warm.
+        guard itemFailed else { return }
+
+        // Bunny-only: drop the dead slot + gate Feed so unsynced LongForm is skipped.
+        if MediaURLResolver.bunnyOnlyNoR2Backup {
+            BunnyHotPathGate.shared.markMissing(url: src, postID: postID)
+            if let bunny = MediaURLResolver.bunnyCDNURL(rewriting: src) {
+                BunnyHotPathGate.shared.markMissing(url: bunny, postID: postID)
+            }
+            evict(postID)
+            return
+        }
+
+        let canRetryHost = MediaURLResolver.looksLikeR2HostedURL(src)
+            || MediaURLResolver.looksLikeBunnyCDNURL(src)
+        let isFocus = FeedVideoFocus.shared.matchesPostID(postID)
+        guard allowLegacyR2, canRetryHost, isFocus else {
+            evict(postID)
+            return
+        }
+
+        await R2PlaybackResolver.shared.invalidate(postID: postID)
+        guard let live = await R2PlaybackResolver.shared.playURL(
+            postID: postID,
+            fallback: nil,
+            priority: .focus
+        ),
+              !MediaURLResolver.isBlockedR2PublicURL(live),
+              live.absoluteString != src.absoluteString
+        else {
+            evict(postID)
+            return
+        }
+        evict(postID)
+        await warm(
+            postID: postID,
+            sourceURL: live,
+            deepPreroll: deep,
+            allowPlaybackRetry: false,
+            prioritize: true
+        )
     }
 
     /// Outer bulk ring — asset loads + seek 0, no full preroll (saves CPU for deep neighbors).
