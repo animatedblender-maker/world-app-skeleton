@@ -989,7 +989,8 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
       }
 
       /*
-       * Desktop Sparks: phone 9:16 stage centered on dark void.
+       * Desktop Sparks ≈ YouTube Shorts desktop:
+       * height-first 9:16 phone stage (near-full viewport), centered on dark void.
        * Chrome / progress overlay the stage; comments become a side pane.
        */
       @media (min-width: 900px) {
@@ -1000,34 +1001,41 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
           display: flex;
           align-items: center;
           justify-content: center;
-          gap: 20px;
-          padding: 16px 24px;
+          gap: 24px;
+          padding: 16px 28px;
           box-sizing: border-box;
           background:
-            radial-gradient(900px 480px at 50% 20%, rgba(44, 40, 37, 0.22), transparent 55%),
+            radial-gradient(1100px 560px at 50% 18%, rgba(44, 40, 37, 0.28), transparent 58%),
             #0a0908;
         }
         .spark-stage {
-          width: var(--spark-stage-w, min(420px, 38vw));
-          height: min(100dvh - 32px, calc(var(--spark-stage-w, min(420px, 38vw)) * 16 / 9));
-          max-height: calc(100dvh - 32px);
+          /*
+           * YouTube Shorts desktop: fill most of the viewport height,
+           * keep true 9:16, cap width so ultrawide stays phone-shaped.
+           */
+          --_cap-w: var(--spark-stage-w, 520px);
+          --_want-h: var(--spark-stage-h, min(calc(100dvh - 40px), 92dvh));
+          height: min(var(--_want-h), calc(var(--_cap-w) * 16 / 9), calc(100dvh - 32px));
+          width: auto;
+          aspect-ratio: 9 / 16;
+          max-width: var(--_cap-w);
           flex: 0 0 auto;
-          border-radius: 20px;
+          border-radius: 18px;
           overflow: hidden;
           box-shadow:
-            0 0 0 1px rgba(255, 255, 255, 0.08),
-            0 24px 64px rgba(0, 0, 0, 0.55);
+            0 0 0 1px rgba(255, 255, 255, 0.1),
+            0 28px 72px rgba(0, 0, 0, 0.6);
           z-index: 1;
         }
         .reels-chrome {
           padding-top: 14px;
-          padding-left: 10px;
-          padding-right: 10px;
+          padding-left: 12px;
+          padding-right: 12px;
         }
         .progress-rail {
           top: 56px;
-          left: 14px;
-          right: 14px;
+          left: 16px;
+          right: 16px;
         }
         .keep-toast {
           top: 56px;
@@ -1042,26 +1050,29 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
           border-radius: 0;
         }
         .action-chip {
-          min-height: 34px;
-          padding: 7px 6px;
-          font-size: 11px;
+          min-height: 36px;
+          padding: 8px 8px;
+          font-size: 12px;
           gap: 4px;
         }
         .chip-icon {
-          width: 15px;
-          height: 15px;
+          width: 16px;
+          height: 16px;
         }
         .author-avatar {
-          width: 36px;
-          height: 36px;
+          width: 40px;
+          height: 40px;
         }
         .comments-backdrop {
           position: relative;
           inset: auto;
-          flex: 0 0 min(400px, 32vw);
-          width: min(400px, 32vw);
-          height: min(100dvh - 32px, calc(var(--spark-stage-w, min(420px, 38vw)) * 16 / 9));
-          max-height: calc(100dvh - 32px);
+          flex: 0 0 min(420px, 34vw);
+          width: min(420px, 34vw);
+          height: min(
+            var(--spark-stage-h, min(calc(100dvh - 40px), 92dvh)),
+            calc(var(--spark-stage-w, 520px) * 16 / 9),
+            calc(100dvh - 32px)
+          );
           background: transparent;
           align-items: stretch;
           justify-content: stretch;
@@ -1072,15 +1083,21 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
           width: 100%;
           max-height: none;
           height: 100%;
-          border-radius: 20px;
+          border-radius: 18px;
           border: 1px solid rgba(255, 255, 255, 0.1);
-          box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+          box-shadow: 0 28px 72px rgba(0, 0, 0, 0.5);
         }
       }
       @media (min-width: 1280px) {
         .comments-backdrop {
-          flex-basis: min(420px, 30vw);
-          width: min(420px, 30vw);
+          flex-basis: min(440px, 30vw);
+          width: min(440px, 30vw);
+        }
+      }
+      @media (min-width: 1600px) {
+        .comments-backdrop {
+          flex-basis: min(480px, 28vw);
+          width: min(480px, 28vw);
         }
       }
     `,
