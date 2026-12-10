@@ -482,8 +482,12 @@ export class HubsChannelPageComponent implements OnInit {
       });
       return;
     }
-    this.playback.start(this.engagement.applyLikeState(p), true);
-    void this.router.navigate(['/hubs', 'watch', p.id]);
+    const post = this.engagement.applyLikeState(p);
+    this.catalog.rememberPost(post);
+    this.playback.start(post, true);
+    void this.router.navigate(['/hubs', 'watch', p.id], {
+      state: { post, seedPost: post },
+    });
   }
 
   async toggleFollow(): Promise<void> {

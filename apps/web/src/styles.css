@@ -189,7 +189,7 @@ body::before{
     --m-avatar-md: 56px;
     --m-avatar-lg: 120px;
     --m-avatar-xl: 150px;
-    --m-feed-card-gap: 16px;
+    --m-feed-card-gap: 10px;
     --m-icon-btn: 40px;
     /* Sparks desktop overlay: tall phone stage, fills most of the viewport */
     --spark-stage-h: min(calc(100dvh - 20px), 96dvh);
@@ -353,10 +353,10 @@ body::before{
     padding-bottom: 48px;
   }
   .m-social-layout {
-    padding: 20px var(--m-page-padding) 56px;
+    padding: 12px var(--m-page-padding) 40px;
     /* Show companion rail earlier so desktop ≥900 feels like a real social app */
     grid-template-columns: minmax(0, var(--m-feed-col-px)) minmax(240px, var(--m-right-rail-w));
-    gap: 20px;
+    gap: 16px;
     justify-content: center;
     max-width: calc(var(--m-feed-col-px) + var(--m-right-rail-w) + 64px);
   }
@@ -365,7 +365,7 @@ body::before{
   }
   .m-social-aside {
     display: grid;
-    gap: 14px;
+    gap: 10px;
     position: sticky;
     top: 72px;
     align-self: start;
@@ -373,9 +373,9 @@ body::before{
 }
 @media (min-width: 1280px) {
   .m-social-layout {
-    gap: 28px;
+    gap: 20px;
     max-width: calc(var(--m-feed-col-px) + var(--m-right-rail-w) + 80px);
-    padding: 24px var(--m-page-padding) 64px;
+    padding: 14px var(--m-page-padding) 48px;
   }
 }
 

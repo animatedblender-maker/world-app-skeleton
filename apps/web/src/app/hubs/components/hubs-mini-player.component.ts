@@ -522,8 +522,11 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
   expand(): void {
     if (!this.state.post) return;
     this.persistPosition(true);
+    this.catalog.rememberPost(this.state.post);
     this.playback.expand();
-    void this.router.navigate(['/hubs', 'watch', this.state.post.id]);
+    void this.router.navigate(['/hubs', 'watch', this.state.post.id], {
+      state: { post: this.state.post, seedPost: this.state.post },
+    });
   }
 
   togglePlay(): void {

@@ -269,15 +269,44 @@ export class HubsCatalogService {
   }
 
   findPost(id: string): CountryPost | null {
+    if (!id) return null;
     return this.catalog.find((p) => p.id === id) ?? null;
   }
 
-  async resolvePost(id: string): Promise<CountryPost | null> {
+  /** Keep a clicked/opened post in the in-memory catalog for instant watch open. */
+  rememberPost(post: CountryPost | null | undefined): void {
+    if (!post?.id) return;
+    const next = this.applyLocalEngagement([post])[0];
+    const idx = this.catalog.findIndex((p) => p.id === next.id);
+    if (idx >= 0) {
+      this.catalog[idx] = next;
+      return;
+    }
+    this.catalog = [next, ...this.catalog];
+    this.channels = this.buildChannels(this.catalog);
+  }
+
+  /**
+   * Resolve a watch target. Prefer local catalog/seed; remote GraphQL is capped so
+   * deep links never sit on "Loading video…" for the full client timeout.
+   */
+  async resolvePost(
+    id: string,
+    opts?: { timeoutMs?: number }
+  ): Promise<CountryPost | null> {
+    if (!id) return null;
     const local = this.findPost(id) || (await this.seed.postById(id));
     if (local) return this.applyLocalEngagement([local])[0];
+    const timeoutMs = Math.max(800, opts?.timeoutMs ?? 3500);
     try {
-      const remote = await this.posts.getPostById(id);
-      if (remote && this.isPlayEligible(remote)) return remote;
+      const remote = await Promise.race([
+        this.posts.getPostById(id),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
+      ]);
+      if (remote && this.isPlayEligible(remote)) {
+        this.rememberPost(remote);
+        return remote;
+      }
     } catch {
       // ignore
     }

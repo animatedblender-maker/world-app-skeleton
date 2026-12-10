@@ -1614,6 +1614,36 @@ export class HubsWatchPageComponent implements OnInit, OnDestroy {
     }
   }
 
+  /** Seed from navigation / continuous player — avoids waiting on remote resolve. */
+  private takeSeedPost(id: string): CountryPost | null {
+    const match = (p: CountryPost | null | undefined): CountryPost | null => {
+      if (!p?.id) return null;
+      if (p.id === id) return p;
+      if (String(p.external_ref_type || '').toLowerCase() === 'hub') {
+        const ref = String(p.external_ref_id || '').trim();
+        if (ref && ref === id) return p;
+      }
+      return null;
+    };
+
+    try {
+      const st = (typeof history !== 'undefined' ? history.state : null) || {};
+      const direct = match(st['post'] as CountryPost) || match(st['seedPost'] as CountryPost);
+      if (direct) return direct;
+      const seeds = st['seedPosts'];
+      if (Array.isArray(seeds)) {
+        for (const row of seeds) {
+          const hit = match(row as CountryPost);
+          if (hit) return hit;
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    return match(this.playback.post) || this.catalog.findPost(id);
+  }
+
   private async load(id: string | null): Promise<void> {
     if (!id) {
       this.error = 'Missing video';
@@ -1631,17 +1661,23 @@ export class HubsWatchPageComponent implements OnInit, OnDestroy {
         : this.catalog.loadCatalog().catch(() => this.catalog.currentCatalog);
 
     try {
-      // Prefer in-memory catalog hit; fall back to seed/network resolve only.
-      let post =
-        this.catalog.findPost(id) ||
-        (await this.catalog.resolvePost(id));
+      // Prefer navigation / playback / catalog seed; remote resolve is a last resort.
+      let post = this.takeSeedPost(id);
+      if (post) {
+        this.catalog.rememberPost(post);
+      } else {
+        post = await this.catalog.resolvePost(id, { timeoutMs: 3500 });
+      }
       if (seq !== this.loadSeq) return;
 
       if (!post) {
-        // Last chance after catalog finishes (deep link race).
-        await catalogPromise;
+        // Deep-link race: wait briefly for catalog, then one short resolve.
+        await Promise.race([
+          catalogPromise,
+          new Promise<void>((r) => setTimeout(r, 2500)),
+        ]);
         if (seq !== this.loadSeq) return;
-        post = await this.catalog.resolvePost(id);
+        post = this.takeSeedPost(id) || (await this.catalog.resolvePost(id, { timeoutMs: 2500 }));
         if (seq !== this.loadSeq) return;
       }
       if (!post) {
@@ -1975,7 +2011,11 @@ export class HubsWatchPageComponent implements OnInit, OnDestroy {
       return;
     }
     // Same HubsWatchPageComponent instance — paramMap → load(); video player updates src in place.
-    void this.router.navigate(['/hubs', 'watch', r.id]);
+    this.catalog.rememberPost(r);
+    this.playback.start(r, true);
+    void this.router.navigate(['/hubs', 'watch', r.id], {
+      state: { post: r, seedPost: r },
+    });
   }
 
   /** iOS-like up-next: when the current long-form ends, play the first related item. */

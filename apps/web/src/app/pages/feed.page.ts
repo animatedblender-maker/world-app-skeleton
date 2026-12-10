@@ -225,7 +225,7 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
         display: flex;
         flex-direction: column;
         gap: 0;
-        padding: 0 0 24px;
+        padding: 0 0 16px;
       }
       .feed-state {
         padding: 48px 24px;
@@ -243,9 +243,9 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
       }
       .composer-card {
         display: grid;
-        gap: 10px;
-        padding: 14px 16px;
-        margin: 0 0 4px;
+        gap: 8px;
+        padding: 12px 14px;
+        margin: 0 0 2px;
         background: var(--m-surface, #fefdfb);
         border: 1px solid var(--m-border, #ddd8d1);
         border-radius: var(--m-card-radius, 12px);
@@ -472,24 +472,24 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
         }
         .feed-body {
           padding: 0;
-          gap: var(--m-feed-card-gap, 16px);
+          gap: var(--m-feed-card-gap, 10px);
         }
         .composer-card {
           margin: 0;
         }
         .continue-strip,
         app-sparks-strip {
-          margin-bottom: 4px;
+          margin-bottom: 2px;
           background: var(--m-surface, #fefdfb);
           border: 1px solid var(--m-border, #ddd8d1);
           border-radius: var(--m-card-radius, 12px);
-          padding: 12px 14px 14px;
+          padding: 10px 12px 12px;
           box-shadow: 0 10px 28px rgba(44, 40, 37, 0.06);
         }
       }
 
       .continue-strip {
-        padding: 4px 0 18px;
+        padding: 2px 0 10px;
       }
       .continue-head {
         display: flex;
@@ -1131,9 +1131,11 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
 
   openContinue(post: CountryPost): void {
     if (!post?.id) return;
+    this.catalog.rememberPost(post);
     this.catalog.recordWatch(post.id);
+    this.hubsPlayback.start(post, true);
     void this.router.navigate(['/hubs/watch', post.id], {
-      state: { post, seedPosts: this.continueWatching },
+      state: { post, seedPost: post, seedPosts: this.continueWatching },
     });
   }
 

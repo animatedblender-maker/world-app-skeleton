@@ -21,6 +21,7 @@ import {
   rebrandCompetitorNames,
 } from '../core/utils/content-sanitize';
 import { HubsCatalogService } from '../hubs/hubs-catalog.service';
+import { HubsPlaybackService } from '../hubs/hubs-playback.service';
 import { PostCommentsComponent } from './post-comments.component';
 import { VideoPlayerComponent } from './video-player.component';
 
@@ -255,7 +256,7 @@ import { VideoPlayerComponent } from './video-player.component';
       .card {
         background: var(--m-canvas, #f8f6f2);
         border-bottom: 0.5px solid var(--m-divider, #e2ded8);
-        padding-bottom: 10px;
+        padding-bottom: 8px;
         color: var(--m-ink, #2c2825);
       }
       .card:not(.edge) {
@@ -263,7 +264,7 @@ import { VideoPlayerComponent } from './video-player.component';
         border: 1px solid var(--m-border, #ddd8d1);
         border-radius: var(--m-card-radius, 12px);
         /* Full width of feed column; vertical gap from --m-feed-card-gap on desktop */
-        margin: 0 0 16px;
+        margin: 0 0 10px;
         overflow: hidden;
         box-shadow: 0 6px 20px rgba(44, 40, 37, 0.07);
       }
@@ -683,6 +684,7 @@ export class MatteryaPostCardComponent implements OnChanges {
   constructor(
     private posts: PostsService,
     private catalog: HubsCatalogService,
+    private hubsPlayback: HubsPlaybackService,
     private frame0: Frame0PosterService,
     private cdr: ChangeDetectorRef,
     private router: Router,
@@ -903,7 +905,17 @@ export class MatteryaPostCardComponent implements OnChanges {
 
   openHubs(ev: Event): void {
     ev.stopPropagation();
-    void this.router.navigate(['/hubs', 'watch', this.hubsWatchId()]);
+    this.openHubsWatch();
+  }
+
+  private openHubsWatch(): void {
+    const id = this.hubsWatchId();
+    if (!id) return;
+    this.catalog.rememberPost(this.post);
+    this.hubsPlayback.start(this.post, true);
+    void this.router.navigate(['/hubs', 'watch', id], {
+      state: { post: this.post, seedPost: this.post },
+    });
   }
 
   /** Prefer app icon; fall back to site logo if the imageset asset 404s. */
@@ -920,7 +932,7 @@ export class MatteryaPostCardComponent implements OnChanges {
 
   onVideoTap(): void {
     if (this.posts.isSpark(this.post)) this.openPost();
-    else if (this.isLongFormHub) void this.router.navigate(['/hubs', 'watch', this.hubsWatchId()]);
+    else if (this.isLongFormHub) this.openHubsWatch();
   }
 
   onPosterTap(): void {
@@ -929,7 +941,7 @@ export class MatteryaPostCardComponent implements OnChanges {
       return;
     }
     if (this.isLongFormHub) {
-      void this.router.navigate(['/hubs', 'watch', this.hubsWatchId()]);
+      this.openHubsWatch();
       return;
     }
     // Request feed focus so parent mounts the player for this card.
