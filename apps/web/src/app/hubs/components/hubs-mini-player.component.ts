@@ -84,7 +84,7 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
   styles: [
     `
       /*
-       * Floating mini = bottom-right 16:9 PiP (~¼ screen width).
+       * Floating mini = bottom-right 16:9 PiP (large corner card).
        * Messages thread keeps the thin dock-in-chat strip above the composer.
        */
       .mini-wrap {
@@ -93,7 +93,7 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
         right: max(12px, env(safe-area-inset-right, 0px));
         bottom: calc(var(--tabs-safe, 49px) + 12px);
         z-index: 130;
-        width: min(78vw, 340px);
+        width: min(88vw, 420px);
         max-width: calc(100vw - 24px);
         padding: 0;
         pointer-events: none;
@@ -320,23 +320,23 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
       }
       @media (min-width: 700px) {
         .mini-wrap:not(.dock-in-chat) {
-          width: min(42vw, 420px);
+          width: min(52vw, 560px);
           right: max(16px, env(safe-area-inset-right, 0px));
           bottom: calc(var(--tabs-safe, 0px) + 16px);
         }
         .mini-wrap:not(.dock-in-chat) .title {
-          font-size: 14px;
+          font-size: 15px;
         }
         .mini-wrap:not(.dock-in-chat) .circle {
-          width: 36px;
-          height: 36px;
-          font-size: 13px;
+          width: 40px;
+          height: 40px;
+          font-size: 14px;
         }
       }
       @media (min-width: 900px) {
-        /* Bottom-right quarter of the desktop canvas (clear of left rail). */
+        /* Large bottom-right PiP — ~half content width, clear of left rail. */
         .mini-wrap:not(.dock-in-chat) {
-          width: min(36vw, 480px);
+          width: min(48vw, 720px);
           right: max(24px, env(safe-area-inset-right, 0px));
           bottom: 24px;
         }
@@ -344,23 +344,24 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
           border-radius: 16px;
         }
         .mini-wrap:not(.dock-in-chat) .side {
-          padding: 32px 12px 12px;
+          padding: 36px 14px 14px;
         }
         .mini-wrap:not(.dock-in-chat) .title {
-          font-size: 14px;
+          font-size: 15px;
+          -webkit-line-clamp: 2;
         }
         .mini-wrap:not(.dock-in-chat) .sub {
-          font-size: 12px;
+          font-size: 13px;
         }
         .mini-wrap:not(.dock-in-chat) .circle {
-          width: 38px;
-          height: 38px;
-          font-size: 13px;
+          width: 42px;
+          height: 42px;
+          font-size: 14px;
         }
         .mini-wrap:not(.dock-in-chat) .expand-badge {
-          width: 30px;
-          height: 30px;
-          font-size: 13px;
+          width: 32px;
+          height: 32px;
+          font-size: 14px;
         }
         /* Desktop messages: list (320) + thread — dock only over the thread column. */
         .mini-wrap.dock-in-chat {
@@ -371,7 +372,12 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
       }
       @media (min-width: 1280px) {
         .mini-wrap:not(.dock-in-chat) {
-          width: min(32vw, 520px);
+          width: min(44vw, 800px);
+        }
+      }
+      @media (min-width: 1600px) {
+        .mini-wrap:not(.dock-in-chat) {
+          width: min(40vw, 880px);
         }
       }
     `,
