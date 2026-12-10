@@ -98,7 +98,7 @@ body::before{
   --app-bg-feed: var(--m-paper);
   --app-bg-dark: #05070b;
 
-  /* Mobile tokens (Theme.swift) */
+  /* Mobile tokens (Theme.swift + social touch targets) */
   --m-page-padding: 16px;
   --m-feed-gutter: 14px;
   --m-feed-text-inset: 16px;
@@ -106,10 +106,14 @@ body::before{
   --m-card-radius: 12px;
   --m-control-radius: 8px;
   --m-sidebar-w: 0px;
+  --m-right-rail-w: 0px;
   --m-content-max: 100%;
   --m-content-max-wide: 100%;
   --m-content-max-xl: 100%;
   --m-feed-col: 100%;
+  /* Fixed social columns (px) — used by Feed / Profile / Search shells */
+  --m-feed-col-px: 100%;
+  --m-messages-list-w: 100%;
   --m-hubs-cols: 1;
   --m-text-xs: 11px;
   --m-text-sm: 13px;
@@ -119,11 +123,17 @@ body::before{
   --m-text-xl: 22px;
   --m-text-display: 28px;
   --m-control-h: 44px;
-  --m-avatar-sm: 36px;
+  --m-avatar-xs: 32px;
+  --m-avatar-sm: 40px;
   --m-avatar-md: 48px;
-  --m-avatar-lg: 78px;
+  --m-avatar-lg: 86px;
+  --m-avatar-xl: 150px;
+  --m-feed-card-gap: 0px;
+  --m-icon-btn: 44px;
   --tabs-height: 50px; /* iOS Theme.tabBarHeight */
   --tabs-safe: calc(var(--tabs-height) + env(safe-area-inset-bottom, 0px));
+  /* Sparks phone stage (desktop overrides below) */
+  --spark-stage-w: 100%;
 }
 
 /*
@@ -150,26 +160,37 @@ body::before{
 
 @media (min-width: 900px) {
   :root {
-    /* Compact left nav — leave room for the feed */
-    --m-sidebar-w: 220px;
-    --m-page-padding: 12px;
-    --m-feed-gutter: 8px;
-    --m-card-radius: 8px;
-    /* Feed / main column ≈ 60% of the content pane (not full-stretch) */
-    --m-feed-col: 60%;
-    --m-content-max: 60%;
-    --m-content-max-wide: 72%;
-    --m-content-max-xl: 85%;
+    /*
+     * Social-web desktop (Instagram / Facebook / X proportions)
+     * Left icon+label rail · centered feed ~680 · optional right rail ~320
+     * Keep Matterya paper/ink/matte — never brown/gold accents.
+     */
+    --m-sidebar-w: 244px;
+    --m-right-rail-w: 320px;
+    --m-page-padding: 16px;
+    --m-feed-gutter: 12px;
+    --m-card-radius: 12px;
+    --m-feed-col: 680px;
+    --m-feed-col-px: 680px;
+    --m-content-max: 680px;
+    --m-content-max-wide: 980px;
+    --m-content-max-xl: 1180px;
+    --m-messages-list-w: 360px;
     --m-hubs-cols: 3;
     --m-text-base: 15px;
     --m-text-md: 16px;
-    --m-text-lg: 19px;
+    --m-text-lg: 20px;
     --m-text-xl: 24px;
     --m-text-display: 32px;
-    --m-control-h: 48px;
+    --m-control-h: 44px;
+    --m-avatar-xs: 36px;
     --m-avatar-sm: 40px;
-    --m-avatar-md: 48px;
-    --m-avatar-lg: 96px;
+    --m-avatar-md: 56px;
+    --m-avatar-lg: 120px;
+    --m-avatar-xl: 150px;
+    --m-feed-card-gap: 12px;
+    --m-icon-btn: 40px;
+    --spark-stage-w: min(420px, 38vw);
     /* Bottom tab bar becomes side rail — free bottom safe area */
     --tabs-height: 0px;
     --tabs-safe: 0px;
@@ -252,23 +273,88 @@ body::before{
 
 @media (min-width: 1280px) {
   :root {
-    --m-sidebar-w: 240px;
+    --m-sidebar-w: 244px;
+    --m-right-rail-w: 340px;
     --m-hubs-cols: 4;
-    --m-page-padding: 12px;
+    --m-page-padding: 20px;
+    --m-content-max-wide: 1080px;
+    --spark-stage-w: min(440px, 34vw);
   }
 }
 
 @media (min-width: 1600px) {
   :root {
-    --m-sidebar-w: 260px;
+    --m-sidebar-w: 275px;
+    --m-right-rail-w: 360px;
     --m-hubs-cols: 5;
-    --m-page-padding: 16px;
+    --m-page-padding: 24px;
+    --m-feed-col-px: 680px;
+    --m-content-max-wide: 1180px;
+    --m-content-max-xl: 1320px;
   }
 }
 
 @media (min-width: 1920px) {
   :root {
     --m-hubs-cols: 6;
+  }
+}
+
+/* Shared social shells — pages opt in via these classes */
+.m-social-shell {
+  width: 100%;
+  min-height: 100%;
+  box-sizing: border-box;
+  background: var(--m-paper);
+  padding-bottom: calc(var(--tabs-safe, 0px) + 16px);
+}
+.m-social-layout {
+  width: 100%;
+  max-width: calc(var(--m-feed-col-px) + var(--m-right-rail-w) + 48px);
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  align-items: start;
+  box-sizing: border-box;
+}
+.m-social-main {
+  width: 100%;
+  max-width: var(--m-feed-col-px);
+  margin: 0 auto;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.m-social-aside {
+  display: none;
+}
+@media (min-width: 900px) {
+  .m-social-shell {
+    background: var(--m-canvas-muted);
+    min-height: 100dvh;
+    padding-bottom: 40px;
+  }
+  .m-social-layout {
+    padding: 16px var(--m-page-padding) 48px;
+  }
+}
+@media (min-width: 1280px) {
+  .m-social-layout {
+    grid-template-columns: minmax(0, var(--m-feed-col-px)) var(--m-right-rail-w);
+    gap: 24px;
+    justify-content: center;
+    max-width: calc(var(--m-feed-col-px) + var(--m-right-rail-w) + 64px);
+    padding: 20px var(--m-page-padding) 56px;
+  }
+  .m-social-main {
+    margin: 0;
+  }
+  .m-social-aside {
+    display: grid;
+    gap: 14px;
+    position: sticky;
+    top: 72px;
+    align-self: start;
   }
 }
 

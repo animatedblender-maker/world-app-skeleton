@@ -63,7 +63,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
   standalone: true,
   imports: [CommonModule, FormsModule, BottomTabsComponent],
   template: `
-    <div class="anon-shell">
+    <div class="anon-shell m-social-shell">
       <header class="anon-top">
         <div class="anon-top-row">
           <button
@@ -81,7 +81,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
               class="anon-chip"
               *ngIf="phase === 'ready' && view.kind === 'shell'"
             >
-              {{ copy.anonymousModeChip }}
+              Masquerade mode
             </div>
           </div>
           <button
@@ -817,10 +817,14 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         position: sticky;
         top: 0;
         z-index: 40;
+        width: 100%;
+        max-width: var(--m-feed-col-px, 680px);
+        margin: 0 auto;
         background: rgba(254, 253, 251, 0.94);
         border-bottom: 0.5px solid var(--m-divider, #e2ded8);
         backdrop-filter: blur(14px);
         -webkit-backdrop-filter: blur(14px);
+        box-sizing: border-box;
       }
       .anon-top-row {
         display: grid;
@@ -918,9 +922,11 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         background: var(--m-ink, #2c2825);
       }
       .anon-body {
-        max-width: 720px;
+        width: 100%;
+        max-width: var(--m-feed-col-px, 680px);
         margin: 0 auto;
         padding: 16px var(--m-page-padding, 16px) 28px;
+        box-sizing: border-box;
       }
       .anon-body.gate {
         padding-top: 36px;
@@ -932,7 +938,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         min-height: calc(100vh - 120px);
         padding-top: 28px;
         padding-bottom: 0;
-        max-width: 560px;
+        max-width: min(560px, var(--m-feed-col-px, 680px));
       }
       .letter-scroll,
       .onboard-scroll {
@@ -1445,10 +1451,21 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       }
       @media (min-width: 900px) {
         .anon-shell {
-          padding-bottom: 28px;
+          padding-bottom: 48px;
+          background: transparent;
+        }
+        .anon-top {
+          max-width: var(--m-feed-col-px, 680px);
+          border-radius: 0 0 12px 12px;
+          border-left: 0.5px solid var(--m-divider, #e2ded8);
+          border-right: 0.5px solid var(--m-divider, #e2ded8);
         }
         .anon-body {
           padding-top: 20px;
+          max-width: var(--m-feed-col-px, 680px);
+        }
+        .anon-title {
+          font-size: 24px;
         }
         .inbox-split {
           display: grid;

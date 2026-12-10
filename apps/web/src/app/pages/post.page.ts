@@ -237,12 +237,24 @@ import { formatInlineBold, stripInlineBold } from '../core/utils/content-sanitiz
         height: 36px;
       }
       .post-card {
-        width: min(100%, 100%);
+        width: min(100%, var(--m-feed-col-px, 680px));
         background: rgba(10, 14, 22, 0.86);
         border-radius: 18px;
         border: 1px solid rgba(255, 255, 255, 0.08);
         padding: 20px;
         box-shadow: 0 18px 60px rgba(0, 0, 0, 0.45);
+      }
+      @media (min-width: 900px) {
+        .post-shell {
+          padding: 72px 24px 48px;
+        }
+        .post-card {
+          padding: 24px 28px;
+        }
+        .author-avatar {
+          width: var(--m-avatar-md, 56px);
+          height: var(--m-avatar-md, 56px);
+        }
       }
       .post-card.error {
         border-color: rgba(255, 110, 110, 0.35);

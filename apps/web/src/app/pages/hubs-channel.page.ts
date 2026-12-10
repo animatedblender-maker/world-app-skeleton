@@ -302,6 +302,83 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
         text-align: center;
         color: var(--m-ink-muted, #948b82);
       }
+      @media (min-width: 900px) {
+        :host {
+          background: var(--m-canvas-muted, #f2f0ec);
+        }
+        .channel-shell {
+          max-width: var(--m-content-max-wide, 980px);
+          margin: 0 auto;
+          padding-bottom: 40px;
+          background: var(--m-paper, #f8f6f2);
+          min-height: 100dvh;
+          box-shadow: 0 0 0 1px var(--m-divider, #e2ded8);
+        }
+        .banner {
+          height: 180px;
+        }
+        .head {
+          max-width: none;
+          padding: 18px 24px 12px;
+          gap: 16px;
+        }
+        .avatar {
+          width: 88px;
+          height: 88px;
+          margin-top: -40px;
+        }
+        .title {
+          font-size: 26px;
+        }
+        .sub,
+        .stats {
+          font-size: 13px;
+        }
+        .tabs {
+          max-width: none;
+          padding: 8px 16px;
+        }
+        .list {
+          max-width: none;
+          padding: 12px 16px 24px;
+        }
+        .row {
+          gap: 14px;
+          padding: 10px 6px;
+          border-radius: 12px;
+        }
+        .row:hover {
+          background: var(--m-canvas-muted, #f2f0ec);
+        }
+        .thumb {
+          width: 210px;
+          border-radius: 12px;
+        }
+        .v-title {
+          font-size: 15px;
+        }
+        .v-sub {
+          font-size: 12px;
+        }
+        .sparks-grid {
+          grid-template-columns: repeat(var(--m-hubs-cols, 3), minmax(0, 1fr));
+          gap: 10px;
+          padding: 12px 16px 24px;
+          max-width: none;
+        }
+        .about {
+          max-width: 640px;
+          padding: 24px;
+        }
+      }
+      @media (min-width: 1280px) {
+        .channel-shell {
+          max-width: var(--m-content-max-xl, 1180px);
+        }
+        .thumb {
+          width: 240px;
+        }
+      }
     `,
   ],
 })

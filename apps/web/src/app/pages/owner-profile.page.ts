@@ -16,7 +16,7 @@ import {
   showsVerifiedBadge,
   type Profile,
 } from '../core/services/profile.service';
-import { resolveAvatarUrl } from '../core/utils/media-url.util';
+import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util';
 import { NotificationsUiService } from '../core/services/notifications-ui.service';
 import { HubsCatalogService } from '../hubs/hubs-catalog.service';
 
@@ -70,10 +70,15 @@ type LibrarySection = 'posts' | 'savedPosts' | 'savedVideos' | 'savedReels';
                   <div class="stat-lab">Following</div>
                 </div>
               </div>
+              <div class="actions desktop-actions">
+                <button type="button" class="text-pill" (click)="openEdit()">Edit profile</button>
+                <button type="button" class="text-pill" (click)="openSettings()">Settings</button>
+                <button type="button" class="text-pill emphasized" (click)="openStudio()">Studio</button>
+              </div>
             </div>
           </div>
 
-          <div class="actions">
+          <div class="actions mobile-actions">
             <button type="button" class="text-pill" (click)="openEdit()">Edit profile</button>
             <button type="button" class="text-pill" (click)="openSettings()">Settings</button>
             <button type="button" class="text-pill emphasized" (click)="openStudio()">Studio</button>
@@ -110,11 +115,30 @@ type LibrarySection = 'posts' | 'savedPosts' | 'savedVideos' | 'savedReels';
           <div class="state" *ngIf="loadingPosts">Loading…</div>
           <div class="state" *ngIf="!loadingPosts && !sectionPosts.length">{{ emptyMessage }}</div>
 
-          <app-matterya-post-card
-            *ngFor="let post of sectionPosts; trackBy: trackById"
-            [post]="post"
-            [edgeToEdge]="true"
-          ></app-matterya-post-card>
+          <!-- Mobile: full post cards -->
+          <div class="lib-cards">
+            <app-matterya-post-card
+              *ngFor="let post of sectionPosts; trackBy: trackById"
+              [post]="post"
+              [edgeToEdge]="true"
+            ></app-matterya-post-card>
+          </div>
+
+          <!-- Desktop: IG-style 3-col grid -->
+          <div class="posts-grid" *ngIf="!loadingPosts && sectionPosts.length">
+            <button
+              type="button"
+              class="post-tile"
+              *ngFor="let post of sectionPosts; trackBy: trackById"
+              (click)="openPost(post)"
+            >
+              <img *ngIf="postThumb(post) as thumb" [src]="thumb" alt="" />
+              <div class="post-tile-fallback" *ngIf="!postThumb(post)">
+                <span>{{ postExcerpt(post) }}</span>
+              </div>
+              <span class="post-tile-badge" *ngIf="postIsVideo(post)" aria-hidden="true">▶</span>
+            </button>
+          </div>
         </section>
       </main>
 
@@ -150,8 +174,10 @@ type LibrarySection = 'posts' | 'savedPosts' | 'savedVideos' | 'savedReels';
         align-items: center;
       }
       .avatar {
-        width: 78px;
-        height: 78px;
+        width: var(--m-avatar-lg, 86px);
+        height: var(--m-avatar-lg, 86px);
+        max-width: 86px;
+        max-height: 86px;
         border-radius: 999px;
         overflow: hidden;
         background: var(--m-canvas-deep, #edeae5);
@@ -202,6 +228,9 @@ type LibrarySection = 'posts' | 'savedPosts' | 'savedVideos' | 'savedReels';
       .actions {
         display: flex;
         gap: 10px;
+      }
+      .desktop-actions {
+        display: none;
       }
       .text-pill {
         flex: 1;
@@ -291,71 +320,167 @@ type LibrarySection = 'posts' | 'savedPosts' | 'savedVideos' | 'savedReels';
         font-weight: 400;
         color: var(--m-ink, #2c2825);
       }
+      .posts-grid {
+        display: none;
+      }
       .state {
         padding: 40px 16px;
         text-align: center;
         color: var(--m-ink-muted, #948b82);
       }
+      /* Desktop: IG-style profile (~935–980 content) */
       @media (min-width: 900px) {
-        /* iOS ProfileView: single column, full content width — not a masonry grid */
         .profile-shell {
           background: var(--m-paper, #f8f6f2);
-          padding-bottom: 24px;
+          padding-bottom: 40px;
         }
         .profile-body {
-          max-width: none;
-          margin: 0;
-          padding: 0;
+          max-width: var(--m-content-max-wide, 980px);
+          margin: 0 auto;
+          padding: 0 var(--m-page-padding, 16px);
           width: 100%;
+          box-sizing: border-box;
         }
         .header {
-          padding: 18px 20px 20px;
-          gap: 16px;
+          padding: 28px 0 24px;
+          gap: 18px;
           border-bottom: 0.5px solid var(--m-divider, #e2ded8);
-          background: var(--m-paper, #f8f6f2);
-          border-radius: 0;
-          border: 0;
+          background: transparent;
           margin: 0;
         }
         .identity {
-          gap: 22px;
+          gap: 48px;
+          align-items: flex-start;
         }
         .avatar {
-          width: 88px;
-          height: 88px;
+          width: var(--m-avatar-xl, 150px);
+          height: var(--m-avatar-xl, 150px);
+          max-width: none;
+          max-height: none;
+          font-size: 42px;
+        }
+        .identity-text {
+          flex: 1;
+          min-width: 0;
+          padding-top: 8px;
         }
         .display-name {
           font-size: 28px;
         }
+        .handle {
+          font-size: 15px;
+        }
+        .stats {
+          gap: 36px;
+          margin-top: 16px;
+        }
+        .stat-val {
+          font-size: 18px;
+        }
+        .stat-lab {
+          font-size: 13px;
+        }
+        .mobile-actions {
+          display: none;
+        }
+        .desktop-actions {
+          display: flex;
+          margin-top: 18px;
+          gap: 10px;
+          max-width: 420px;
+        }
+        .desktop-actions .text-pill {
+          flex: 0 0 auto;
+          min-width: 110px;
+          padding: 8px 16px;
+        }
+        .text-pill.channel {
+          max-width: 280px;
+        }
         .lib-chips {
-          padding: 8px 12px 12px;
+          padding: 12px 0 0;
           border-bottom: 0.5px solid var(--m-divider, #e2ded8);
+          margin: 0;
         }
         .lib {
           display: block;
           background: transparent;
           border: 0;
           border-radius: 0;
-          padding-bottom: 32px;
-          max-width: 680px;
-          margin: 0 auto;
+          padding-bottom: 48px;
+          max-width: none;
+          margin: 0;
         }
         .lib-head {
-          padding: 16px 16px 12px;
+          padding: 20px 0 16px;
         }
         .lib-title {
           font-size: 28px;
         }
-        .header {
-          max-width: 680px;
-          margin: 0 auto;
+        .lib-cards {
+          display: none;
         }
-        .lib-chips {
-          max-width: 680px;
-          margin: 0 auto;
+        .posts-grid {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 4px;
+          padding: 0 0 24px;
+        }
+        .post-tile {
+          position: relative;
+          aspect-ratio: 1;
+          border: 0;
+          padding: 0;
+          margin: 0;
+          background: var(--m-canvas-deep, #edeae5);
+          overflow: hidden;
+          cursor: pointer;
+          color: inherit;
+        }
+        .post-tile img {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+          display: block;
+        }
+        .post-tile-fallback {
+          width: 100%;
+          height: 100%;
+          display: grid;
+          place-items: center;
+          padding: 16px;
+          box-sizing: border-box;
+          background: var(--m-matte, #f6f3ef);
+          border: 0.5px solid var(--m-border, #ddd8d1);
+        }
+        .post-tile-fallback span {
+          font-size: 13px;
+          line-height: 1.35;
+          color: var(--m-ink-secondary, #6b645d);
+          display: -webkit-box;
+          -webkit-line-clamp: 5;
+          -webkit-box-orient: vertical;
+          overflow: hidden;
+          text-align: left;
+          width: 100%;
+        }
+        .post-tile-badge {
+          position: absolute;
+          top: 8px;
+          right: 8px;
+          width: 22px;
+          height: 22px;
+          border-radius: 999px;
+          background: rgba(44, 40, 37, 0.72);
+          color: var(--m-paper, #f8f6f2);
+          font-size: 10px;
+          display: grid;
+          place-items: center;
+        }
+        .post-tile:hover {
+          opacity: 0.92;
         }
       }
-
     `,
   ],
 })
@@ -475,6 +600,29 @@ export class OwnerProfilePageComponent implements OnInit {
 
   trackById(_: number, p: CountryPost): string {
     return p.id;
+  }
+
+  postThumb(post: CountryPost): string | null {
+    const thumb = resolveMediaUrl(post.thumb_url || '');
+    if (thumb) return thumb;
+    const t = String(post.media_type || '').toLowerCase();
+    if (t === 'image' || t === 'photo') return resolveMediaUrl(post.media_url || '') || null;
+    return null;
+  }
+
+  postIsVideo(post: CountryPost): boolean {
+    const t = String(post.media_type || '').toLowerCase();
+    return t === 'video' || t === 'reel' || t === 'spark';
+  }
+
+  postExcerpt(post: CountryPost): string {
+    const body = String(post.body || post.title || '').trim();
+    return body || 'Post';
+  }
+
+  openPost(post: CountryPost): void {
+    if (!post?.id) return;
+    void this.router.navigate(['/post', post.id]);
   }
 
   openSearch(): void {

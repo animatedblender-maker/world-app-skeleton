@@ -42,15 +42,15 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
     SparksStripComponent,
   ],
   template: `
-    <div class="feed-shell">
+    <div class="feed-shell m-social-shell">
       <app-matterya-topbar
         title="Matterya"
         (search)="openSearch()"
         (notifications)="openNotifications()"
       ></app-matterya-topbar>
 
-      <div class="feed-layout">
-        <main class="feed-body" #feedBody>
+      <div class="feed-layout m-social-layout">
+        <main class="feed-body m-social-main" #feedBody>
           <!-- iOS FeedView: Sparks for you horizontal strip -->
           <app-sparks-strip
             *ngIf="sparksRail.length"
@@ -110,7 +110,7 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
         </main>
 
         <!-- Desktop right rail (≥1280px) — Facebook-web style companion column -->
-        <aside class="feed-rail" aria-label="Suggestions">
+        <aside class="feed-rail m-social-aside" aria-label="Suggestions">
           <section class="rail-card" *ngIf="sparksRail.length">
             <div class="rail-head">
               <span class="rail-title">{{ copy.sparks }}</span>
@@ -176,40 +176,24 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
         background: var(--m-paper, #f8f6f2);
         color: var(--m-ink, #2c2825);
       }
+      /* Shell / layout / main / aside: .m-social-* utilities own desktop proportions */
       .feed-shell {
-        min-height: 100%;
-        padding-bottom: calc(var(--tabs-safe, 72px) + 12px);
+        /* mobile paper wash; desktop muted canvas comes from .m-social-shell */
         background:
           radial-gradient(900px 420px at 50% -10%, rgba(255, 255, 255, 0.9), transparent 60%),
           var(--m-paper, #f8f6f2);
       }
-      .feed-layout {
-        width: 100%;
-        max-width: 1280px;
-        margin: 0 auto;
-        display: grid;
-        grid-template-columns: minmax(0, 1fr);
-        gap: 0;
-        align-items: start;
-        box-sizing: border-box;
-      }
       .feed-body {
-        max-width: 100%;
-        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 0;
         padding: 0 0 24px;
-        width: 100%;
-        box-sizing: border-box;
-        --m-feed-card-gap: 0px;
-        min-width: 0;
-      }
-      .feed-rail {
-        display: none;
       }
       .feed-state {
         padding: 48px 24px;
         text-align: center;
         color: var(--m-ink-muted, #948b82);
-        font-size: 15px;
+        font-size: var(--m-text-base, 15px);
         line-height: 1.45;
       }
       .feed-state.error {
@@ -222,7 +206,7 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
       .rail-card {
         background: var(--m-surface, #fffcf8);
         border: 1px solid var(--m-border, #ddd8d1);
-        border-radius: 16px;
+        border-radius: var(--m-card-radius, 12px);
         padding: 14px;
         display: grid;
         gap: 10px;
@@ -236,7 +220,7 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
       }
       .rail-title {
         font-family: ui-serif, Georgia, serif;
-        font-size: 1.05rem;
+        font-size: var(--m-text-md, 16px);
         font-weight: 500;
         color: var(--m-ink, #2c2825);
       }
@@ -246,17 +230,19 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
         background: transparent;
         color: var(--m-accent, #2c2825);
         font: inherit;
-        font-size: 0.85rem;
+        font-size: var(--m-text-sm, 13px);
         font-weight: 650;
         cursor: pointer;
         text-align: left;
         padding: 0;
       }
       .rail-nav {
-        padding: 8px 10px;
-        border-radius: 10px;
+        padding: 10px 12px;
+        min-height: var(--m-control-h, 44px);
+        border-radius: var(--m-control-radius, 8px);
         background: var(--m-canvas-muted, #f2f0ec);
         border: 1px solid var(--m-border, #ddd8d1);
+        box-sizing: border-box;
       }
       .rail-nav:hover,
       .rail-link:hover {
@@ -265,7 +251,7 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
       .rail-spark,
       .rail-person {
         display: grid;
-        grid-template-columns: 48px 1fr;
+        grid-template-columns: var(--m-avatar-md, 48px) 1fr;
         gap: 10px;
         align-items: center;
         width: 100%;
@@ -273,13 +259,14 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
         background: transparent;
         cursor: pointer;
         text-align: left;
-        padding: 0;
+        padding: 4px 0;
+        min-height: var(--m-control-h, 44px);
         color: inherit;
         font: inherit;
       }
       .rail-spark img {
-        width: 48px;
-        height: 64px;
+        width: var(--m-avatar-md, 48px);
+        height: calc(var(--m-avatar-md, 48px) * 4 / 3);
         object-fit: cover;
         border-radius: 10px;
         background: #111;
@@ -293,7 +280,7 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
       .rail-spark-name,
       .rail-person-name {
         font-weight: 650;
-        font-size: 0.9rem;
+        font-size: var(--m-text-sm, 13px);
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -301,11 +288,11 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
       .rail-spark-place,
       .rail-person-meta {
         color: var(--m-ink-muted, #948b82);
-        font-size: 0.78rem;
+        font-size: var(--m-text-xs, 11px);
       }
       .rail-avatar {
-        width: 48px;
-        height: 48px;
+        width: var(--m-avatar-md, 48px);
+        height: var(--m-avatar-md, 48px);
         border-radius: 50%;
         overflow: hidden;
         display: grid;
@@ -313,7 +300,7 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
         background: var(--m-canvas-muted, #f2f0ec);
         border: 1px solid var(--m-border, #ddd8d1);
         font-weight: 700;
-        font-size: 0.85rem;
+        font-size: var(--m-text-sm, 13px);
       }
       .rail-avatar img {
         width: 100%;
@@ -322,19 +309,16 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
       }
       @media (min-width: 900px) {
         .feed-shell {
-          padding-bottom: 40px;
-          background: var(--m-canvas-muted, #f2f0ec);
-          min-height: 100dvh;
-        }
-        .feed-layout {
-          padding: 16px 20px 48px;
+          /* muted canvas from .m-social-shell; drop mobile paper wash */
+          background: transparent;
         }
         .feed-body {
-          width: 100%;
-          max-width: 680px;
-          margin: 0 auto;
           padding: 0;
-          --m-feed-card-gap: 0px;
+          gap: var(--m-feed-card-gap, 12px);
+        }
+        .continue-strip,
+        app-sparks-strip {
+          margin-bottom: 4px;
         }
       }
 
@@ -346,10 +330,10 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
         align-items: center;
         justify-content: space-between;
         gap: 12px;
-        padding: 0 16px 10px;
+        padding: 0 var(--m-feed-text-inset, 16px) 10px;
       }
       .continue-title {
-        font-size: 17px;
+        font-size: var(--m-text-lg, 18px);
         font-weight: 650;
         color: var(--m-ink, #2c2825);
       }
@@ -358,22 +342,23 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
         background: transparent;
         color: var(--m-accent, #2c2825);
         font: inherit;
-        font-size: 0.82rem;
+        font-size: var(--m-text-sm, 13px);
         font-weight: 650;
         cursor: pointer;
         padding: 0;
+        min-height: var(--m-control-h, 44px);
       }
       .continue-rail {
         display: flex;
         gap: 12px;
         overflow-x: auto;
-        padding: 0 16px;
+        padding: 0 var(--m-feed-text-inset, 16px);
         scrollbar-width: none;
       }
       .continue-rail::-webkit-scrollbar { display: none; }
       .continue-card {
-        flex: 0 0 268px;
-        width: 268px;
+        flex: 0 0 min(268px, 72vw);
+        width: min(268px, 72vw);
         border: 0;
         background: transparent;
         padding: 0;
@@ -385,7 +370,7 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
       .continue-thumb {
         width: 100%;
         aspect-ratio: 16 / 9;
-        border-radius: 12px;
+        border-radius: var(--m-card-radius, 12px);
         overflow: hidden;
         background: #171412;
         border: 1px solid var(--m-border, #ddd8d1);
@@ -398,7 +383,7 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
       }
       .continue-card-title {
         margin-top: 8px;
-        font-size: 0.9rem;
+        font-size: var(--m-text-sm, 13px);
         font-weight: 650;
         line-height: 1.25;
         display: -webkit-box;
@@ -418,22 +403,15 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
         height: 100%;
         background: var(--m-accent, #2c2825);
       }
-
-      @media (min-width: 1280px) {
-        .feed-layout {
-          grid-template-columns: minmax(0, 1fr) 320px;
-          gap: 22px;
-          padding: 20px 28px 56px;
+      @media (min-width: 900px) {
+        .continue-head,
+        .continue-rail {
+          padding-left: 0;
+          padding-right: 0;
         }
-        .feed-body {
-          max-width: none;
-          margin: 0;
-        }
-        .feed-rail {
-          display: grid;
-          gap: 14px;
-          position: sticky;
-          top: 72px;
+        .continue-card {
+          flex-basis: 268px;
+          width: 268px;
         }
       }
     `,

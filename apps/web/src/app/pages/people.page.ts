@@ -88,10 +88,10 @@ import { resolveAvatarUrl } from '../core/utils/media-url.util';
         color: var(--m-ink, #2c2825);
       }
       .people-shell {
-        max-width: 680px;
+        max-width: var(--m-feed-col-px, 680px);
         margin: 0 auto;
         min-height: 100vh;
-        padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+        padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px) + var(--tabs-safe, 0px));
         box-sizing: border-box;
       }
       .nav {
@@ -141,13 +141,23 @@ import { resolveAvatarUrl } from '../core/utils/media-url.util';
         gap: 0;
       }
       @media (min-width: 900px) {
+        :host {
+          background: var(--m-canvas-muted, #f2f0ec);
+        }
         .people-shell {
-          max-width: 920px;
+          max-width: var(--m-content-max-wide, 980px);
+          padding-top: 12px;
         }
         .people-list {
           display: grid;
           grid-template-columns: repeat(2, minmax(0, 1fr));
-          gap: 8px;
+          gap: 10px;
+        }
+        .person-card {
+          background: var(--m-surface, #fefdfb);
+          border: 1px solid var(--m-border, #ddd8d1);
+          border-radius: var(--m-card-radius, 12px);
+          padding: 12px 14px;
         }
       }
       .person-card {

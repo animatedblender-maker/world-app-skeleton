@@ -30,233 +30,236 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
   template: `
     <div class="reels-root" [class.comments-open]="!!commentOpenPostId">
       <div class="keep-toast" *ngIf="keepToast" aria-live="polite">{{ keepToast }}</div>
-      <header class="reels-chrome">
-        <button type="button" class="chrome-btn" (click)="goBack()" [attr.aria-label]="'Close ' + copy.sparks.toLowerCase()">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2">
-            <path d="M6 6l12 12M18 6L6 18" stroke-linecap="round" />
-          </svg>
-        </button>
 
-        <!-- iOS SparksTopChrome: centered SPARKS wordmark only (no country subtitle) -->
-        <div class="chrome-wordmark" aria-hidden="true">
-          <span class="wordmark-label">{{ copy.sparks }}</span>
-        </div>
+      <div class="spark-stage">
+        <header class="reels-chrome">
+          <button type="button" class="chrome-btn" (click)="goBack()" [attr.aria-label]="'Close ' + copy.sparks.toLowerCase()">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="M6 6l12 12M18 6L6 18" stroke-linecap="round" />
+            </svg>
+          </button>
 
-        <!-- iOS SparksTopChrome: Close | SPARKS | ⋯ only (mute lives on player chrome if needed) -->
-        <div class="chrome-right">
-          <div class="overflow-wrap" *ngIf="activePost as post">
-            <button
-              type="button"
-              class="chrome-btn"
-              (click)="toggleOverflow($event)"
-              [attr.aria-expanded]="overflowOpen"
-              aria-label="More options"
-            >
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-                <circle cx="5" cy="12" r="1.6" />
-                <circle cx="12" cy="12" r="1.6" />
-                <circle cx="19" cy="12" r="1.6" />
-              </svg>
-            </button>
-            <div class="overflow-menu" *ngIf="overflowOpen" (click)="$event.stopPropagation()">
-              <button
-                type="button"
-                class="overflow-item"
-                *ngIf="!isOwnPost(post)"
-                (click)="notInterested(post)"
-              >
-                Not interested
-              </button>
-              <button
-                type="button"
-                class="overflow-item"
-                *ngIf="!isOwnPost(post)"
-                (click)="hideSpark(post)"
-              >
-                Hide {{ copy.spark.toLowerCase() }}
-              </button>
-              <button
-                type="button"
-                class="overflow-item"
-                *ngIf="!isOwnPost(post)"
-                (click)="blockAuthor(post)"
-              >
-                Block {{ displayName(post) }}
-              </button>
-              <button type="button" class="overflow-item danger" (click)="reportSpark(post)">
-                Report
-              </button>
-            </div>
+          <!-- iOS SparksTopChrome: centered SPARKS wordmark only (no country subtitle) -->
+          <div class="chrome-wordmark" aria-hidden="true">
+            <span class="wordmark-label">{{ copy.sparks }}</span>
           </div>
-        </div>
-      </header>
 
-      <div class="progress-rail" *ngIf="videoPosts.length > 1" aria-hidden="true">
-        <span
-          class="progress-seg"
-          *ngFor="let post of progressWindow; let i = index"
-          [class.active]="i === activeIndex % progressWindow.length"
-        ></span>
-      </div>
-
-      <div class="reels-feed" #feed (scroll)="onFeedScroll($event)">
-        <div class="reels-state" *ngIf="loading">Loading {{ copy.sparks.toLowerCase() }}…</div>
-        <div class="reels-state error" *ngIf="!loading && error">{{ error }}</div>
-        <div class="reels-state" *ngIf="!loading && !error && !videoPosts.length">
-          {{ copy.noSparksForCountry }} {{ countryName || countryCode || 'this country' }} yet.
-        </div>
-
-        <section
-          class="reel"
-          *ngFor="let post of videoPosts; let i = index; trackBy: trackPostById"
-          [attr.data-post-id]="post.id"
-          [attr.data-index]="i"
-        >
-          <div class="reel-frame">
-            <!-- Poster-only outside warm window (iOS: no AV until slot claim). -->
-            <img
-              *ngIf="!shouldMountPlayer(i) && posterFor(post)"
-              class="reel-poster"
-              [src]="posterFor(post)!"
-              alt=""
-              loading="lazy"
-            />
-            <div *ngIf="!shouldMountPlayer(i) && !posterFor(post)" class="reel-poster" aria-hidden="true"></div>
-            <app-video-player
-              *ngIf="shouldMountPlayer(i)"
-              class="reel-player controls-hidden"
-              [src]="reelMediaSrc(post)"
-              [poster]="posterFor(post)"
-              adPlacement="reel"
-              [adCountryCode]="post.country_code ?? countryCode"
-              [adContentCountryCode]="post.country_code ?? countryCode"
-              [adPostId]="post.id"
-              [preload]="preloadFor(i)"
-              [startTime]="handoffStartTime(post, i)"
-              centerOverlayMode="on-click"
-              [showMute]="false"
-              (viewed)="recordView(post)"
-              (mediaError)="onReelMediaError(post)"
-            ></app-video-player>
-
-            <div class="reel-gradient" aria-hidden="true"></div>
-
-            <!-- iOS sparkDock: frosted meta + Like / Chat / Keep / Send (Open hidden for global Sparks) -->
-            <div class="reel-bottom">
-              <div class="spark-dock" (click)="$event.stopPropagation()">
-                <div class="reel-author-row">
-                  <button
-                    type="button"
-                    class="reel-author"
-                    (click)="openAuthorProfile(post.author, post.author_id)"
-                  >
-                    <span class="author-avatar">
-                      <img *ngIf="avatarFor(post)" [src]="avatarFor(post)" alt="" />
-                      <span *ngIf="!avatarFor(post)">{{ initialsFor(post) }}</span>
-                    </span>
-                    <span class="author-copy">
-                      <span class="author-name-row">
-                        <span class="author-name">{{ displayName(post) }}</span>
-                        <app-verified-badge
-                          *ngIf="authorVerified(post)"
-                          [size]="13"
-                        ></app-verified-badge>
-                      </span>
-                      <span class="author-sub-row" *ngIf="post.author?.username || post.country_name || post.country_code">
-                        <span class="author-sub" *ngIf="post.author?.username">@{{ post.author?.username }}</span>
-                        <span class="author-sub-dot" *ngIf="post.author?.username && (post.country_name || post.country_code)">·</span>
-                        <button
-                          type="button"
-                          class="author-country"
-                          *ngIf="post.country_name || post.country_code"
-                          (click)="openCountrySparks(post); $event.stopPropagation()"
-                        >
-                          {{ post.country_name || post.country_code }}
-                        </button>
-                      </span>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    class="follow-chip"
-                    *ngIf="canFollowAuthor(post)"
-                    [class.following]="isFollowingAuthor(post)"
-                    [disabled]="followBusyFor(post)"
-                    (click)="toggleFollowAuthor(post); $event.stopPropagation()"
-                    [attr.aria-label]="isFollowingAuthor(post) ? copy.following : copy.follow"
-                  >
-                    {{ isFollowingAuthor(post) ? copy.following : copy.follow }}
-                  </button>
-                </div>
-
-                <p class="reel-caption" *ngIf="captionFor(post)">{{ captionFor(post) }}</p>
-
-                <div class="reel-actions">
-                  <button
-                    type="button"
-                    class="action-chip"
-                    [class.liked]="post.liked_by_me"
-                    [disabled]="likeBusy[post.id]"
-                    (click)="togglePostLike(post)"
-                    aria-label="Like"
-                  >
-                    <svg class="chip-icon" viewBox="0 0 24 24" aria-hidden="true">
-                      <path
-                        [attr.fill]="post.liked_by_me ? 'currentColor' : 'none'"
-                        stroke="currentColor"
-                        stroke-width="1.8"
-                        d="M12 21s-6.7-4.4-9.2-7.4C.9 11.4 1.5 7.6 4.6 6 6.6 5 9 5.6 10.5 7.4L12 9l1.5-1.6C15 5.6 17.4 5 19.4 6c3.1 1.6 3.7 5.4 1.8 7.6C18.7 16.6 12 21 12 21z"
-                      ></path>
-                    </svg>
-                    <span>{{ post.like_count ? compactCount(post.like_count) : 'Like' }}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    class="action-chip"
-                    [class.active]="commentOpenPostId === post.id"
-                    (click)="toggleComments(post)"
-                    aria-label="Chat"
-                  >
-                    <svg class="chip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                      <path d="M4 5h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-5 4v-4H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"></path>
-                    </svg>
-                    <span>{{ post.comment_count ? compactCount(post.comment_count) : 'Chat' }}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    class="action-chip"
-                    [class.kept]="isKept(post)"
-                    (click)="toggleKeep(post)"
-                    [attr.aria-label]="isKept(post) ? 'Kept' : 'Keep'"
-                  >
-                    <svg class="chip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                      <path
-                        [attr.fill]="isKept(post) ? 'currentColor' : 'none'"
-                        d="M6 4h12a1 1 0 0 1 1 1v16l-7-4-7 4V5a1 1 0 0 1 1-1z"
-                      />
-                    </svg>
-                    <span>{{ isKept(post) ? 'Kept' : 'Keep' }}</span>
-                  </button>
-
-                  <button type="button" class="action-chip" (click)="sharePost(post)" aria-label="Send">
-                    <svg class="chip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                      <path d="M7 12c0-4 2.5-7 8-7" stroke-linecap="round" />
-                      <path d="M12 2l4 3-4 3" stroke-linecap="round" stroke-linejoin="round" />
-                      <path d="M15 5c-6.5 0-10 3.2-10 9v5" stroke-linecap="round" />
-                    </svg>
-                    <span>Send</span>
-                  </button>
-                </div>
+          <!-- iOS SparksTopChrome: Close | SPARKS | ⋯ only (mute lives on player chrome if needed) -->
+          <div class="chrome-right">
+            <div class="overflow-wrap" *ngIf="activePost as post">
+              <button
+                type="button"
+                class="chrome-btn"
+                (click)="toggleOverflow($event)"
+                [attr.aria-expanded]="overflowOpen"
+                aria-label="More options"
+              >
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+                  <circle cx="5" cy="12" r="1.6" />
+                  <circle cx="12" cy="12" r="1.6" />
+                  <circle cx="19" cy="12" r="1.6" />
+                </svg>
+              </button>
+              <div class="overflow-menu" *ngIf="overflowOpen" (click)="$event.stopPropagation()">
+                <button
+                  type="button"
+                  class="overflow-item"
+                  *ngIf="!isOwnPost(post)"
+                  (click)="notInterested(post)"
+                >
+                  Not interested
+                </button>
+                <button
+                  type="button"
+                  class="overflow-item"
+                  *ngIf="!isOwnPost(post)"
+                  (click)="hideSpark(post)"
+                >
+                  Hide {{ copy.spark.toLowerCase() }}
+                </button>
+                <button
+                  type="button"
+                  class="overflow-item"
+                  *ngIf="!isOwnPost(post)"
+                  (click)="blockAuthor(post)"
+                >
+                  Block {{ displayName(post) }}
+                </button>
+                <button type="button" class="overflow-item danger" (click)="reportSpark(post)">
+                  Report
+                </button>
               </div>
             </div>
-
-            <div class="reel-error" *ngIf="postActionError[post.id]">
-              {{ postActionError[post.id] }}
-            </div>
           </div>
-        </section>
+        </header>
+
+        <div class="progress-rail" *ngIf="videoPosts.length > 1" aria-hidden="true">
+          <span
+            class="progress-seg"
+            *ngFor="let post of progressWindow; let i = index"
+            [class.active]="i === activeIndex % progressWindow.length"
+          ></span>
+        </div>
+
+        <div class="reels-feed" #feed (scroll)="onFeedScroll($event)">
+          <div class="reels-state" *ngIf="loading">Loading {{ copy.sparks.toLowerCase() }}…</div>
+          <div class="reels-state error" *ngIf="!loading && error">{{ error }}</div>
+          <div class="reels-state" *ngIf="!loading && !error && !videoPosts.length">
+            {{ copy.noSparksForCountry }} {{ countryName || countryCode || 'this country' }} yet.
+          </div>
+
+          <section
+            class="reel"
+            *ngFor="let post of videoPosts; let i = index; trackBy: trackPostById"
+            [attr.data-post-id]="post.id"
+            [attr.data-index]="i"
+          >
+            <div class="reel-frame">
+              <!-- Poster-only outside warm window (iOS: no AV until slot claim). -->
+              <img
+                *ngIf="!shouldMountPlayer(i) && posterFor(post)"
+                class="reel-poster"
+                [src]="posterFor(post)!"
+                alt=""
+                loading="lazy"
+              />
+              <div *ngIf="!shouldMountPlayer(i) && !posterFor(post)" class="reel-poster" aria-hidden="true"></div>
+              <app-video-player
+                *ngIf="shouldMountPlayer(i)"
+                class="reel-player controls-hidden"
+                [src]="reelMediaSrc(post)"
+                [poster]="posterFor(post)"
+                adPlacement="reel"
+                [adCountryCode]="post.country_code ?? countryCode"
+                [adContentCountryCode]="post.country_code ?? countryCode"
+                [adPostId]="post.id"
+                [preload]="preloadFor(i)"
+                [startTime]="handoffStartTime(post, i)"
+                centerOverlayMode="on-click"
+                [showMute]="false"
+                (viewed)="recordView(post)"
+                (mediaError)="onReelMediaError(post)"
+              ></app-video-player>
+
+              <div class="reel-gradient" aria-hidden="true"></div>
+
+              <!-- iOS sparkDock: frosted meta + Like / Chat / Keep / Send (Open hidden for global Sparks) -->
+              <div class="reel-bottom">
+                <div class="spark-dock" (click)="$event.stopPropagation()">
+                  <div class="reel-author-row">
+                    <button
+                      type="button"
+                      class="reel-author"
+                      (click)="openAuthorProfile(post.author, post.author_id)"
+                    >
+                      <span class="author-avatar">
+                        <img *ngIf="avatarFor(post)" [src]="avatarFor(post)" alt="" />
+                        <span *ngIf="!avatarFor(post)">{{ initialsFor(post) }}</span>
+                      </span>
+                      <span class="author-copy">
+                        <span class="author-name-row">
+                          <span class="author-name">{{ displayName(post) }}</span>
+                          <app-verified-badge
+                            *ngIf="authorVerified(post)"
+                            [size]="13"
+                          ></app-verified-badge>
+                        </span>
+                        <span class="author-sub-row" *ngIf="post.author?.username || post.country_name || post.country_code">
+                          <span class="author-sub" *ngIf="post.author?.username">@{{ post.author?.username }}</span>
+                          <span class="author-sub-dot" *ngIf="post.author?.username && (post.country_name || post.country_code)">·</span>
+                          <button
+                            type="button"
+                            class="author-country"
+                            *ngIf="post.country_name || post.country_code"
+                            (click)="openCountrySparks(post); $event.stopPropagation()"
+                          >
+                            {{ post.country_name || post.country_code }}
+                          </button>
+                        </span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      class="follow-chip"
+                      *ngIf="canFollowAuthor(post)"
+                      [class.following]="isFollowingAuthor(post)"
+                      [disabled]="followBusyFor(post)"
+                      (click)="toggleFollowAuthor(post); $event.stopPropagation()"
+                      [attr.aria-label]="isFollowingAuthor(post) ? copy.following : copy.follow"
+                    >
+                      {{ isFollowingAuthor(post) ? copy.following : copy.follow }}
+                    </button>
+                  </div>
+
+                  <p class="reel-caption" *ngIf="captionFor(post)">{{ captionFor(post) }}</p>
+
+                  <div class="reel-actions">
+                    <button
+                      type="button"
+                      class="action-chip"
+                      [class.liked]="post.liked_by_me"
+                      [disabled]="likeBusy[post.id]"
+                      (click)="togglePostLike(post)"
+                      aria-label="Like"
+                    >
+                      <svg class="chip-icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path
+                          [attr.fill]="post.liked_by_me ? 'currentColor' : 'none'"
+                          stroke="currentColor"
+                          stroke-width="1.8"
+                          d="M12 21s-6.7-4.4-9.2-7.4C.9 11.4 1.5 7.6 4.6 6 6.6 5 9 5.6 10.5 7.4L12 9l1.5-1.6C15 5.6 17.4 5 19.4 6c3.1 1.6 3.7 5.4 1.8 7.6C18.7 16.6 12 21 12 21z"
+                        ></path>
+                      </svg>
+                      <span>{{ post.like_count ? compactCount(post.like_count) : 'Like' }}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      class="action-chip"
+                      [class.active]="commentOpenPostId === post.id"
+                      (click)="toggleComments(post)"
+                      aria-label="Chat"
+                    >
+                      <svg class="chip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                        <path d="M4 5h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-5 4v-4H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"></path>
+                      </svg>
+                      <span>{{ post.comment_count ? compactCount(post.comment_count) : 'Chat' }}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      class="action-chip"
+                      [class.kept]="isKept(post)"
+                      (click)="toggleKeep(post)"
+                      [attr.aria-label]="isKept(post) ? 'Kept' : 'Keep'"
+                    >
+                      <svg class="chip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                        <path
+                          [attr.fill]="isKept(post) ? 'currentColor' : 'none'"
+                          d="M6 4h12a1 1 0 0 1 1 1v16l-7-4-7 4V5a1 1 0 0 1 1-1z"
+                        />
+                      </svg>
+                      <span>{{ isKept(post) ? 'Kept' : 'Keep' }}</span>
+                    </button>
+
+                    <button type="button" class="action-chip" (click)="sharePost(post)" aria-label="Send">
+                      <svg class="chip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                        <path d="M7 12c0-4 2.5-7 8-7" stroke-linecap="round" />
+                        <path d="M12 2l4 3-4 3" stroke-linecap="round" stroke-linejoin="round" />
+                        <path d="M15 5c-6.5 0-10 3.2-10 9v5" stroke-linecap="round" />
+                      </svg>
+                      <span>Send</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="reel-error" *ngIf="postActionError[post.id]">
+                {{ postActionError[post.id] }}
+              </div>
+            </div>
+          </section>
+        </div>
       </div>
 
       <div class="comments-backdrop" *ngIf="commentOpenPostId as openId" (click)="closeComments()">
@@ -357,8 +360,15 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         overflow: hidden;
         background: #000;
       }
+      .spark-stage {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #000;
+      }
       .reels-chrome {
-        position: fixed;
+        position: absolute;
         top: 0;
         left: 0;
         right: 0;
@@ -418,7 +428,7 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         filter: drop-shadow(0 1px 6px rgba(0, 0, 0, 0.55));
       }
       .keep-toast {
-        position: fixed;
+        position: absolute;
         top: calc(env(safe-area-inset-top) + 56px);
         left: 50%;
         transform: translateX(-50%);
@@ -434,7 +444,7 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         white-space: nowrap;
       }
       .progress-rail {
-        position: fixed;
+        position: absolute;
         top: calc(env(safe-area-inset-top) + 56px);
         left: 16px;
         right: 16px;
@@ -692,12 +702,12 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         -webkit-box-orient: vertical;
         overflow: hidden;
       }
-      /* iOS sparkActionsRow — horizontal flexible chips */
+      /* iOS sparkActionsRow — horizontal chips at social-web sizes */
       .reel-actions {
         display: flex;
         flex-direction: row;
         align-items: stretch;
-        gap: 6px;
+        gap: 8px;
         width: 100%;
       }
       .action-chip {
@@ -708,16 +718,17 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        gap: 3px;
-        padding: 8px 6px;
+        gap: 5px;
+        min-height: 36px;
+        padding: 8px 8px;
         cursor: pointer;
         color: var(--m-paper, #f8f6f2);
         background: rgba(20, 18, 16, 0.35);
         border: 0.5px solid rgba(248, 246, 242, 0.14);
         backdrop-filter: blur(8px);
         -webkit-backdrop-filter: blur(8px);
-        font-size: 10px;
-        font-weight: 700;
+        font-size: 12px;
+        font-weight: 650;
         line-height: 1;
         white-space: nowrap;
       }
@@ -738,8 +749,8 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         color: var(--m-reels-accent, #f6f3ef);
       }
       .chip-icon {
-        width: 12px;
-        height: 12px;
+        width: 16px;
+        height: 16px;
         flex: 0 0 auto;
       }
       .overflow-wrap {
@@ -978,21 +989,12 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
       }
 
       /*
-       * Desktop Sparks: phone-sized 9:16 stage centered (not full-bleed).
-       * Comments open as a dual-pane side column instead of a bottom sheet.
+       * Desktop Sparks: phone 9:16 stage centered on dark void.
+       * Chrome / progress overlay the stage; comments become a side pane.
        */
       @media (min-width: 900px) {
         :host {
           background: #0a0908;
-        }
-        /* Slightly tighter chips on the phone-sized stage. */
-        .action-chip {
-          padding: 7px 5px;
-          font-size: 9.5px;
-        }
-        .chip-icon {
-          width: 11px;
-          height: 11px;
         }
         .reels-root {
           display: flex;
@@ -1005,56 +1007,60 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
             radial-gradient(900px 480px at 50% 20%, rgba(44, 40, 37, 0.22), transparent 55%),
             #0a0908;
         }
-        .reels-chrome {
-          /* Chrome sits on the phone stage, not the full viewport */
-          left: 50%;
-          right: auto;
+        .spark-stage {
           width: var(--spark-stage-w, min(420px, 38vw));
-          transform: translateX(-50%);
-          padding-top: 14px;
-          padding-left: 10px;
-          padding-right: 10px;
-          transition: transform 0.2s ease, left 0.2s ease;
-        }
-        .reels-root.comments-open .reels-chrome {
-          left: calc(50% - (min(400px, 32vw) + 10px) / 2);
-          transform: translateX(-50%);
-        }
-        .progress-rail {
-          left: 50%;
-          right: auto;
-          width: calc(var(--spark-stage-w, min(420px, 38vw)) - 28px);
-          transform: translateX(-50%);
-          top: 64px;
-          transition: transform 0.2s ease, left 0.2s ease;
-        }
-        .reels-root.comments-open .progress-rail {
-          left: calc(50% - (min(400px, 32vw) + 10px) / 2);
-          transform: translateX(-50%);
-        }
-        .reels-feed {
-          --spark-stage-w: min(420px, 38vw);
-          width: var(--spark-stage-w);
-          height: min(100dvh - 32px, calc(var(--spark-stage-w) * 16 / 9));
+          height: min(100dvh - 32px, calc(var(--spark-stage-w, min(420px, 38vw)) * 16 / 9));
           max-height: calc(100dvh - 32px);
+          flex: 0 0 auto;
           border-radius: 20px;
           overflow: hidden;
           box-shadow:
             0 0 0 1px rgba(255, 255, 255, 0.08),
             0 24px 64px rgba(0, 0, 0, 0.55);
-          flex: 0 0 auto;
           z-index: 1;
+        }
+        .reels-chrome {
+          padding-top: 14px;
+          padding-left: 10px;
+          padding-right: 10px;
+        }
+        .progress-rail {
+          top: 56px;
+          left: 14px;
+          right: 14px;
+        }
+        .keep-toast {
+          top: 56px;
+        }
+        .reels-feed {
+          width: 100%;
+          height: 100%;
+          border-radius: 0;
         }
         .reel,
         .reel-frame {
           border-radius: 0;
+        }
+        .action-chip {
+          min-height: 34px;
+          padding: 7px 6px;
+          font-size: 11px;
+          gap: 4px;
+        }
+        .chip-icon {
+          width: 15px;
+          height: 15px;
+        }
+        .author-avatar {
+          width: 36px;
+          height: 36px;
         }
         .comments-backdrop {
           position: relative;
           inset: auto;
           flex: 0 0 min(400px, 32vw);
           width: min(400px, 32vw);
-          height: min(100dvh - 32px, calc(min(420px, 38vw) * 16 / 9));
+          height: min(100dvh - 32px, calc(var(--spark-stage-w, min(420px, 38vw)) * 16 / 9));
           max-height: calc(100dvh - 32px);
           background: transparent;
           align-items: stretch;
@@ -1072,9 +1078,6 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         }
       }
       @media (min-width: 1280px) {
-        .reels-feed {
-          --spark-stage-w: min(440px, 34vw);
-        }
         .comments-backdrop {
           flex-basis: min(420px, 30vw);
           width: min(420px, 30vw);

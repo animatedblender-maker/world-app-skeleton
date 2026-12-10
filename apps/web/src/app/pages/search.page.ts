@@ -35,7 +35,8 @@ type SearchScope = 'top' | 'people' | 'content';
     VerifiedBadgeComponent,
   ],
   template: `
-    <div class="search-shell">
+    <div class="search-shell m-social-shell">
+      <div class="search-column">
       <header class="search-header">
         <div class="search-field">
           <span class="search-icon" aria-hidden="true">⌕</span>
@@ -512,6 +513,7 @@ type SearchScope = 'top' | 'people' | 'content';
           </div>
         </section>
       </div>
+      </div>
     </div>
 
     <div class="lightbox" *ngIf="lightboxUrl" (click)="closeImageLightbox()">
@@ -535,9 +537,22 @@ type SearchScope = 'top' | 'people' | 'content';
       }
       .search-shell {
         min-height: 100dvh;
+        height: 100%;
         display: flex;
         flex-direction: column;
+        align-items: stretch;
         background: var(--m-paper, #f8f6f2);
+        padding-bottom: 0;
+      }
+      .search-column {
+        flex: 1;
+        min-height: 0;
+        width: 100%;
+        max-width: 100%;
+        margin: 0;
+        display: flex;
+        flex-direction: column;
+        box-sizing: border-box;
       }
       .search-header {
         position: sticky;
@@ -656,13 +671,15 @@ type SearchScope = 'top' | 'people' | 'content';
         color: var(--m-danger, #ea000b);
       }
       .results-section {
-        margin-bottom: 20px;
+        margin-bottom: 28px;
       }
       .section-title {
         font-size: 13px;
         font-weight: 650;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
         color: var(--m-ink-muted, #948b82);
-        margin-bottom: 10px;
+        margin-bottom: 12px;
       }
       .country-list,
       .people-list {
@@ -1144,24 +1161,59 @@ type SearchScope = 'top' | 'people' | 'content';
       .like-time { font-size: 11px; opacity: 0.55; }
       .comment-submit:disabled { opacity: 0.6; cursor: not-allowed; }
       .comment-hint { font-size: 12px; opacity: 0.6; }
-      /* desktop layout */
-
+      /* Desktop: centered ~680–720 results column; mobile stays full width */
       @media (min-width: 900px) {
         :host {
+          background: var(--m-canvas-muted, #f2f0ec);
+          height: auto;
+          min-height: 100dvh;
+          overflow: visible;
+        }
+        .search-shell {
+          background: transparent;
+          min-height: 100dvh;
+          height: auto;
+          align-items: center;
+          padding: 16px var(--m-page-padding, 16px) 48px;
+          box-sizing: border-box;
+        }
+        .search-column {
+          max-width: 700px;
+          width: 100%;
+          margin: 0 auto;
           background: var(--m-paper, #f8f6f2);
+          border-radius: 16px;
+          border: 0.5px solid var(--m-divider, #e2ded8);
+          box-shadow: 0 12px 36px rgba(44, 40, 37, 0.06);
+          overflow: hidden;
         }
         .search-header {
-          padding-left: 20px;
-          padding-right: 20px;
+          padding: 14px 20px;
+        }
+        .scope-picker {
+          padding: 0 8px;
+        }
+        .search-body {
+          padding: 20px 20px 40px;
+          overflow: visible;
         }
         .results-section {
           max-width: none;
-          margin: 0;
-          padding: 0 20px 32px;
+          margin: 0 0 32px;
+          padding: 0;
+        }
+        .results-section:last-child {
+          margin-bottom: 0;
+        }
+        .section-title {
+          font-size: 12px;
+          margin-bottom: 14px;
         }
         .search-field input {
           font-size: 16px;
-          padding: 14px 16px;
+        }
+        .idle {
+          padding: 64px 32px;
         }
       }
 

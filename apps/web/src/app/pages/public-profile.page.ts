@@ -16,7 +16,7 @@ import {
   showsVerifiedBadge,
   type Profile,
 } from '../core/services/profile.service';
-import { resolveAvatarUrl } from '../core/utils/media-url.util';
+import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util';
 import { HubsCatalogService } from '../hubs/hubs-catalog.service';
 
 /** Pixel port of iOS PublicProfileView — same chrome language as owner profile. */
@@ -66,21 +66,31 @@ import { HubsCatalogService } from '../hubs/hubs-catalog.service';
                 <div class="stat"><div class="stat-val">{{ followers }}</div><div class="stat-lab">Followers</div></div>
                 <div class="stat"><div class="stat-val">{{ following }}</div><div class="stat-lab">Following</div></div>
               </div>
+              <div class="actions desktop-actions" *ngIf="isOwner">
+                <button type="button" class="text-pill" (click)="goOwnerEdit()">Edit profile</button>
+                <button type="button" class="text-pill" (click)="goOwnerSettings()">Settings</button>
+              </div>
+              <div class="actions desktop-actions" *ngIf="!isOwner">
+                <button type="button" class="text-pill emphasized compact" [disabled]="messageBusy" (click)="message()">
+                  {{ messageBusy ? 'Opening…' : 'Message' }}
+                </button>
+                <button type="button" class="text-pill compact" (click)="share()">Share</button>
+              </div>
             </div>
           </div>
 
           <p class="bio" *ngIf="bio">{{ bio }}</p>
           <div class="country" *ngIf="p.country_name && p.country_name !== 'Unknown'">{{ p.country_name }}</div>
 
-          <button type="button" class="text-pill emphasized" *ngIf="hasHubVideos" (click)="openChannel()">
+          <button type="button" class="text-pill emphasized channel" *ngIf="hasHubVideos" (click)="openChannel()">
             {{ hubLabel }}
           </button>
 
-          <div class="actions" *ngIf="isOwner">
+          <div class="actions mobile-actions" *ngIf="isOwner">
             <button type="button" class="text-pill" (click)="goOwnerEdit()">Edit profile</button>
             <button type="button" class="text-pill" (click)="goOwnerSettings()">Settings</button>
           </div>
-          <div class="actions" *ngIf="!isOwner">
+          <div class="actions mobile-actions" *ngIf="!isOwner">
             <button type="button" class="text-pill emphasized compact" [disabled]="messageBusy" (click)="message()">
               {{ messageBusy ? 'Opening…' : 'Message' }}
             </button>
@@ -94,11 +104,29 @@ import { HubsCatalogService } from '../hubs/hubs-catalog.service';
           <div class="section-title">Shared with the world</div>
           <div class="state" *ngIf="loadingPosts">Loading posts…</div>
           <div class="state" *ngIf="!loadingPosts && !posts.length">No posts yet.</div>
-          <app-matterya-post-card
-            *ngFor="let post of posts; trackBy: trackById"
-            [post]="post"
-            [edgeToEdge]="true"
-          ></app-matterya-post-card>
+
+          <div class="posts-cards">
+            <app-matterya-post-card
+              *ngFor="let post of posts; trackBy: trackById"
+              [post]="post"
+              [edgeToEdge]="true"
+            ></app-matterya-post-card>
+          </div>
+
+          <div class="posts-grid" *ngIf="!loadingPosts && posts.length">
+            <button
+              type="button"
+              class="post-tile"
+              *ngFor="let post of posts; trackBy: trackById"
+              (click)="openPost(post)"
+            >
+              <img *ngIf="postThumb(post) as thumb" [src]="thumb" alt="" />
+              <div class="post-tile-fallback" *ngIf="!postThumb(post)">
+                <span>{{ postExcerpt(post) }}</span>
+              </div>
+              <span class="post-tile-badge" *ngIf="postIsVideo(post)" aria-hidden="true">▶</span>
+            </button>
+          </div>
         </section>
       </main>
 
@@ -159,8 +187,10 @@ import { HubsCatalogService } from '../hubs/hubs-catalog.service';
         align-items: center;
       }
       .avatar {
-        width: 78px;
-        height: 78px;
+        width: var(--m-avatar-lg, 86px);
+        height: var(--m-avatar-lg, 86px);
+        max-width: 86px;
+        max-height: 86px;
         border-radius: 999px;
         overflow: hidden;
         background: var(--m-canvas-deep, #edeae5);
@@ -242,6 +272,9 @@ import { HubsCatalogService } from '../hubs/hubs-catalog.service';
         display: flex;
         gap: 8px;
       }
+      .desktop-actions {
+        display: none;
+      }
       .text-pill {
         flex: 1;
         border: 0.5px solid var(--m-border, #ddd8d1);
@@ -263,6 +296,10 @@ import { HubsCatalogService } from '../hubs/hubs-catalog.service';
         flex: 0 0 auto;
         padding: 8px 14px;
         font-size: 12px;
+      }
+      .text-pill.channel {
+        flex: none;
+        width: 100%;
       }
       .text-pill:disabled {
         opacity: 0.55;
@@ -286,6 +323,9 @@ import { HubsCatalogService } from '../hubs/hubs-catalog.service';
         font-weight: 400;
         padding: 4px var(--m-page-padding, 16px) 16px;
       }
+      .posts-grid {
+        display: none;
+      }
       .state {
         padding: 40px 16px;
         text-align: center;
@@ -298,27 +338,148 @@ import { HubsCatalogService } from '../hubs/hubs-catalog.service';
       .hint {
         font-size: 12px;
       }
-      /* desktop: single-column iOS public profile, full width */
+      /* Desktop: IG-style public profile */
       @media (min-width: 900px) {
         .shell {
           background: var(--m-paper, #f8f6f2);
-          padding-bottom: 24px;
+          padding-bottom: 40px;
         }
-        .header {
-          max-width: none;
-          margin: 0;
-          padding: 16px 20px 20px;
-          border-radius: 0;
-          border: 0;
-          border-bottom: 0.5px solid var(--m-divider, #e2ded8);
-          background: var(--m-paper, #f8f6f2);
+        .body {
+          max-width: var(--m-content-max-wide, 980px);
+          margin: 0 auto;
+          padding: 0 var(--m-page-padding, 16px);
+          width: 100%;
+          box-sizing: border-box;
         }
         .nav {
-          padding-left: 8px;
-          padding-right: 8px;
+          max-width: var(--m-content-max-wide, 980px);
+          margin: 0 auto;
+          width: 100%;
+          box-sizing: border-box;
+          padding-left: var(--m-page-padding, 16px);
+          padding-right: var(--m-page-padding, 16px);
+        }
+        .header {
+          margin: 0;
+          padding: 28px 0 24px;
+          gap: 18px;
+          border: 0;
+          border-bottom: 0.5px solid var(--m-divider, #e2ded8);
+          background: transparent;
+        }
+        .identity {
+          gap: 48px;
+          align-items: flex-start;
+        }
+        .avatar {
+          width: var(--m-avatar-xl, 150px);
+          height: var(--m-avatar-xl, 150px);
+          max-width: none;
+          max-height: none;
+          font-size: 42px;
+        }
+        .identity-text {
+          flex: 1;
+          min-width: 0;
+          padding-top: 8px;
+        }
+        .display-name {
+          font-size: 28px;
+        }
+        .stats {
+          gap: 36px;
+          margin-top: 16px;
+        }
+        .stat-val {
+          font-size: 18px;
+        }
+        .stat-lab {
+          font-size: 13px;
+        }
+        .mobile-actions {
+          display: none;
+        }
+        .desktop-actions {
+          display: flex;
+          margin-top: 18px;
+          gap: 10px;
+        }
+        .desktop-actions .text-pill {
+          flex: 0 0 auto;
+          min-width: 110px;
+        }
+        .text-pill.channel {
+          max-width: 280px;
+        }
+        .section-kicker,
+        .section-title {
+          padding-left: 0;
+          padding-right: 0;
+        }
+        .posts-cards {
+          display: none;
+        }
+        .posts-grid {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 4px;
+          padding: 0 0 24px;
+        }
+        .post-tile {
+          position: relative;
+          aspect-ratio: 1;
+          border: 0;
+          padding: 0;
+          margin: 0;
+          background: var(--m-canvas-deep, #edeae5);
+          overflow: hidden;
+          cursor: pointer;
+          color: inherit;
+        }
+        .post-tile img {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+          display: block;
+        }
+        .post-tile-fallback {
+          width: 100%;
+          height: 100%;
+          display: grid;
+          place-items: center;
+          padding: 16px;
+          box-sizing: border-box;
+          background: var(--m-matte, #f6f3ef);
+          border: 0.5px solid var(--m-border, #ddd8d1);
+        }
+        .post-tile-fallback span {
+          font-size: 13px;
+          line-height: 1.35;
+          color: var(--m-ink-secondary, #6b645d);
+          display: -webkit-box;
+          -webkit-line-clamp: 5;
+          -webkit-box-orient: vertical;
+          overflow: hidden;
+          text-align: left;
+          width: 100%;
+        }
+        .post-tile-badge {
+          position: absolute;
+          top: 8px;
+          right: 8px;
+          width: 22px;
+          height: 22px;
+          border-radius: 999px;
+          background: rgba(44, 40, 37, 0.72);
+          color: var(--m-paper, #f8f6f2);
+          font-size: 10px;
+          display: grid;
+          place-items: center;
+        }
+        .post-tile:hover {
+          opacity: 0.92;
         }
       }
-
     `,
   ],
 })
@@ -387,6 +548,29 @@ export class PublicProfilePageComponent implements OnInit {
 
   trackById(_: number, p: CountryPost): string {
     return p.id;
+  }
+
+  postThumb(post: CountryPost): string | null {
+    const thumb = resolveMediaUrl(post.thumb_url || '');
+    if (thumb) return thumb;
+    const t = String(post.media_type || '').toLowerCase();
+    if (t === 'image' || t === 'photo') return resolveMediaUrl(post.media_url || '') || null;
+    return null;
+  }
+
+  postIsVideo(post: CountryPost): boolean {
+    const t = String(post.media_type || '').toLowerCase();
+    return t === 'video' || t === 'reel' || t === 'spark';
+  }
+
+  postExcerpt(post: CountryPost): string {
+    const body = String(post.body || post.title || '').trim();
+    return body || 'Post';
+  }
+
+  openPost(post: CountryPost): void {
+    if (!post?.id) return;
+    void this.router.navigate(['/post', post.id]);
   }
 
   back(): void {

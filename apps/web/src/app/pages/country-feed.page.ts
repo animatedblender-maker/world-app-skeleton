@@ -238,11 +238,12 @@ type CountryTab = 'posts' | 'following' | 'media' | 'stats' | 'news';
           background: var(--m-canvas-muted, #f2f0ec);
         }
         .body {
-          width: 60%;
-          max-width: 60%;
-          min-width: min(100%, 520px);
+          width: 100%;
+          max-width: var(--m-feed-col-px, 680px);
+          min-width: 0;
           margin: 0 auto;
           padding: 12px 0 24px;
+          --m-feed-card-gap: var(--m-feed-card-gap, 12px);
         }
       }
       .body.pad {

@@ -79,7 +79,7 @@ import { NotificationsUiService } from '../core/services/notifications-ui.servic
       }
       .topbar-title {
         text-align: center;
-        font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+        font-family: var(--m-serif, 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif);
         font-size: 22px;
         font-weight: 400;
         letter-spacing: 0.5px;
@@ -103,8 +103,8 @@ import { NotificationsUiService } from '../core/services/notifications-ui.servic
         border: 0;
         background: transparent;
         color: var(--m-ink, #2c2825);
-        width: 44px;
-        height: 44px;
+        width: var(--m-icon-btn, 44px);
+        height: var(--m-icon-btn, 44px);
         display: grid;
         place-items: center;
         cursor: pointer;
@@ -118,37 +118,6 @@ import { NotificationsUiService } from '../core/services/notifications-ui.servic
       .topbar-icon svg {
         display: block;
       }
-      /* Desktop: Facebook-style content header over the feed column */
-      @media (min-width: 900px) {
-        .matterya-topbar {
-          min-height: 56px;
-          padding: 0 16px;
-          background: var(--m-surface, #fefdfb);
-          border-bottom: 0.5px solid var(--m-divider, #e2ded8);
-        }
-        .topbar-title {
-          font-size: 20px;
-          line-height: 56px;
-          text-align: left;
-          padding-left: 4px;
-        }
-        /* Left menu is the rail — hide hamburger on desktop */
-        .topbar-icon[aria-label='Menu'] {
-          display: none;
-        }
-        .topbar-actions {
-          min-width: 0;
-        }
-        .topbar-icon {
-          width: 40px;
-          height: 40px;
-          border-radius: 999px;
-          background: var(--m-canvas-muted, #f2f0ec);
-        }
-        .topbar-icon:hover {
-          background: var(--m-canvas-deep, #edeae5);
-        }
-      }
       .topbar-badge {
         position: absolute;
         top: 10px;
@@ -158,27 +127,55 @@ import { NotificationsUiService } from '../core/services/notifications-ui.servic
         border-radius: 999px;
         background: var(--m-danger, #ea000b);
       }
+      /* Desktop content header — rail owns nav; circular icon buttons */
       @media (min-width: 900px) {
         .matterya-topbar {
           min-height: 56px;
-          padding: 0 var(--m-page-padding, 28px);
+          height: 56px;
+          padding: 0 var(--m-page-padding, 16px);
           padding-top: env(safe-area-inset-top);
-          grid-template-columns: 48px 1fr auto;
-          background: rgba(254, 253, 251, 0.94);
+          grid-template-columns: 1fr auto;
+          background: var(--m-surface, #fefdfb);
+          border-bottom: 0.5px solid var(--m-divider, #e2ded8);
+          backdrop-filter: none;
+          -webkit-backdrop-filter: none;
         }
         .topbar-title {
           text-align: left;
-          font-size: 26px;
+          font-size: 24px;
           line-height: 56px;
+          padding-left: 4px;
           pointer-events: auto;
         }
-        .topbar-icon {
-          width: 48px;
-          height: 48px;
+        .topbar-icon[aria-label='Menu'] {
+          display: none;
         }
         .topbar-actions {
-          min-width: 96px;
-          gap: 4px;
+          min-width: 0;
+          gap: 8px;
+        }
+        .topbar-icon {
+          width: var(--m-icon-btn, 40px);
+          height: var(--m-icon-btn, 40px);
+          border-radius: 999px;
+          background: var(--m-canvas-muted, #f2f0ec);
+        }
+        .topbar-icon:hover {
+          background: var(--m-canvas-deep, #edeae5);
+        }
+        .topbar-badge {
+          top: 8px;
+          right: 8px;
+        }
+      }
+      @media (min-width: 1280px) {
+        .matterya-topbar {
+          min-height: 58px;
+          height: 58px;
+        }
+        .topbar-title {
+          font-size: 26px;
+          line-height: 58px;
         }
       }
     `,

@@ -171,9 +171,15 @@ import { ProfileService, type Profile } from '../core/services/profile.service';
       }
       .shell {
         min-height: 100vh;
-        max-width: 680px;
+        max-width: min(680px, var(--m-content-max-wide, 980px));
         margin: 0 auto;
         padding-bottom: 48px;
+      }
+      @media (min-width: 900px) {
+        .shell {
+          max-width: 720px;
+          padding-top: 8px;
+        }
       }
       .nav {
         display: grid;

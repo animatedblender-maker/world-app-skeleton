@@ -52,13 +52,13 @@ export type AdServeDebugModel = {
   selected_campaign_id: string | null;
 };
 
-@Injectable({ providedIn: 'root' })
 export type AdCreateEntitlementModel = {
   free_create: boolean;
   credits_available: number;
   product_id: string;
 };
 
+@Injectable({ providedIn: 'root' })
 export class AdsService {
   async createEntitlement(): Promise<AdCreateEntitlementModel> {
     const query = `

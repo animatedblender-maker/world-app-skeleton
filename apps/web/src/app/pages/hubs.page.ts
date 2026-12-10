@@ -1,11 +1,5 @@
 import { CommonModule } from '@angular/common';
-import {
-  AfterViewChecked,
-  ChangeDetectorRef,
-  Component,
-  ElementRef,
-  OnInit,
-} from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 
@@ -88,15 +82,11 @@ type HubsRail = {
           <!-- Continue watching -->
           <section class="shelf" *ngIf="continueRail.length">
             <div class="section-title">{{ copy.continueWatching }}</div>
-            <div
-              class="rail"
-              [attr.data-loop-n]="continueRail.length"
-              (scroll)="onContinueRailScroll($event)"
-            >
+            <div class="rail" (scroll)="onContinueRailScroll($event)">
               <button
                 type="button"
                 class="rail-card"
-                *ngFor="let p of loopedPosts(continueRail); trackBy: trackLooped"
+                *ngFor="let p of shelfPosts(continueRail); trackBy: trackById"
                 (click)="openVideo(p)"
               >
                 <div class="rail-thumb">
@@ -111,15 +101,11 @@ type HubsRail = {
           <!-- Because you watched -->
           <section class="shelf" *ngIf="becauseRail?.posts?.length">
             <div class="section-title">{{ becauseRail!.title }}</div>
-            <div
-              class="rail"
-              [attr.data-loop-n]="becauseRail!.posts.length"
-              (scroll)="onLoopingRailScroll($event, becauseRail!.posts.length)"
-            >
+            <div class="rail">
               <button
                 type="button"
                 class="rail-card"
-                *ngFor="let p of loopedPosts(becauseRail!.posts); trackBy: trackLooped"
+                *ngFor="let p of shelfPosts(becauseRail!.posts); trackBy: trackById"
                 (click)="openVideo(p)"
               >
                 <div class="rail-thumb">
@@ -133,15 +119,11 @@ type HubsRail = {
           <!-- From people like you -->
           <section class="shelf" *ngIf="peopleRail.length">
             <div class="section-title">From people like you</div>
-            <div
-              class="rail"
-              [attr.data-loop-n]="peopleRail.length"
-              (scroll)="onLoopingRailScroll($event, peopleRail.length)"
-            >
+            <div class="rail">
               <button
                 type="button"
                 class="rail-card wide"
-                *ngFor="let p of loopedPosts(peopleRail); trackBy: trackLooped"
+                *ngFor="let p of shelfPosts(peopleRail); trackBy: trackById"
                 (click)="openVideo(p)"
               >
                 <div class="rail-thumb">
@@ -169,16 +151,11 @@ type HubsRail = {
                 <div class="channel-name">{{ c.title }}</div>
               </button>
             </div>
-            <div
-              class="rail"
-              *ngIf="followingRail.length"
-              [attr.data-loop-n]="followingRail.length"
-              (scroll)="onLoopingRailScroll($event, followingRail.length)"
-            >
+            <div class="rail" *ngIf="followingRail.length">
               <button
                 type="button"
                 class="rail-card"
-                *ngFor="let p of loopedPosts(followingRail); trackBy: trackLooped"
+                *ngFor="let p of shelfPosts(followingRail); trackBy: trackById"
                 (click)="openVideo(p)"
               >
                 <div class="rail-thumb">
@@ -192,15 +169,11 @@ type HubsRail = {
           <!-- Vibe / category rails -->
           <section class="shelf" *ngFor="let rail of vibeRails; trackBy: trackRail">
             <div class="section-title">{{ rail.title }}</div>
-            <div
-              class="rail"
-              [attr.data-loop-n]="rail.posts.length"
-              (scroll)="onLoopingRailScroll($event, rail.posts.length)"
-            >
+            <div class="rail">
               <button
                 type="button"
                 class="rail-card"
-                *ngFor="let p of loopedPosts(rail.posts); trackBy: trackLooped"
+                *ngFor="let p of shelfPosts(rail.posts); trackBy: trackById"
                 (click)="openVideo(p)"
               >
                 <div class="rail-thumb">
@@ -214,15 +187,11 @@ type HubsRail = {
           <!-- More to watch -->
           <section class="shelf" *ngFor="let rail of moreRails; trackBy: trackRail">
             <div class="section-title">{{ rail.title }}</div>
-            <div
-              class="rail"
-              [attr.data-loop-n]="rail.posts.length"
-              (scroll)="onLoopingRailScroll($event, rail.posts.length)"
-            >
+            <div class="rail">
               <button
                 type="button"
                 class="rail-card"
-                *ngFor="let p of loopedPosts(rail.posts); trackBy: trackLooped"
+                *ngFor="let p of shelfPosts(rail.posts); trackBy: trackById"
                 (click)="openVideo(p)"
               >
                 <div class="rail-thumb">
@@ -710,93 +679,127 @@ type HubsRail = {
         font-size: 12px;
       }
 
-      /* Desktop = wider layout only, same Netflix components */
+      /* Desktop: multi-column shelves via --m-hubs-cols (YT / IG Explore density) */
       @media (min-width: 900px) {
         .hubs-shell {
-          padding-bottom: 24px;
+          padding-bottom: 40px;
+          background: var(--m-canvas-muted, #f2f0ec);
+        }
+        .hubs-body,
+        .library-screen {
+          max-width: var(--m-content-max-xl, 1180px);
+          margin: 0 auto;
+          padding: 8px 0 40px;
+          width: 100%;
+          box-sizing: border-box;
         }
         .home-bar,
         .library-tabs {
-          padding-left: 16px;
-          padding-right: 16px;
+          max-width: var(--m-content-max-xl, 1180px);
+          margin: 0 auto;
+          padding-left: var(--m-page-padding, 16px);
+          padding-right: var(--m-page-padding, 16px);
+          box-sizing: border-box;
+        }
+        .library-tabs {
+          background: transparent;
         }
         .hero {
-          padding: 0 16px 22px;
+          padding: 0 var(--m-page-padding, 16px) 24px;
         }
         .hero-media {
-          height: min(360px, 42vw);
+          height: min(420px, 34vw);
+          border-radius: 16px;
+        }
+        .hero-title {
+          font-size: clamp(24px, 2.4vw, 32px);
         }
         .section-title {
-          padding: 0 16px 12px;
-          font-size: 18px;
+          padding: 0 var(--m-page-padding, 16px) 14px;
+          font-size: 20px;
+        }
+        .shelf {
+          padding-bottom: 28px;
         }
         .rail,
         .channel-rail {
-          padding: 0 16px 6px;
-          gap: 14px;
+          display: grid;
+          grid-template-columns: repeat(var(--m-hubs-cols, 3), minmax(0, 1fr));
+          gap: 16px;
+          overflow: visible;
+          padding: 0 var(--m-page-padding, 16px);
+          scroll-snap-type: none;
         }
-        .rail-card {
-          flex: 0 0 240px;
-          width: 240px;
-          max-width: 240px;
-          min-width: 240px;
+        .channel-rail {
+          grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+          margin-bottom: 14px;
         }
+        .rail-card,
         .rail-card.wide {
-          flex: 0 0 260px;
-          width: 260px;
-          max-width: 260px;
-          min-width: 260px;
+          flex: unset;
+          width: 100%;
+          max-width: none;
+          min-width: 0;
+        }
+        .rail-thumb {
+          border-radius: 14px;
         }
         .rail-title {
-          font-size: 13px;
+          margin-top: 8px;
+          font-size: 14px;
+          line-height: 1.3;
         }
         .hubs-video-grid {
-          grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-          gap: 16px 14px;
-          padding: 0 16px;
+          grid-template-columns: repeat(var(--m-hubs-cols, 3), minmax(0, 1fr));
+          gap: 20px 16px;
+          padding: 0 var(--m-page-padding, 16px);
         }
         .sparks-grid {
-          grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-          gap: 10px;
-          padding: 0 16px;
+          grid-template-columns: repeat(var(--m-hubs-cols, 3), minmax(0, 1fr));
+          gap: 12px;
+          padding: 8px var(--m-page-padding, 16px) 24px;
         }
         .search-panel {
           left: var(--m-sidebar-w, 200px);
-          width: min(520px, calc(100vw - var(--m-sidebar-w, 200px)));
+          width: min(560px, calc(100vw - var(--m-sidebar-w, 200px)));
         }
         .search-backdrop {
           left: var(--m-sidebar-w, 200px);
         }
-      }
-      @media (min-width: 1400px) {
-        .rail-card {
-          flex: 0 0 260px;
-          width: 260px;
-          max-width: 260px;
-          min-width: 260px;
+        .search-head,
+        .search-channel {
+          max-width: none;
         }
-        .rail-card.wide {
-          flex: 0 0 280px;
-          width: 280px;
-          max-width: 280px;
-          min-width: 280px;
+      }
+      @media (min-width: 1280px) {
+        .hero-media {
+          height: min(460px, 30vw);
+        }
+        .section-title {
+          font-size: 22px;
+        }
+        .rail,
+        .hubs-video-grid {
+          gap: 18px 16px;
+        }
+      }
+      @media (min-width: 1600px) {
+        .rail-title {
+          font-size: 15px;
         }
         .hubs-video-grid {
-          grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-          gap: 18px 16px;
-          padding: 0 18px;
+          gap: 22px 18px;
         }
       }
     `,
   ],
 })
-export class HubsPageComponent implements OnInit, AfterViewChecked {
+export class HubsPageComponent implements OnInit {
   /** Product floor: unique media per dense Netflix row (iOS rails rebuild rule). */
   private static readonly railN = 15;
   private static readonly vibeRailCount = 3;
   private static readonly moreRailRows = 2;
   private static readonly softFloor = 6;
-  private static readonly railGapPx = 12;
 
   readonly copy = MatteryaCopy;
 
@@ -830,16 +833,12 @@ export class HubsPageComponent implements OnInit, AfterViewChecked {
 
   continueVisibleCount = HubsPageComponent.railN;
   private readonly continuePageSize = HubsPageComponent.railN;
-  private loopingJump = false;
-  private continueNearEndArmed = true;
-  private loopNeedsReset = false;
 
   constructor(
     public catalog: HubsCatalogService,
     private auth: AuthService,
     private cdr: ChangeDetectorRef,
     private follow: FollowService,
-    private host: ElementRef<HTMLElement>,
     private location: LocationService,
     private playback: HubsPlaybackService,
     private profiles: ProfileService,
@@ -849,18 +848,6 @@ export class HubsPageComponent implements OnInit, AfterViewChecked {
 
   ngOnInit(): void {
     void this.refresh();
-  }
-
-  ngAfterViewChecked(): void {
-    if (this.loading || this.mode !== 'home') return;
-    if (this.loopNeedsReset) {
-      const root = this.host.nativeElement;
-      root.querySelectorAll<HTMLElement>('.rail[data-loop-n]').forEach((el) => {
-        delete el.dataset['loopInit'];
-      });
-      this.loopNeedsReset = false;
-    }
-    this.initLoopingRailOffsets();
   }
 
   get playReels(): CountryPost[] {
@@ -973,7 +960,6 @@ export class HubsPageComponent implements OnInit, AfterViewChecked {
     this.followingRail = [];
     this.vibeRails = [];
     this.moreRails = [];
-    this.loopNeedsReset = true;
   }
 
   /**
@@ -1154,7 +1140,6 @@ export class HubsPageComponent implements OnInit, AfterViewChecked {
       row += 1;
     }
     this.moreRails = more;
-    this.loopNeedsReset = true;
   }
 
   private becauseYouWatchedTitle(post: CountryPost): string {
@@ -1169,61 +1154,13 @@ export class HubsPageComponent implements OnInit, AfterViewChecked {
     return `Because you watched ${raw.slice(0, maxChars).trim()}…`;
   }
 
-  /** 2-cycle DOM for endless rails; short shelves stay a plain row. */
-  loopedPosts(posts: CountryPost[]): CountryPost[] {
-    if (!posts?.length) return [];
-    if (posts.length < 3) return posts;
-    return posts.concat(posts);
-  }
-
-  trackLooped(index: number, p: CountryPost): string {
-    return `${index}-${p.id}`;
+  /** Unique shelf cards — desktop grids + mobile horizontal rows. */
+  shelfPosts(posts: CountryPost[]): CountryPost[] {
+    return posts?.length ? posts : [];
   }
 
   onContinueRailScroll(ev: Event): void {
-    const n = this.continueRail.length;
-    this.onLoopingRailScroll(ev, n);
-    if (n < 3) {
-      this.growContinueIfNearEnd(ev);
-      return;
-    }
-    if (!this.continueNearEndArmed) return;
-    const el = ev.target as HTMLElement | null;
-    if (!el) return;
-    const first = el.children[0] as HTMLElement | undefined;
-    if (!first?.offsetWidth) return;
-    const stride = first.offsetWidth + HubsPageComponent.railGapPx;
-    const cycleWidth = n * stride;
-    if (cycleWidth <= 0) return;
-    const logical = Math.floor((el.scrollLeft % cycleWidth) / stride);
-    if (logical > n * 0.72) {
-      this.continueNearEndArmed = false;
-      this.growContinueRail();
-      window.setTimeout(() => {
-        this.continueNearEndArmed = true;
-      }, 1200);
-    }
-  }
-
-  onLoopingRailScroll(ev: Event, n: number): void {
-    if (n < 3 || this.loopingJump) return;
-    const el = ev.target as HTMLElement | null;
-    if (!el) return;
-    const first = el.children[0] as HTMLElement | undefined;
-    if (!first?.offsetWidth) return;
-    const stride = first.offsetWidth + HubsPageComponent.railGapPx;
-    const cycleWidth = n * stride;
-    if (cycleWidth <= 0) return;
-
-    if (el.scrollLeft < cycleWidth * 0.35) {
-      this.loopingJump = true;
-      el.scrollLeft += cycleWidth;
-      this.loopingJump = false;
-    } else if (el.scrollLeft > cycleWidth * 1.35) {
-      this.loopingJump = true;
-      el.scrollLeft -= cycleWidth;
-      this.loopingJump = false;
-    }
+    this.growContinueIfNearEnd(ev);
   }
 
   private growContinueIfNearEnd(event: Event): void {
@@ -1248,25 +1185,6 @@ export class HubsPageComponent implements OnInit, AfterViewChecked {
       ids.add(p.id);
     }
     this.paint();
-  }
-
-  /** Seed each looping rail to cycle-1 head so both edges can wrap. */
-  private initLoopingRailOffsets(): void {
-    const root = this.host.nativeElement;
-    const rails = root.querySelectorAll<HTMLElement>('.rail[data-loop-n]');
-    for (const el of Array.from(rails)) {
-      if (el.dataset['loopInit'] === '1') continue;
-      const n = Number(el.getAttribute('data-loop-n') || 0);
-      if (n < 3) {
-        el.dataset['loopInit'] = '1';
-        continue;
-      }
-      const first = el.children[0] as HTMLElement | undefined;
-      if (!first?.offsetWidth) continue;
-      const stride = first.offsetWidth + HubsPageComponent.railGapPx;
-      el.scrollLeft = n * stride;
-      el.dataset['loopInit'] = '1';
-    }
   }
 
   openLibrary(): void {

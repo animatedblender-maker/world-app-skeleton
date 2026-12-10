@@ -1,5 +1,12 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
+import {
+  ChangeDetectorRef,
+  Component,
+  ElementRef,
+  OnDestroy,
+  OnInit,
+  ViewChild,
+} from '@angular/core';
 import { NavigationEnd, Router } from '@angular/router';
 import { Subscription } from 'rxjs';
 
@@ -39,7 +46,14 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
         <span class="tab-label">Masquerade</span>
       </button>
 
-      <button type="button" class="create-btn" aria-label="Create" (click)="toggleCreateMenu($event)">
+      <button
+        #createBtn
+        type="button"
+        class="create-btn"
+        aria-label="Create"
+        [attr.aria-expanded]="createMenuOpen"
+        (click)="toggleCreateMenu($event)"
+      >
         <span class="create-plus">+</span>
         <span class="tab-label">Create</span>
       </button>
@@ -111,12 +125,17 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
       (click)="closeCreateMenu()"
     ></button>
 
-    <div class="create-sheet" *ngIf="createMenuOpen">
+    <div
+      class="create-sheet"
+      *ngIf="createMenuOpen"
+      [style.top]="createMenuTop != null ? createMenuTop + 'px' : null"
+      role="menu"
+      aria-label="Create"
+    >
       <div class="create-handle"></div>
       <div class="create-head">
         <div>
           <div class="create-title">Create</div>
-          <div class="create-sub">Share with your country</div>
         </div>
         <button type="button" class="create-close" (click)="closeCreateMenu()" aria-label="Close">×</button>
       </div>
@@ -150,7 +169,7 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
         transition: transform 180ms ease, opacity 180ms ease;
       }
       :host.hidden {
-        transform: translateY(calc(var(--tabs-height, 49px) + env(safe-area-inset-bottom) + 6px));
+        transform: translateY(calc(var(--tabs-height, 50px) + env(safe-area-inset-bottom) + 6px));
         opacity: 0;
         pointer-events: none;
       }
@@ -168,7 +187,7 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
         width: 100%;
         margin: 0;
         padding: 2px 4px calc(2px + env(safe-area-inset-bottom));
-        min-height: calc(var(--tabs-height, 49px) + env(safe-area-inset-bottom));
+        min-height: calc(var(--tabs-height, 50px) + env(safe-area-inset-bottom));
         background: rgba(253, 252, 250, 0.96);
         border-top: 0.5px solid var(--m-divider, #e2ded8);
         box-shadow: 0 -8px 24px rgba(44, 40, 37, 0.04);
@@ -310,7 +329,7 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
         padding: 0 20px 10px;
       }
       .create-title {
-        font-family: 'Iowan Old Style', Palatino, Georgia, serif;
+        font-family: var(--m-serif, 'Iowan Old Style', Palatino, Georgia, serif);
         font-size: 24px;
         color: var(--m-ink, #2c2825);
       }
@@ -353,14 +372,14 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
         color: var(--m-ink-muted, #948b82);
       }
 
-      /* —— Desktop: compact left nav (~220–260px) so feed can fill the rest —— */
+      /* Desktop left rail — IG/X proportions, Matterya paper/ink */
       @media (min-width: 900px) {
         :host {
           top: 0;
           bottom: 0;
           left: 0;
           right: auto;
-          width: var(--m-sidebar-w, 220px);
+          width: var(--m-sidebar-w, 244px);
           transform: none !important;
           opacity: 1 !important;
           pointer-events: auto;
@@ -369,7 +388,7 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
           box-shadow: none;
         }
         :host.hidden {
-          transform: translateX(calc(-1 * var(--m-sidebar-w, 220px) - 8px)) !important;
+          transform: translateX(calc(-1 * var(--m-sidebar-w, 244px) - 8px)) !important;
           opacity: 0 !important;
           pointer-events: none;
         }
@@ -377,10 +396,10 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
           display: flex;
           flex-direction: column;
           align-content: stretch;
-          gap: 2px;
+          gap: 4px;
           height: 100%;
           min-height: 100%;
-          padding: 12px 10px 16px;
+          padding: 16px 12px 20px;
           border-top: 0;
           box-shadow: none;
           background: transparent;
@@ -393,29 +412,31 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
         }
         .rail-brand {
           display: block;
-          font-family: 'Iowan Old Style', Palatino, Georgia, serif;
-          font-size: 22px;
+          font-family: var(--m-serif, 'Iowan Old Style', Palatino, Georgia, serif);
+          font-size: 28px;
           font-weight: 400;
-          letter-spacing: 0.02em;
+          letter-spacing: 0.01em;
           color: var(--m-ink, #2c2825);
-          padding: 6px 12px 14px;
-          margin-bottom: 2px;
+          padding: 8px 14px 18px;
+          margin-bottom: 4px;
+          line-height: 1.15;
         }
         .tab-label {
           display: inline;
-          font-size: 15px;
-          font-weight: 600;
+          font-size: 15.5px;
+          font-weight: 500;
           letter-spacing: 0;
+          color: inherit;
         }
         .tab-btn {
           display: flex;
           flex-direction: row;
           align-items: center;
           justify-content: flex-start;
-          gap: 12px;
+          gap: 14px;
           width: 100%;
-          min-height: 44px;
-          padding: 10px 12px;
+          min-height: 50px;
+          padding: 12px 14px;
           border-radius: 999px;
           place-items: unset;
         }
@@ -423,19 +444,24 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
           background: rgba(44, 40, 37, 0.06);
         }
         .tab-btn.active {
-          background: rgba(44, 40, 37, 0.08);
+          background: rgba(44, 40, 37, 0.1);
         }
         .tab-btn.active .tab-label {
-          font-weight: 700;
+          font-weight: 600;
         }
         .tab-svg {
-          width: 22px;
-          height: 22px;
+          width: 25px;
+          height: 25px;
           flex-shrink: 0;
+        }
+        .hubs-tab-mark,
+        .hubs-tab-mark .hubs-tv {
+          width: 26px;
+          height: 26px;
         }
         .tab-dot {
           top: 50%;
-          right: 12px;
+          right: 14px;
           transform: translateY(-50%);
         }
         .create-btn {
@@ -443,12 +469,12 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
           flex-direction: row;
           align-items: center;
           justify-content: flex-start;
-          gap: 12px;
+          gap: 14px;
           width: 100%;
           height: auto;
-          min-height: 44px;
-          padding: 10px 12px;
-          margin: 6px 0 8px;
+          min-height: 50px;
+          padding: 12px 14px;
+          margin: 8px 0 10px;
           transform: none;
           border-radius: 999px;
           background: var(--m-ink, #2c2825);
@@ -460,13 +486,14 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
         .create-plus {
           width: 26px;
           height: 26px;
-          font-size: 20px;
+          font-size: 22px;
           border-radius: 8px;
           color: inherit;
-          background: rgba(255, 255, 255, 0.08);
+          background: rgba(255, 255, 255, 0.1);
         }
         .create-btn .tab-label {
           color: inherit;
+          font-weight: 600;
         }
         .profile-tab {
           margin-top: auto;
@@ -477,32 +504,54 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
           height: 26px;
         }
         .create-backdrop {
-          left: var(--m-sidebar-w, 220px);
+          left: var(--m-sidebar-w, 244px);
+          background: transparent;
         }
         .create-sheet {
-          left: calc(var(--m-sidebar-w, 220px) + 12px);
+          left: calc(var(--m-sidebar-w, 244px) + 10px);
           right: auto;
           bottom: auto;
-          top: 50%;
-          transform: translateY(-50%);
-          width: min(420px, calc(100vw - var(--m-sidebar-w, 220px) - 32px));
-          border-radius: 12px;
+          top: 160px;
+          transform: none;
+          width: min(300px, calc(100vw - var(--m-sidebar-w, 244px) - 28px));
+          border-radius: 14px;
           border: 0.5px solid var(--m-border, #ddd8d1);
-          box-shadow: 0 24px 60px rgba(44, 40, 37, 0.18);
-          padding-bottom: 12px;
+          box-shadow: 0 12px 40px rgba(44, 40, 37, 0.16);
+          padding: 6px 0 10px;
         }
         .create-handle {
           display: none;
+        }
+        .create-head {
+          padding: 8px 16px 6px;
+        }
+        .create-title {
+          font-size: 18px;
+        }
+        .create-close {
+          width: 32px;
+          height: 32px;
+          font-size: 20px;
+        }
+        .create-row {
+          padding: 12px 16px;
+        }
+        .create-row-title {
+          font-size: 15px;
         }
       }
     `,
   ],
 })
 export class BottomTabsComponent implements OnInit, OnDestroy {
+  @ViewChild('createBtn') createBtn?: ElementRef<HTMLButtonElement>;
+
   active: TabKey = 'feed';
   messagesUnreadCount = 0;
   tabsHidden = false;
   createMenuOpen = false;
+  /** Desktop popover top (px); ignored on mobile bottom sheet. */
+  createMenuTop: number | null = null;
   avatarUrl: string | null = null;
   avatarInitials = 'ME';
 
@@ -511,6 +560,7 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
   private unreadRefreshInFlight = false;
   private lastScrollTop = 0;
   private scrollHandler = (event: Event) => this.handleScroll(event);
+  private resizeHandler = () => this.repositionCreateMenu();
 
   constructor(
     private router: Router,
@@ -536,6 +586,7 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
       if (event instanceof NavigationEnd) {
         this.syncActive(event.urlAfterRedirects || event.url);
         this.createMenuOpen = false;
+        this.createMenuTop = null;
         // Re-fetch when returning to app chrome (avatar may have changed on /me).
         if (this.active === 'feed' || this.active === 'profile') {
           void this.loadProfileAvatar();
@@ -546,6 +597,7 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
     void this.refreshUnreadMessages();
     this.unreadPollTimer = window.setInterval(() => this.refreshUnreadMessages(), 20000);
     window.addEventListener('scroll', this.scrollHandler, true);
+    window.addEventListener('resize', this.resizeHandler);
   }
 
   ngOnDestroy(): void {
@@ -555,6 +607,7 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
       this.unreadPollTimer = null;
     }
     window.removeEventListener('scroll', this.scrollHandler, true);
+    window.removeEventListener('resize', this.resizeHandler);
   }
 
   goFeed(): void {
@@ -585,10 +638,37 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
   toggleCreateMenu(event?: Event): void {
     event?.stopPropagation();
     this.createMenuOpen = !this.createMenuOpen;
+    if (this.createMenuOpen) {
+      this.repositionCreateMenu();
+    } else {
+      this.createMenuTop = null;
+    }
   }
 
   closeCreateMenu(): void {
     this.createMenuOpen = false;
+    this.createMenuTop = null;
+  }
+
+  private repositionCreateMenu(): void {
+    if (!this.createMenuOpen) return;
+    if (typeof window === 'undefined' || window.innerWidth < 900) {
+      this.createMenuTop = null;
+      return;
+    }
+    const btn = this.createBtn?.nativeElement;
+    if (!btn) {
+      this.createMenuTop = 160;
+      return;
+    }
+    const rect = btn.getBoundingClientRect();
+    const menuH = 280;
+    const pad = 12;
+    let top = rect.top;
+    if (top + menuH > window.innerHeight - pad) {
+      top = Math.max(pad, window.innerHeight - menuH - pad);
+    }
+    this.createMenuTop = Math.round(top);
   }
 
   create(kind: 'post' | 'video' | 'spark' | 'moment'): void {

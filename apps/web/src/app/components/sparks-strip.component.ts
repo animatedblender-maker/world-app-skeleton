@@ -45,15 +45,16 @@ import { resolveMediaUrl } from '../core/utils/media-url.util';
         align-items: flex-start;
         justify-content: space-between;
         gap: 12px;
-        padding: 0 16px 10px;
+        padding: 0 var(--m-feed-text-inset, 16px) 10px;
       }
       .title {
-        font-size: 17px;
+        font-size: var(--m-text-lg, 18px);
         font-weight: 650;
         color: var(--m-ink, #2c2825);
+        line-height: 1.2;
       }
       .sub {
-        font-size: 12px;
+        font-size: var(--m-text-xs, 11px);
         color: var(--m-ink-muted, #948b82);
         margin-top: 2px;
       }
@@ -61,11 +62,12 @@ import { resolveMediaUrl } from '../core/utils/media-url.util';
         border: 0;
         background: transparent;
         font-family: 'Iowan Old Style', Palatino, Georgia, serif;
-        font-size: 14px;
+        font-size: var(--m-text-sm, 13px);
         color: var(--m-ink, #2c2825);
         cursor: pointer;
         white-space: nowrap;
         padding: 0;
+        min-height: var(--m-control-h, 44px);
       }
       .brand b {
         font-family: system-ui, -apple-system, sans-serif;
@@ -75,19 +77,21 @@ import { resolveMediaUrl } from '../core/utils/media-url.util';
         display: flex;
         gap: 10px;
         overflow-x: auto;
-        padding: 0 16px;
+        padding: 0 var(--m-feed-text-inset, 16px);
         scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
       }
       .rail::-webkit-scrollbar {
         display: none;
       }
+      /* Mobile thumbs stay compact; desktop social rail ~148–168px */
       .tile {
-        flex: 0 0 96px;
-        width: 96px;
+        flex: 0 0 108px;
+        width: 108px;
         aspect-ratio: 9 / 16;
         border: 0;
         padding: 0;
-        border-radius: 12px;
+        border-radius: var(--m-card-radius, 12px);
         overflow: hidden;
         background: #171412;
         position: relative;
@@ -98,6 +102,36 @@ import { resolveMediaUrl } from '../core/utils/media-url.util';
         height: 100%;
         object-fit: cover;
         display: block;
+      }
+      @media (min-width: 900px) {
+        .sparks-strip {
+          padding: 4px 0 8px;
+        }
+        .head,
+        .rail {
+          padding-left: 0;
+          padding-right: 0;
+        }
+        .title {
+          font-size: var(--m-text-lg, 20px);
+        }
+        .sub {
+          font-size: var(--m-text-sm, 13px);
+        }
+        .rail {
+          gap: 12px;
+        }
+        .tile {
+          flex: 0 0 156px;
+          width: 156px;
+          border-radius: var(--m-card-radius, 12px);
+        }
+      }
+      @media (min-width: 1280px) {
+        .tile {
+          flex: 0 0 168px;
+          width: 168px;
+        }
       }
     `,
   ],

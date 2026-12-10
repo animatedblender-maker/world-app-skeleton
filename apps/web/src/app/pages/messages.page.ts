@@ -652,7 +652,7 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
     }
     .layout{
       display:grid;
-      grid-template-columns:320px 1fr;
+      grid-template-columns:var(--m-messages-list-w, 360px) minmax(0, 1fr);
       gap:0;
       align-items:stretch;
       flex:1;
@@ -678,6 +678,9 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
       border-right:0.5px solid var(--m-divider, #e2ded8);
       min-height:0;
       overflow:auto;
+      width:100%;
+      max-width:var(--m-messages-list-w, 360px);
+      box-sizing:border-box;
     }
     .panel-title{
       position:sticky;
@@ -822,7 +825,8 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
       display:flex;
       align-items:center;
       gap:12px;
-      padding:10px 14px;
+      padding:12px 14px;
+      min-height:68px;
       margin:0 6px;
       border-radius:14px;
       border:0;
@@ -845,8 +849,10 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
       flex:0 0 auto;
     }
     .avatar{
-      width:48px;
-      height:48px;
+      width:var(--m-avatar-sm, 44px);
+      height:var(--m-avatar-sm, 44px);
+      min-width:40px;
+      min-height:40px;
       border-radius:50%;
       overflow:hidden;
       background:var(--m-canvas-muted, #f2f0ec);
@@ -912,14 +918,18 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
       flex-shrink:0;
     }
     .thread-header{
+      position:sticky;
+      top:0;
+      z-index:2;
       display:flex;
       align-items:center;
       gap:10px;
       padding:8px 12px;
-      min-height:52px;
+      min-height:56px;
       border-bottom:0.5px solid var(--m-divider, #e2ded8);
       background:var(--m-canvas, #f8f6f2);
       min-width:0;
+      flex-shrink:0;
     }
     .thread-meta{ min-width:0; flex:1; }
     .thread-name{
@@ -963,14 +973,20 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
       flex-direction:column;
       align-items:center;
       justify-content:center;
-      gap:6px;
-      padding:40px 24px;
+      gap:8px;
+      padding:48px 32px;
       text-align:center;
       color:var(--m-ink-muted, #948b82);
+      min-height:0;
     }
-    .thread-empty-icon{ font-size:36px; line-height:1; margin-bottom:8px; opacity:0.7; }
-    .thread-empty-title{ font-size:17px; font-weight:650; color:var(--m-ink, #2c2825); }
-    .thread-empty-sub{ font-size:14px; }
+    .thread-empty-icon{ font-size:42px; line-height:1; margin-bottom:10px; opacity:0.65; }
+    .thread-empty-title{
+      font-family:var(--m-serif, Georgia, serif);
+      font-size:22px;
+      font-weight:400;
+      color:var(--m-ink, #2c2825);
+    }
+    .thread-empty-sub{ font-size:14px; max-width:280px; line-height:1.45; }
     .messages{
       flex:1;
       display:flex;
@@ -1715,7 +1731,8 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
       }
       .card{ height:100%; }
       .layout{
-        grid-template-columns:minmax(320px, min(380px, 34vw)) minmax(0, 1fr);
+        /* IG/FB Messenger: fixed ~360 inbox + thread fills rest */
+        grid-template-columns:var(--m-messages-list-w, 360px) minmax(0, 1fr);
         max-width:none;
         width:100%;
         margin:0;
@@ -1728,18 +1745,53 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
         background:var(--m-paper, #f8f6f2);
         padding:0 0 12px;
         gap:2px;
-        min-width:320px;
+        width:var(--m-messages-list-w, 360px);
+        max-width:var(--m-messages-list-w, 360px);
+        min-width:var(--m-messages-list-w, 360px);
+      }
+      .panel-title{
+        position:sticky;
+        top:0;
+        z-index:3;
+        min-height:56px;
+        background:var(--m-surface, #fefdfb);
+      }
+      .avatar{
+        width:var(--m-avatar-md, 48px);
+        height:var(--m-avatar-md, 48px);
+      }
+      .conversation{
+        min-height:72px;
+        padding:14px 16px;
+        margin:0 8px;
+        width:calc(100% - 16px);
       }
       .thread{ background:var(--m-paper, #f8f6f2); min-height:0; }
       .thread-header{
-        background:var(--m-canvas, #f8f6f2);
+        position:sticky;
+        top:0;
+        z-index:3;
+        background:var(--m-surface, #fefdfb);
         border-bottom:0.5px solid var(--m-divider, #e2ded8);
-        padding:8px 16px;
-        min-height:52px;
+        padding:10px 20px;
+        min-height:60px;
       }
-      .message-list{ padding:16px 20px 20px; gap:12px; }
+      .thread-empty{
+        padding:64px 40px;
+      }
+      .thread-empty-title{ font-size:26px; }
+      .thread-empty-sub{ font-size:15px; max-width:320px; }
+      .message-list{ padding:20px 24px 24px; gap:12px; }
       .bubble-col{ max-width:min(62%, 420px); }
-      .composer{ padding:12px 20px calc(12px + env(safe-area-inset-bottom)); }
+      /* Composer stays above hubs mini dock hole; no bottom-tabs on desktop */
+      .composer{
+        position:sticky;
+        bottom:0;
+        z-index:5;
+        padding:14px 20px 16px;
+        padding-bottom:16px;
+      }
+      .hubs-dock-hole{ height:var(--hubs-mini-dock-h, 56px); }
       /* Desktop: explicit Archive/Delete; swipe chrome unused */
       .inbox-actions{ display:flex; }
       .swipe-actions{ display:none !important; }
@@ -1753,6 +1805,8 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
         gap:0;
       }
       .panel{
+        max-width:none;
+        width:100%;
         max-height:none;
         overflow:auto;
         border-right:0;
@@ -1763,6 +1817,13 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
       .messages, .message-list{ min-height:0; }
       /* Mobile: swipe reveal; keep compact explicit buttons too */
       .inbox-actions{ padding-top:2px; }
+      /* Composer clears hubs dock + bottom tabs when list shown */
+      .composer{
+        padding-bottom:calc(12px + env(safe-area-inset-bottom));
+      }
+      .wrap.hubs-docked .composer{
+        padding-bottom:calc(12px + env(safe-area-inset-bottom));
+      }
     }
     @media (max-width: 600px){
       .wrap{ padding:0; }

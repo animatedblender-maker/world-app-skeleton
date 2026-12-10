@@ -261,17 +261,24 @@ import { VideoPlayerComponent } from './video-player.component';
       .card:not(.edge) {
         background: var(--m-surface, #fefdfb);
         border: 0.5px solid var(--m-border, #ddd8d1);
-        border-radius: var(--m-card-radius, 8px);
-        /* Facebook: card fills the ~680px feed column */
-        margin: 0 var(--m-feed-card-gap, 0px) 16px;
+        border-radius: var(--m-card-radius, 12px);
+        /* Full width of feed column; vertical gap from --m-feed-card-gap on desktop */
+        margin: 0 0 16px;
         overflow: hidden;
         box-shadow: 0 1px 2px rgba(44, 40, 37, 0.04);
+      }
+      @media (min-width: 900px) {
+        .card:not(.edge) {
+          margin-bottom: 0; /* parent .feed-body gap uses --m-feed-card-gap */
+          border-radius: var(--m-card-radius, 12px);
+          box-shadow: 0 1px 3px rgba(44, 40, 37, 0.06);
+        }
       }
       .journal-head {
         display: flex;
         align-items: flex-start;
         gap: 12px;
-        padding: 12px 16px 10px;
+        padding: 12px var(--m-feed-text-inset, 16px) 10px;
       }
       .author-hit {
         display: flex;
@@ -285,6 +292,7 @@ import { VideoPlayerComponent } from './video-player.component';
         text-align: left;
         color: inherit;
         cursor: pointer;
+        min-height: var(--m-control-h, 44px);
       }
       .avatar {
         width: var(--m-avatar-sm, 40px);
@@ -294,7 +302,7 @@ import { VideoPlayerComponent } from './video-player.component';
         background: var(--m-canvas-deep, #edeae5);
         display: grid;
         place-items: center;
-        font-size: 12px;
+        font-size: var(--m-text-xs, 11px);
         font-weight: 700;
         flex-shrink: 0;
         box-shadow: inset 0 0 0 1px rgba(44, 40, 37, 0.1);
@@ -305,13 +313,13 @@ import { VideoPlayerComponent } from './video-player.component';
         object-fit: cover;
       }
       .name {
-        font-size: 14px;
+        font-size: var(--m-text-base, 15px);
         font-weight: 650;
         line-height: 1.2;
       }
       .loc,
       .time {
-        font-size: 11px;
+        font-size: var(--m-text-xs, 11px);
         color: var(--m-ink-muted, #948b82);
         margin-top: 2px;
       }
@@ -328,18 +336,22 @@ import { VideoPlayerComponent } from './video-player.component';
         font-size: 18px;
         line-height: 1;
         cursor: pointer;
-        padding: 0 4px;
+        padding: 0;
+        width: var(--m-icon-btn, 44px);
+        height: var(--m-icon-btn, 44px);
+        display: grid;
+        place-items: center;
       }
       .headline-row {
         display: flex;
         align-items: flex-start;
         gap: 8px;
-        margin: 0 16px 10px;
+        margin: 0 var(--m-feed-text-inset, 16px) 10px;
         cursor: pointer;
       }
       .headline {
         font-family: 'Iowan Old Style', Palatino, Georgia, serif;
-        font-size: 17px;
+        font-size: var(--m-text-lg, 18px);
         font-weight: 500;
         line-height: 1.3;
         margin: 0;
@@ -540,8 +552,8 @@ import { VideoPlayerComponent } from './video-player.component';
         letter-spacing: 0.35px;
       }
       .body {
-        margin: 10px 16px 4px;
-        font-size: 15px;
+        margin: 10px var(--m-feed-text-inset, 16px) 4px;
+        font-size: var(--m-text-base, 15px);
         line-height: 1.45;
         color: var(--m-ink-secondary, #6b645d);
         white-space: pre-wrap;
@@ -568,8 +580,9 @@ import { VideoPlayerComponent } from './video-player.component';
       .actions {
         display: flex;
         align-items: center;
-        gap: 18px;
-        padding: 8px 16px 4px;
+        gap: 8px;
+        padding: 4px var(--m-feed-text-inset, 16px);
+        min-height: var(--m-control-h, 44px);
       }
       .actions-spacer {
         flex: 1;
@@ -583,6 +596,9 @@ import { VideoPlayerComponent } from './video-player.component';
         display: grid;
         place-items: center;
         line-height: 0;
+        width: var(--m-icon-btn, 44px);
+        height: var(--m-icon-btn, 44px);
+        flex-shrink: 0;
       }
       .act.muted {
         color: var(--m-ink-muted, #948b82);
@@ -606,10 +622,10 @@ import { VideoPlayerComponent } from './video-player.component';
         height: 21px;
       }
       .meta {
-        padding: 0 16px 12px;
+        padding: 0 var(--m-feed-text-inset, 16px) 12px;
       }
       .likes {
-        font-size: 14px;
+        font-size: var(--m-text-base, 15px);
         font-weight: 650;
         margin-bottom: 4px;
         color: var(--m-ink, #2c2825);
@@ -618,12 +634,13 @@ import { VideoPlayerComponent } from './video-player.component';
         border: 0;
         background: transparent;
         padding: 0;
-        font-size: 14px;
+        min-height: var(--m-control-h, 44px);
+        font-size: var(--m-text-sm, 13px);
         color: var(--m-ink-muted, #948b82);
         cursor: pointer;
       }
       .inline-comments {
-        padding: 0 16px 14px;
+        padding: 0 var(--m-feed-text-inset, 16px) 14px;
       }
       .inline-comments-rule {
         height: 0.5px;
