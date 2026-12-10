@@ -22,11 +22,13 @@ import { AdsService, type AdSlotModel } from '../core/services/ads.service';
   template: `
     <div
       class="video-shell"
+      tabindex="0"
       [class.is-playing]="isPlaying"
       [class.matterya-chrome]="showsControls"
       [class.chrome-visible]="shouldShowChrome"
       (mousemove)="revealControls()"
       (touchstart)="revealControls()"
+      (keydown)="onShellKey($event, videoEl)"
     >
       <video
         #videoEl
@@ -985,15 +987,11 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
       event.stopPropagation();
       return;
     }
-    // iOS: tap toggles chrome visibility; play/pause is the matte button.
+    // YouTube / Dailymotion: click the film toggles play/pause and shows chrome.
     if (this.showsControls) {
       event.stopPropagation();
-      if (this.controlsVisible && this.isPlaying) {
-        this.controlsVisible = false;
-        this.clearHideTimer();
-      } else {
-        this.revealControls();
-      }
+      this.togglePlay(video, event);
+      this.revealControls();
       return;
     }
     if (this.tapBehavior === 'emit') {
@@ -1036,6 +1034,24 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
       new CustomEvent('video-player-mute', { detail: VideoPlayerComponent.globalMuted })
     );
     this.revealControls();
+  }
+
+  /** Space / K = play-pause; F = fullscreen (YouTube/Dailymotion). */
+  onShellKey(event: KeyboardEvent, video: HTMLVideoElement): void {
+    if (this.isAdMode) return;
+    const target = event.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+    const key = event.key;
+    if (key === ' ' || key === 'k' || key === 'K') {
+      event.preventDefault();
+      this.togglePlay(video, event);
+      this.revealControls();
+      return;
+    }
+    if ((key === 'f' || key === 'F') && this.allowsFullscreen) {
+      event.preventDefault();
+      this.toggleFullscreen(video, event);
+    }
   }
 
   toggleFullscreen(video: HTMLVideoElement, event: Event): void {

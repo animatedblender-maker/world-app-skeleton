@@ -52,8 +52,8 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
               [preload]="'auto'"
               [showMute]="true"
               [showsControls]="true"
-              [allowsFullscreen]="false"
-              centerOverlayMode="always"
+              [allowsFullscreen]="true"
+              centerOverlayMode="on-click"
               (timeUpdate)="onTime($event)"
               (playState)="onPlayState($event)"
               (aspectRatio)="onVideoAspect($event)"
@@ -559,6 +559,22 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
       :host ::ng-deep .hubs-watch-player .center-play,
       :host ::ng-deep .hubs-watch-player .mute-toggle {
         display: none !important;
+      }
+      /* Keep fullscreen chrome usable when the shell leaves the stage. */
+      :host ::ng-deep .hubs-watch-player .video-shell:fullscreen,
+      :host ::ng-deep .hubs-watch-player .video-shell.is-fullscreen {
+        position: fixed !important;
+        inset: 0 !important;
+        width: 100vw !important;
+        height: 100vh !important;
+        max-height: none !important;
+        border-radius: 0 !important;
+        z-index: 10000 !important;
+        background: #000 !important;
+      }
+      :host ::ng-deep .hubs-watch-player .video-shell:fullscreen video,
+      :host ::ng-deep .hubs-watch-player .video-shell.is-fullscreen video {
+        object-fit: contain !important;
       }
       .no-media {
         position: absolute;
