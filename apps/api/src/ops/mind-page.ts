@@ -601,9 +601,7 @@ async function generateUsersReport(){
         + '</tr>'
       ).join('');
       html += '</tbody></table>';
-      if (r.total > users.length) {
-        html += '<p class="muted">Showing latest '+fmt(users.length)+' of '+fmt(r.total)+' users.</p>';
-      }
+      html += '<p class="muted">Showing all '+fmt(users.length)+' users.</p>';
       $('usersTableWrap').innerHTML = html;
     }
   } catch (err) {

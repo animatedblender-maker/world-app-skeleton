@@ -420,8 +420,8 @@ function normalizeSettings(input: Partial<AdminSettings> | null | undefined): Ad
                 <div>{{ user.country_name || '—' }}</div>
                 <div>{{ user.birthdate || '—' }}</div>
               </div>
-              <div class="card-sub" *ngIf="report.total > report.users.length">
-                Showing latest {{ report.users.length }} of {{ report.total }} users.
+              <div class="card-sub">
+                Showing all {{ report.users.length }} users.
               </div>
             </div>
             <ng-template #noUsersList>

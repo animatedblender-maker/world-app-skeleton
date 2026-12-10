@@ -566,7 +566,6 @@ export async function getNewUsersReport(periodRaw?: unknown): Promise<NewUsersRe
       from public.profiles p
       ${whereSql}
       order by p.created_at desc
-      limit 500
       `,
       params
     ),
