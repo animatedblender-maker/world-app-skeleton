@@ -539,7 +539,8 @@ html.app-bg-feed{
 .suggestion-item:hover,
 .suggestion-item.active { background: rgba(245,245,245,0.95); }
 
-.stats {
+/* Globe hover HUD only — never apply to Profile / Hubs `.stats` rows. */
+.app-shell > .globe-float-stats {
   position: fixed;
   left: 16px;
   bottom: 16px;
@@ -556,8 +557,8 @@ html.app-bg-feed{
   min-width: 280px;
   max-width: 360px;
 }
-.stats small { color: rgba(47,47,45,0.60); }
-.stats .row { display:flex; justify-content:space-between; gap:10px; margin-top:6px; }
+.app-shell > .globe-float-stats small { color: rgba(47,47,45,0.60); }
+.app-shell > .globe-float-stats .row { display:flex; justify-content:space-between; gap:10px; margin-top:6px; }
 .pill {
   display:inline-flex; align-items:center;
   padding: 6px 10px;
@@ -1219,7 +1220,7 @@ app-globe-page .news-summary-card{
     width: calc(100% - 32px);
   }
   .searchwrap { width: 100%; }
-  .stats {
+  .app-shell > .globe-float-stats {
     min-width: 220px;
     max-width: calc(100% - 32px);
   }
@@ -1247,7 +1248,7 @@ app-globe-page .news-summary-card{
   .authbar {
     border-radius: 14px;
   }
-  .stats {
+  .app-shell > .globe-float-stats {
     left: 12px;
     right: 12px;
     width: auto;

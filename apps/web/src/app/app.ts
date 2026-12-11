@@ -5,14 +5,12 @@ import { filter } from 'rxjs';
 
 import { CallService, IncomingCall } from './core/services/call.service';
 import { AuthService } from './core/services/auth.service';
-import { NotificationsService } from './core/services/notifications.service';
 import { NotificationEventsService } from './core/services/notification-events.service';
 import { NotificationsUiService } from './core/services/notifications-ui.service';
 import { RemoteConfigService } from './core/services/remote-config.service';
 import { NotificationsOverlayComponent } from './components/notifications-overlay.component';
 import { HubsMiniPlayerComponent } from './hubs/components/hubs-mini-player.component';
 import { HubsPlaybackService } from './hubs/hubs-playback.service';
-import type { Subscription } from 'rxjs';
 
 @Component({
   selector: 'app-root',
@@ -22,18 +20,6 @@ import type { Subscription } from 'rxjs';
     <router-outlet />
     <app-hubs-mini-player />
     <app-notifications-overlay />
-    <button
-      type="button"
-      class="global-alert"
-      *ngIf="!isMessagesRoute && !isProfileRoute && !isReelsRoute && !isSearchRoute && !isAdsRoute"
-      aria-label="Open alerts"
-      (click)="openNotifications()"
-    >
-      <img class="global-alert-icon" src="/assets/notification.png" alt="" />
-      <span class="global-alert-badge" *ngIf="notificationsUnreadCount > 0">
-        {{ notificationsUnreadCount }}
-      </span>
-    </button>
     <button
       type="button"
       class="global-travel"
@@ -105,25 +91,6 @@ import type { Subscription } from 'rxjs';
       background:#d84c4c;
       color:#fff;
     }
-    .global-alert{
-      position: fixed;
-      top: calc(env(safe-area-inset-top) + 14px);
-      right: 16px;
-      width: 34px;
-      height: 34px;
-      border-radius: 12px;
-      border: 0;
-      background: transparent;
-      color: #f4f7ff;
-      display: grid;
-      place-items: center;
-      cursor: pointer;
-      z-index: 120;
-      box-shadow: none;
-      backdrop-filter: none;
-      padding: 0;
-      transition: opacity 0.2s ease, transform 0.2s ease;
-    }
     .global-travel{
       position: fixed;
       top: calc(env(safe-area-inset-top) + 14px);
@@ -150,40 +117,7 @@ import type { Subscription } from 'rxjs';
       font-size: 20px;
       line-height: 1;
     }
-    :host-context(.feed-header-hidden) .global-alert{
-      opacity: 0;
-      pointer-events: none;
-      transform: translateY(-8px);
-    }
-    .global-alert-icon{
-      width: 26px;
-      height: 26px;
-      object-fit: contain;
-      display: block;
-    }
-    .global-alert-badge{
-      position: absolute;
-      top: -4px;
-      right: -4px;
-      min-width: 12px;
-      height: 12px;
-      border-radius: 999px;
-      background: rgba(56, 158, 255, 0.95);
-      color: #041629;
-      font-size: 7px;
-      font-weight: 900;
-      display: grid;
-      place-items: center;
-      padding: 0 4px;
-      box-shadow: 0 0 0 2px rgba(6,10,16,0.8);
-    }
     @media (max-width: 640px){
-      .global-alert{
-        top: calc(env(safe-area-inset-top) + 10px);
-        right: 12px;
-        width: 30px;
-        height: 30px;
-      }
       .global-travel{
         top: calc(env(safe-area-inset-top) + 10px);
         right: 48px;
@@ -193,17 +127,6 @@ import type { Subscription } from 'rxjs';
       .global-travel-icon{
         font-size: 18px;
       }
-      .global-alert-badge{
-        top: -3px;
-        right: -3px;
-        min-width: 11px;
-        height: 11px;
-        font-size: 7px;
-      }
-      .global-alert-icon{
-        width: 24px;
-        height: 24px;
-      }
     }
     `
   ],
@@ -211,23 +134,13 @@ import type { Subscription } from 'rxjs';
 export class AppComponent {
   incomingCall: IncomingCall | null = null;
   isMessagesRoute = false;
-  isProfileRoute = false;
-  isReelsRoute = false;
-  isSearchRoute = false;
-  isAdsRoute = false;
   showTravelButton = false;
-  notificationsUnreadCount = 0;
-  private notificationInsertSub?: Subscription;
-  private notificationUpdateSub?: Subscription;
-  private notificationPollTimer: number | null = null;
-  private notificationsRefreshInFlight = false;
   private meId: string | null = null;
 
   constructor(
     private callService: CallService,
     private router: Router,
     private auth: AuthService,
-    private notifications: NotificationsService,
     private notificationEvents: NotificationEventsService,
     private notificationsUi: NotificationsUiService,
     private remoteConfig: RemoteConfigService,
@@ -265,45 +178,7 @@ export class AppComponent {
 
   private updateRouteFlags(url: string): void {
     this.isMessagesRoute = url.startsWith('/messages');
-    this.isProfileRoute = url.startsWith('/me') || url.startsWith('/user');
-    this.isReelsRoute = url.startsWith('/reels') || url.startsWith('/sparks');
-    let parsed: URL | null = null;
-    try {
-      parsed = new URL(url, window.location.origin);
-    } catch {}
-    const pathname = parsed?.pathname ?? url;
-    this.isAdsRoute = pathname.startsWith('/ads');
-    // Hide legacy floating bell/travel — pages use app-matterya-topbar / in-page chrome.
-    const hasOwnChrome =
-      pathname === '/' ||
-      pathname.startsWith('/feed') ||
-      pathname.startsWith('/hubs') ||
-      pathname.startsWith('/anonymous') ||
-      pathname.startsWith('/masquerade') ||
-      pathname.startsWith('/globe') ||
-      pathname.startsWith('/globe-cesium') ||
-      pathname.startsWith('/reels') ||
-      pathname.startsWith('/sparks') ||
-      pathname.startsWith('/search') ||
-      pathname.startsWith('/messages') ||
-      pathname.startsWith('/call') ||
-      pathname.startsWith('/me') ||
-      pathname.startsWith('/user') ||
-      pathname.startsWith('/profile') ||
-      pathname.startsWith('/settings') ||
-      pathname.startsWith('/travel') ||
-      pathname.startsWith('/notifications') ||
-      pathname.startsWith('/auth') ||
-      pathname.startsWith('/reset-password') ||
-      pathname.startsWith('/confirm-email') ||
-      pathname.startsWith('/onboarding') ||
-      pathname.startsWith('/welcome') ||
-      pathname.startsWith('/admin') ||
-      pathname.startsWith('/legal') ||
-      pathname.startsWith('/privacy') ||
-      pathname.startsWith('/terms') ||
-      pathname.startsWith('/ads');
-    this.isSearchRoute = hasOwnChrome || pathname.startsWith('/search');
+    // Legacy floating travel/bell removed — topbar owns chrome on every surface.
     this.showTravelButton = false;
   }
 
@@ -419,58 +294,20 @@ export class AppComponent {
     this.callService.clearIncomingCall();
   }
 
+  /** Topbar / in-page chrome opens the overlay — no floating global bell. */
   openNotifications(): void {
     this.notificationsUi.open();
   }
 
+  /** Keep realtime notification channel warm for the overlay (no floating badge). */
   private async initNotificationBadge(): Promise<void> {
     try {
       const user = await this.auth.getUser();
       this.meId = user?.id ?? null;
-      if (!this.meId) {
-        this.notificationsUnreadCount = 0;
-        return;
-      }
+      if (!this.meId) return;
       this.notificationEvents.start(this.meId);
-      this.notificationInsertSub?.unsubscribe();
-      this.notificationUpdateSub?.unsubscribe();
-      this.notificationInsertSub = this.notificationEvents.insert$.subscribe(() => {
-        void this.refreshNotificationsUnread();
-      });
-      this.notificationUpdateSub = this.notificationEvents.update$.subscribe(() => {
-        void this.refreshNotificationsUnread();
-      });
-      void this.refreshNotificationsUnread();
-      this.startNotificationPolling();
     } catch {
       // ignore
-    }
-  }
-
-  private startNotificationPolling(): void {
-    if (this.notificationPollTimer) return;
-    this.notificationPollTimer = window.setInterval(() => {
-      void this.refreshNotificationsUnread();
-    }, 20000);
-  }
-
-  private async refreshNotificationsUnread(): Promise<void> {
-    if (this.notificationsRefreshInFlight) return;
-    this.notificationsRefreshInFlight = true;
-    try {
-      if (!this.meId) {
-        this.notificationsUnreadCount = 0;
-        return;
-      }
-      const { notifications } = await this.notifications.list(80);
-      const unread = (notifications ?? []).filter(
-        (notif) => !notif.read_at && String(notif?.type ?? '').toLowerCase() !== 'message'
-      );
-      this.notificationsUnreadCount = unread.length;
-    } catch {
-      // keep last known count
-    } finally {
-      this.notificationsRefreshInFlight = false;
     }
   }
 }

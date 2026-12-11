@@ -337,9 +337,25 @@ import { HubsCatalogService } from '../hubs/hubs-catalog.service';
         margin-top: 4px;
       }
       .stats {
+        /* In-flow under name/handle — never the old globe fixed float pill. */
+        position: static;
         display: flex;
         gap: 18px;
         margin-top: 10px;
+        left: auto;
+        right: auto;
+        bottom: auto;
+        width: auto;
+        min-width: 0;
+        max-width: none;
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+        z-index: auto;
       }
       .stat-val {
         font-weight: 700;
