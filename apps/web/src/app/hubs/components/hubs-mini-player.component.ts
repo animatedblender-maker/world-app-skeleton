@@ -70,7 +70,16 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
               (click)="toggleMute()"
               [attr.aria-label]="state.muted ? 'Unmute' : 'Mute'"
             >
-              {{ state.muted ? '🔇' : '🔊' }}
+              <svg *ngIf="!state.muted" class="icon-svg icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 10h4l5-4v12l-5-4H4z"></path>
+                <path d="M16 9a3 3 0 0 1 0 6"></path>
+                <path d="M18.5 6.5a6 6 0 0 1 0 11"></path>
+              </svg>
+              <svg *ngIf="state.muted" class="icon-svg icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 10h4l5-4v12l-5-4H4z"></path>
+                <line x1="16" y1="8" x2="21" y2="13"></line>
+                <line x1="21" y1="8" x2="16" y2="13"></line>
+              </svg>
             </button>
             <span class="flex"></span>
             <button type="button" class="circle close" (click)="stop()" aria-label="Close mini player">
@@ -317,6 +326,18 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
         height: 32px;
         color: var(--m-matte, #f6f3ef);
         font-size: 12px;
+      }
+      .circle.mute .icon-svg {
+        width: 16px;
+        height: 16px;
+        display: block;
+      }
+      .circle.mute .icon-stroke {
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.75;
+        stroke-linecap: round;
+        stroke-linejoin: round;
       }
       @media (min-width: 700px) {
         .mini-wrap:not(.dock-in-chat) {
