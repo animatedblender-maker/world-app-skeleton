@@ -1671,9 +1671,18 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     playAttempt.catch((error: any) => {
       const name = String(error?.name ?? '');
       if (name === 'AbortError') return;
-      if (name === 'NotAllowedError' && this.isAdMode && allowMutedRetry) {
+      // Browser autoplay policy: mute + retry (Feed playGate is not a user gesture).
+      if (name === 'NotAllowedError' && allowMutedRetry) {
         video.muted = true;
         this.isMuted = true;
+        VideoPlayerComponent.globalMuted = true;
+        try {
+          window.dispatchEvent(
+            new CustomEvent('video-player-mute', { detail: true })
+          );
+        } catch {
+          // ignore
+        }
         this.safePlay(video, false);
         return;
       }

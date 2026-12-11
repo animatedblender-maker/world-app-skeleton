@@ -752,18 +752,62 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
 
   /** iOS FeedVideoFocus.unlockAutoplayAfterFirstPaint(delayMs: 100). */
   private scheduleAutoplayUnlock(): void {
-    if (this.autoplayUnlocked) return;
+    if (this.autoplayUnlocked) {
+      // Soft-merge / freshen often lands after the first unlock — still re-elect.
+      this.kickFocusElection();
+      return;
+    }
     if (this.autoplayUnlockTimer) {
       clearTimeout(this.autoplayUnlockTimer);
       this.autoplayUnlockTimer = null;
     }
     this.autoplayUnlockTimer = setTimeout(() => {
       this.autoplayUnlockTimer = null;
-      if (this.autoplayUnlocked) return;
+      if (this.autoplayUnlocked) {
+        this.kickFocusElection();
+        return;
+      }
       this.autoplayUnlocked = true;
       this.paint();
-      this.scheduleFocusPick();
+      this.kickFocusElection();
     }, FeedPageComponent.AUTOPLAY_UNLOCK_MS);
+  }
+
+  /**
+   * Re-bind IntersectionObserver + elect playGate winner after list/DOM settles.
+   * Soft-merge used to skip this when unlock already fired → silent Feed forever.
+   */
+  private kickFocusElection(): void {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    // Drop stale observations for posts no longer in the list.
+    const live = new Set(
+      this.posts.filter((p) => this.isVideoPost(p)).map((p) => p.id)
+    );
+    for (const id of [...this.observedIds]) {
+      if (!live.has(id)) {
+        this.observedIds.delete(id);
+        this.ratios.delete(id);
+        this.stickyRatios.delete(id);
+        this.zeroStreak.delete(id);
+      }
+    }
+    if (this.focusPostId && !live.has(this.focusPostId)) {
+      this.clearFocusImmediate();
+    }
+    // Force re-observe on next AfterViewChecked / rAF.
+    this.observedIds.clear();
+    this.focusObserver?.disconnect();
+    this.focusObserver = null;
+    this.paint();
+    requestAnimationFrame(() => {
+      this.ensureFocusObserver();
+      this.scheduleFocusPick();
+      // Second pass after layout (tall Sparks cards / strip) settles.
+      window.setTimeout(() => {
+        this.ensureFocusObserver();
+        this.scheduleFocusPick();
+      }, 120);
+    });
   }
 
   private paint(): void {
@@ -867,7 +911,11 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     }
     // Cold open: never elect AV until unlock fires (~100ms after first paint).
     if (!this.autoplayUnlocked) return;
-    if (this.hubsPlayback.isActive || this.mediaSession.sparksOwns) {
+    // Feed owns the tab — drop a stuck Sparks claim left after route teardown races.
+    if (this.mediaSession.sparksOwns && !this.hubsPlayback.isActive) {
+      this.mediaSession.releaseSparks();
+    }
+    if (this.hubsPlayback.isActive) {
       if (this.focusPostId) {
         this.clearFocusImmediate();
       }
@@ -1462,11 +1510,21 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
             ? Math.min(this.posts.length, Math.max(8, this.posts.length))
             : Math.min(this.posts.length, 12);
         this.posts = this.contentCache.softMergePreservingHead(this.posts, feed, pin);
+        // Soft-merge changes the list after cache unlock — clear stale ratios so
+        // kickFocusElection (via scheduleAutoplayUnlock) can remount playGate.
+        this.ratios.clear();
+        this.stickyRatios.clear();
+        this.zeroStreak.clear();
+        this.observedIds.clear();
+        this.focusObserver?.disconnect();
+        this.focusObserver = null;
       } else if (feed.length) {
         this.posts = this.weaveHomeMix(feed);
         this.focusPostId = null;
         this.autoplayUnlocked = false;
         this.ratios.clear();
+        this.stickyRatios.clear();
+        this.zeroStreak.clear();
         this.observedIds.clear();
         this.focusObserver?.disconnect();
         this.focusObserver = null;
@@ -1533,7 +1591,11 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         changed = true;
         return next;
       });
-      if (changed) this.paint();
+      if (changed) {
+        this.paint();
+        // Freshen swaps media URLs — remount playGate winner if needed.
+        this.scheduleAutoplayUnlock();
+      }
     } catch {
       // best-effort
     }
