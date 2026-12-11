@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit } from '@angular/core';
 
 import {
   StudioService,
@@ -150,7 +150,7 @@ export class StudioAudiencePageComponent implements OnInit {
   loading = false;
   error = '';
 
-  constructor(public studio: StudioService) {}
+  constructor(public studio: StudioService, private cdr: ChangeDetectorRef) {}
 
   ngOnInit(): void {
     void this.load();
@@ -164,6 +164,7 @@ export class StudioAudiencePageComponent implements OnInit {
 
   private async load(): Promise<void> {
     this.loading = true;
+    this.paint();
     this.error = '';
     try {
       this.dashboard = await this.studio.dashboard(this.range);
@@ -172,6 +173,16 @@ export class StudioAudiencePageComponent implements OnInit {
       this.dashboard = null;
     } finally {
       this.loading = false;
+      this.paint();
     }
   }
+
+  private paint(): void {
+    try {
+      this.cdr.detectChanges();
+    } catch {
+      // destroyed
+    }
+  }
+
 }

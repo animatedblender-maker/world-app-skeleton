@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
 import {
@@ -365,7 +365,7 @@ export class StudioEarnPageComponent implements OnInit {
   error = '';
   actionMsg = '';
 
-  constructor(public studio: StudioService) {}
+  constructor(public studio: StudioService, private cdr: ChangeDetectorRef) {}
 
   ngOnInit(): void {
     void this.load();
@@ -379,6 +379,7 @@ export class StudioEarnPageComponent implements OnInit {
 
   async load(): Promise<void> {
     this.loading = true;
+    this.paint();
     this.error = '';
     try {
       this.earn = await this.studio.earn(this.range);
@@ -387,6 +388,7 @@ export class StudioEarnPageComponent implements OnInit {
       this.error = e?.message === 'channel_required' ? 'Create a Hubs channel to open Earn.' : String(e?.message || e);
     } finally {
       this.loading = false;
+      this.paint();
     }
   }
 
@@ -405,4 +407,13 @@ export class StudioEarnPageComponent implements OnInit {
       this.acting = false;
     }
   }
+
+  private paint(): void {
+    try {
+      this.cdr.detectChanges();
+    } catch {
+      // destroyed
+    }
+  }
+
 }

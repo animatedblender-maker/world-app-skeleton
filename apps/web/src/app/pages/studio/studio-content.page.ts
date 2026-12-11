@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
 import {
@@ -198,7 +198,7 @@ export class StudioContentPageComponent implements OnInit {
   loading = false;
   error = '';
 
-  constructor(public studio: StudioService) {}
+  constructor(public studio: StudioService, private cdr: ChangeDetectorRef) {}
 
   ngOnInit(): void {
     void this.load();
@@ -217,6 +217,7 @@ export class StudioContentPageComponent implements OnInit {
 
   private async load(): Promise<void> {
     this.loading = true;
+    this.paint();
     this.error = '';
     try {
       const page = await this.studio.videos(this.range, { sort: this.sort, limit: 50 });
@@ -226,6 +227,16 @@ export class StudioContentPageComponent implements OnInit {
       this.videos = [];
     } finally {
       this.loading = false;
+      this.paint();
     }
   }
+
+  private paint(): void {
+    try {
+      this.cdr.detectChanges();
+    } catch {
+      // destroyed
+    }
+  }
+
 }

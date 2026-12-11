@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit } from '@angular/core';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 
 import { StudioService, type StudioChannel } from '../../core/services/studio.service';
@@ -200,21 +200,36 @@ export class StudioShellPageComponent implements OnInit {
 
   constructor(
     private studio: StudioService,
-    private router: Router
+    private router: Router,
+    private cdr: ChangeDetectorRef
   ) {}
 
   async ngOnInit(): Promise<void> {
     this.loading = true;
     this.error = '';
+    this.paint();
     try {
       const { hasChannel, channel } = await this.studio.channel();
       this.hasChannel = hasChannel;
       this.channel = channel;
+      // channel_required is the empty state, not a hard error banner.
+      if (this.error === 'channel_required') this.error = '';
     } catch (e: any) {
-      this.error = e?.message ?? String(e);
+      const msg = e?.message ?? String(e);
+      this.error = msg === 'channel_required' ? '' : msg;
       this.hasChannel = false;
     } finally {
       this.loading = false;
+      this.paint();
+    }
+  }
+
+  /** Zoneless: push async state into the view. */
+  private paint(): void {
+    try {
+      this.cdr.detectChanges();
+    } catch {
+      // destroyed
     }
   }
 

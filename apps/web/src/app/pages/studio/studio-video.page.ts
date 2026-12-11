@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 
 import {
@@ -264,8 +264,7 @@ export class StudioVideoPageComponent implements OnInit {
 
   constructor(
     public studio: StudioService,
-    private route: ActivatedRoute
-  ) {}
+    private route: ActivatedRoute, private cdr: ChangeDetectorRef) {}
 
   ngOnInit(): void {
     this.videoId = String(this.route.snapshot.paramMap.get('id') || '').trim();
@@ -288,6 +287,7 @@ export class StudioVideoPageComponent implements OnInit {
       return;
     }
     this.loading = true;
+    this.paint();
     this.error = '';
     try {
       this.analytics = await this.studio.videoAnalytics(this.videoId, this.range);
@@ -298,6 +298,16 @@ export class StudioVideoPageComponent implements OnInit {
       this.analytics = null;
     } finally {
       this.loading = false;
+      this.paint();
     }
   }
+
+  private paint(): void {
+    try {
+      this.cdr.detectChanges();
+    } catch {
+      // destroyed
+    }
+  }
+
 }
