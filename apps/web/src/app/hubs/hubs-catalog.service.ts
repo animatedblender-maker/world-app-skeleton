@@ -209,36 +209,17 @@ export class HubsCatalogService {
     }
 
     // When MIND has items: keep ranked spine only — do not append seed arrays (iOS).
-    // Seed / GraphQL only when MIND is empty AND seed_catalog_public allows it.
-    let seedSparks: CountryPost[] = [];
+    // Empty MIND: seed long-form only (never GraphQL listRecent — that undid hubs_for_you).
     let seedLong: CountryPost[] = [];
-    let networkFallback: CountryPost[] = [];
     await this.remoteConfig.refreshIfNeeded().catch(() => undefined);
     const seedPublic = this.remoteConfig.bool('seed_catalog_public', true);
-    if (!mindPage.length) {
-      if (seedPublic) {
-        const [s, l] = await Promise.all([
-          this.seed.sparkSeedVideos().catch(() => [] as CountryPost[]),
-          this.seed.longFormVideos(8).catch(() => [] as CountryPost[]),
-        ]);
-        seedSparks = s;
-        seedLong = l;
-      }
-      try {
-        const recent = await this.posts.listRecent(36).catch(() => [] as CountryPost[]);
-        networkFallback = (recent || [])
-          .filter((p: CountryPost) => this.isLongForm(p))
-          .filter((p: CountryPost) => this.allowArchiveMedia(p));
-      } catch {
-        // optional
-      }
+    if (!mindPage.length && seedPublic) {
+      seedLong = await this.seed.longFormVideos(8).catch(() => [] as CountryPost[]);
     }
 
     const merged = this.dedupeById([
       ...mindPage,
-      ...networkFallback,
       ...seedLong,
-      ...seedSparks,
     ]);
 
     this.catalog = this.applyLocalEngagement(merged);

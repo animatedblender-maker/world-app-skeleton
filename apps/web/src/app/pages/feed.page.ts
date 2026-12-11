@@ -1181,11 +1181,6 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     this.sparksRail = (blob.sparksRail || []).filter(
       (p) => !!p?.id && this.postsService.isSpark(p) && !isAdultPost(p)
     );
-    if (!this.sparksRail.length) {
-      this.sparksRail = this.preferUnwatched(
-        this.posts.filter((p) => this.postsService.isSpark(p) && !isAdultPost(p))
-      ).slice(0, 12);
-    }
     this.feedSurface = blob.surface || 'home_for_you';
     this.feedModelVersion = blob.modelVersion || null;
     this.feedCursor = blob.cursor || null;
@@ -1196,6 +1191,8 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     this.paint();
     this.scheduleAutoplayUnlock();
     void this.warmPostersAfterPaint();
+    // Strip is /v1/sparks — refresh when cache had no rail (iOS refreshFeedReels).
+    if (!this.sparksRail.length) void this.refreshSparksRail(true);
   }
 
   private persistHomeCache(): void {
@@ -1437,26 +1434,25 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
           (p) => !this.postsService.isMoment(p) && !isAdultPost(p)
         );
       }
-      let needsMixEnrich = false;
+      // iOS: empty thin → Sparks surface only (never hubs+sparks client mix into Home).
       if (!feed.length && !hadCachedPaint) {
         this.usingThinFeed = false;
-        const [sparksPage, hubsPage] = await Promise.all([
-          this.withTimeout(this.surface.fetchSparks(16), 5000, 'sparksTopUp').catch(() => null),
-          this.withTimeout(this.surface.fetchHubsForYou(16), 5000, 'hubsTopUp').catch(() => null),
-        ]);
+        const sparksPage = await this.withTimeout(
+          this.surface.fetchSparks(40),
+          5000,
+          'sparksTopUp'
+        ).catch(() => null);
         const topUp: CountryPost[] = [];
         const seen = new Set<string>();
-        for (const p of [...(sparksPage?.items || []), ...(hubsPage?.items || [])]) {
+        for (const p of sparksPage?.items || []) {
           if (!p?.id || seen.has(p.id)) continue;
           if (this.postsService.isMoment(p) || isAdultPost(p)) continue;
           seen.add(p.id);
           topUp.push(p);
         }
         feed = topUp;
-        this.feedSurface = feed.length ? 'home_topup' : this.feedSurface;
-      } else if (feed.length && !hadCachedPaint) {
-        // Paint thin first; enrich Sparks/Hubs after so Home does not wait on extra round-trips.
-        needsMixEnrich = true;
+        this.feedSurface = feed.length ? 'sparks_fallback' : this.feedSurface;
+        if (sparksPage?.nextCursor) this.feedCursor = sparksPage.nextCursor;
       }
 
       // Soft-merge when already painted (cache / Sparks return); full replace only on cold empty.
@@ -1476,16 +1472,6 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         this.focusObserver = null;
       }
 
-      const railFromFeed = this.preferUnwatched(
-        this.posts.filter((p) => this.postsService.isSpark(p) && !isAdultPost(p))
-      ).slice(0, 12);
-      if (!this.sparksRail.length || !hadCachedPaint) {
-        this.sparksRail = railFromFeed;
-      } else {
-        this.sparksRail = this.contentCache
-          .softMergePreservingHead(this.sparksRail, railFromFeed, this.sparksRail.length)
-          .slice(0, 12);
-      }
       this.rebuildRailPeople();
       this.loading = false;
       this.paint();
@@ -1499,10 +1485,10 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       // iOS WorldAppApp → unlockAutoplayAfterFirstPaint(100) after splash settle.
       this.scheduleAutoplayUnlock();
 
-      // After first paint: Frame0 thumbs + light freshen + Sparks/Hubs weave top-up.
+      // After first paint: Frame0 + freshen. Sparks strip = /v1/sparks (iOS refreshFeedReels).
       void this.warmPostersAfterPaint();
       void this.freshenFeedHead();
-      if (needsMixEnrich) void this.enrichHomeMixAfterPaint();
+      void this.refreshSparksRail(true);
       void this.loadContinueWatching();
       void this.loadSecondary(authorId, countryCode, followingIds);
     } catch (e: any) {
@@ -1567,62 +1553,72 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     return raw.includes('/longform/') || raw.includes('longform');
   }
 
-  private homeKind(post: CountryPost): 'shortform' | 'hub' | 'image' | 'text' {
-    if (this.postsService.isSpark(post)) return 'shortform';
+  /**
+   * iOS HomeFeedStore.HomeFeedKind — ShortForm / TikTok / Hubs / image / text.
+   * Do not collapse TikTok country packs into hub.
+   */
+  private homeKind(post: CountryPost): 'shortform' | 'tiktok' | 'hub' | 'image' | 'text' {
+    if (this.isImage(post) && !this.isVideo(post)) return 'image';
     if (this.isHubPost(post)) return 'hub';
-    if (this.isImage(post)) return 'image';
-    if (this.isVideo(post)) return 'hub';
+    const blob = `${post.media_url || ''} ${post.thumb_url || ''}`.toLowerCase();
+    if (blob.includes('/longform/') || blob.includes('longform/')) return 'hub';
+    if (blob.includes('/shortform/') || blob.includes('shortform/')) return 'shortform';
+    // TikTok country-root packs: Country/<digits>/…
+    if (/(united_states|germany|albania|egypt|kosovo)\/\d{8,}/i.test(blob)) return 'tiktok';
+    if (this.postsService.isSpark(post)) {
+      // Spark without ShortForm path → treat as TikTok-family short video.
+      return 'tiktok';
+    }
+    if (this.isVideo(post)) return 'tiktok';
     return 'text';
   }
 
-  /** After first paint: pull Sparks + Hubs and re-weave when the head is photo-heavy. */
-  private async enrichHomeMixAfterPaint(): Promise<void> {
+  /** iOS FeedView.refreshFeedReels — thin /v1/sparks only (never feed-post scrape / GraphQL). */
+  private async refreshSparksRail(network: boolean): Promise<void> {
     try {
-      const head = this.posts.slice(0, 12);
-      const sparks = head.filter((p) => this.postsService.isSpark(p)).length;
-      const hubs = head.filter((p) => this.isHubPost(p)).length;
-      if (sparks >= 3 && hubs >= 2) return;
-
-      const [sparksPage, hubsPage] = await Promise.all([
-        sparks < 4
-          ? this.withTimeout(this.surface.fetchSparks(12), 4000, 'sparksEnrich').catch(() => null)
-          : Promise.resolve(null),
-        hubs < 3
-          ? this.withTimeout(this.surface.fetchHubsForYou(12), 4000, 'hubsEnrich').catch(() => null)
-          : Promise.resolve(null),
-      ]);
-      const seen = new Set(this.posts.map((p) => p.id));
-      const extra: CountryPost[] = [];
-      for (const p of [...(sparksPage?.items || []), ...(hubsPage?.items || [])]) {
+      let pool: CountryPost[] = [];
+      if (network) {
+        const page = await this.withTimeout(
+          this.surface.fetchSparks(16),
+          5000,
+          'sparksRail'
+        ).catch(() => null);
+        pool = (page?.items || []).filter(
+          (p) => !!p?.id && this.postsService.isSpark(p) && !isAdultPost(p)
+        );
+      }
+      if (!pool.length && this.sparksRail.length) return;
+      if (!pool.length) {
+        // Soft fallback only when strip empty: sparks already on the Home spine.
+        pool = this.posts.filter(
+          (p) => this.postsService.isSpark(p) && !isAdultPost(p)
+        );
+      }
+      const ranked = this.preferUnwatched(pool);
+      const seen = new Set<string>();
+      const merged: CountryPost[] = [];
+      for (const p of ranked) {
         if (!p?.id || seen.has(p.id)) continue;
-        if (this.postsService.isMoment(p) || isAdultPost(p)) continue;
         seen.add(p.id);
-        extra.push(p);
+        merged.push(p);
+        if (merged.length >= 12) break;
       }
-      if (!extra.length) return;
-      // Keep current head (first 6) stable; weave newcomers into the rest.
-      const pin = this.posts.slice(0, 6);
-      const rest = this.weaveHomeMix([...this.posts.slice(6), ...extra]);
-      this.posts = [...pin, ...rest.filter((p) => !pin.some((h) => h.id === p.id))];
-      const railFromFeed = this.preferUnwatched(
-        this.posts.filter((p) => this.postsService.isSpark(p) && !isAdultPost(p))
-      ).slice(0, 12);
-      if (railFromFeed.length) {
-        this.sparksRail = this.contentCache
-          .softMergePreservingHead(this.sparksRail, railFromFeed, this.sparksRail.length || 4)
-          .slice(0, 12);
-      }
+      if (!merged.length) return;
+      this.sparksRail = merged;
+      this.rebuildRailPeople();
       this.persistHomeCache();
       this.paint();
+      void this.frame0.prefetch(merged.slice(0, 4).map((p) => p.id));
     } catch {
       // best-effort
     }
   }
 
-  /** Variety weave — Sparks / Hubs / image / text; cap photos in the first 12. */
+  /** Variety weave — iOS weaveWrittenAmongMedia (5 families); cap photos in first 12. */
   private weaveHomeMix(posts: CountryPost[]): CountryPost[] {
     if (posts.length <= 1) return posts;
     const shortform: CountryPost[] = [];
+    const tiktok: CountryPost[] = [];
     const hub: CountryPost[] = [];
     const image: CountryPost[] = [];
     const text: CountryPost[] = [];
@@ -1630,6 +1626,9 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       switch (this.homeKind(p)) {
         case 'shortform':
           shortform.push(p);
+          break;
+        case 'tiktok':
+          tiktok.push(p);
           break;
         case 'hub':
           hub.push(p);
@@ -1641,15 +1640,18 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
           text.push(p);
       }
     }
-    const hasMedia = shortform.length + hub.length > 0;
+    const hasNonImage =
+      shortform.length + tiktok.length + hub.length + text.length > 0;
     const queues: Record<string, CountryPost[]> = {
       shortform: shortform.slice(),
+      tiktok: tiktok.slice(),
       hub: hub.slice(),
       image: image.slice(),
       text: text.slice(),
     };
-    const rotation = hasMedia
-      ? (['shortform', 'hub', 'shortform', 'image', 'hub', 'text'] as const)
+    // iOS: [.shortform, .hub, .tiktok, .image, .shortform, .hub, .tiktok, .text]
+    const rotation = hasNonImage
+      ? (['shortform', 'hub', 'tiktok', 'image', 'shortform', 'hub', 'tiktok', 'text'] as const)
       : (['image', 'text'] as const);
     const out: CountryPost[] = [];
     let rot = 0;
@@ -1661,25 +1663,29 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       if (!q?.length) return null;
       return q.shift() || null;
     };
+    const canImage = (): boolean => {
+      if (out.length < 12 && hasNonImage && imagesInHead >= 2) return false;
+      if (prev === 'image' && hasNonImage) return false;
+      return true;
+    };
     while (out.length < posts.length && guard < posts.length * 10) {
       guard += 1;
       const prefer = rotation[rot % rotation.length];
       rot += 1;
       let picked: CountryPost | null = null;
-      const canImage = !(out.length < 12 && hasMedia && imagesInHead >= 2) && prev !== 'image';
-      if (prefer !== prev && (prefer !== 'image' || canImage)) {
+      if (prefer !== prev && (prefer !== 'image' || canImage())) {
         picked = take(prefer);
       }
       if (!picked) {
-        for (const kind of ['shortform', 'hub', 'text', 'image']) {
+        for (const kind of ['shortform', 'hub', 'tiktok', 'text', 'image']) {
           if (kind === prev) continue;
-          if (kind === 'image' && !canImage) continue;
+          if (kind === 'image' && !canImage()) continue;
           picked = take(kind);
           if (picked) break;
         }
       }
       if (!picked) {
-        for (const kind of ['shortform', 'hub', 'text', 'image']) {
+        for (const kind of ['shortform', 'hub', 'tiktok', 'text', 'image']) {
           picked = take(kind);
           if (picked) break;
         }
@@ -1695,65 +1701,14 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
 
   private async loadSecondary(
     _authorId: string | null,
-    countryCode: string | null,
+    _countryCode: string | null,
     _followingIds: string[]
   ): Promise<void> {
     try {
-      // When MIND /v1/feed is active, keep the ranked spine intact.
-      // Secondary only tops up Sparks rail + People — never inserts into ranked posts.
-      const railExtras: CountryPost[] = [];
-
+      // MIND spine stays intact — never append country GraphQL into Home posts.
+      // Sparks strip is owned by refreshSparksRail (/v1/sparks).
       if (this.sparksRail.length < 8) {
-        const sparksPage = await this.withTimeout(
-          this.surface.fetchSparks(16),
-          6000,
-          'sparksRail'
-        ).catch(() => null);
-        if (sparksPage?.items?.length) {
-          railExtras.push(...sparksPage.items);
-          void this.frame0.prefetch(sparksPage.items.map((p) => p.id));
-        }
-      }
-
-      // Country GraphQL is append-only when Home is not on a MIND spine.
-      // Never refill Review thin accounts via GraphQL.
-      if (!this.usingThinFeed && countryCode && this.feedSurface !== 'home_topup') {
-        const country = await this.withTimeout(
-          this.postsService.listByCountry(countryCode, 20, {
-            demoLimit: 10,
-            skipComments: true,
-          }),
-          6000,
-          'countryFeed'
-        ).catch(() => [] as CountryPost[]);
-        const seen = new Set(this.posts.map((p) => p.id));
-        const appended: CountryPost[] = [];
-        for (const post of country || []) {
-          if (!post?.id || seen.has(post.id)) continue;
-          if (this.postsService.isMoment(post) || isAdultPost(post)) continue;
-          seen.add(post.id);
-          appended.push(post);
-        }
-        if (appended.length) {
-          this.posts = [...this.posts, ...appended].slice(0, 50);
-          this.observedIds.clear();
-          this.focusObserver?.disconnect();
-          this.focusObserver = null;
-        }
-      }
-
-      if (railExtras.length && this.sparksRail.length < 8) {
-        const seenRail = new Set(this.sparksRail.map((p) => p.id));
-        const moreSparks = railExtras.filter(
-          (p) =>
-            this.postsService.isSpark(p) &&
-            !isAdultPost(p) &&
-            !seenRail.has(p.id)
-        );
-        this.sparksRail = this.preferUnwatched([
-          ...this.sparksRail,
-          ...moreSparks,
-        ]).slice(0, 12);
+        await this.refreshSparksRail(true);
       }
       this.rebuildRailPeople();
       this.paint();
@@ -1813,15 +1768,6 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         return;
       }
       this.posts = [...this.posts, ...appended];
-      const moreSparks = appended.filter(
-        (p) => this.postsService.isSpark(p) && !isAdultPost(p)
-      );
-      if (moreSparks.length) {
-        this.sparksRail = this.preferUnwatched([
-          ...this.sparksRail,
-          ...moreSparks.filter((p) => !this.sparksRail.some((s) => s.id === p.id)),
-        ]).slice(0, 12);
-      }
       this.rebuildRailPeople();
       this.observedIds.clear();
       this.focusObserver?.disconnect();

@@ -223,21 +223,47 @@ export class PostsService {
     return String(post.body || '').includes('__story__|');
   }
 
+  /**
+   * iOS CountryPost.isReel / ReelsRankingEngine.isSparkEligible (thin client):
+   * reel type, JSON reel/spark, __spark__| body, ShortForm path — never LongForm hubs.
+   */
   isSpark(post: CountryPost | null | undefined): boolean {
     if (!post) return false;
     if (this.isMoment(post)) return false;
     const media = String(post.media_type || '').toLowerCase();
+    if (media === 'image' || media === 'photo' || media === 'gif' || media === 'none' || media === 'text') {
+      return false;
+    }
     if (media === 'reel' || media === 'spark') return true;
+    const body = String(post.body || '');
+    if (
+      body.startsWith('__spark__|') ||
+      body.startsWith('__reel__|') ||
+      body.includes('\n__spark__|') ||
+      body.includes('\n__reel__|')
+    ) {
+      return true;
+    }
     const raw = String(post.media_url || '').trim();
+    const thumb = String(post.thumb_url || '');
+    const blob = `${raw} ${thumb}`.toLowerCase();
+    if (blob.includes('/longform/') || blob.includes('longform/')) return false;
     if (raw.startsWith('{') || raw.startsWith('[')) {
       try {
         const parsed = JSON.parse(raw) as any;
         const flag = parsed?.reel ?? parsed?.spark;
-        return flag === true || flag === 'true' || flag === 1 || flag === '1';
+        if (flag === true || flag === 'true' || flag === 1 || flag === '1') return true;
+        const kind = String(parsed?.kind || '').toLowerCase();
+        if (kind === 'spark' || kind === 'reel' || kind === 'shortform') return true;
+        if (kind === 'longform' || kind === 'hub') return false;
+        const key = String(parsed?.r2_key || parsed?.urls?.[0] || '').toLowerCase();
+        if (key.includes('/shortform/') || key.includes('shortform/')) return true;
+        if (key.includes('/longform/') || key.includes('longform/')) return false;
       } catch {
-        return false;
+        // fall through
       }
     }
+    if (blob.includes('/shortform/') || blob.includes('shortform/')) return true;
     return false;
   }
 

@@ -1856,45 +1856,40 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     }, 12000);
 
     try {
-      // iOS: thin /v1/sparks + discoverSparks (world discovery), not country-only.
+      // iOS ReelsVerticalFeed: thin /v1/sparks is the spine — never GraphQL country/discover
+      // on cold open (those diluted MIND and stampeded -1001).
       const thin = await this.withTimeout(
         this.surface.fetchSparks(24),
         7000,
         'thinSparks'
       ).catch(() => null);
 
-      // Thin /v1/sparks is the spine — preserve MIND order (no cold Fisher–Yates).
       let pool: CountryPost[] = thin?.items || [];
       this.sparksCursor = thin?.nextCursor ?? null;
 
-      // Country GraphQL append-only after MIND (never ahead of ranked spine).
-      if (this.countryCode && this.countryCode !== 'WORLD') {
-        const country = await this.withTimeout(
-          this.postsService.listByCountry(this.countryCode, 40, {
-            demoLimit: 20,
-            skipComments: true,
+      // Page another /v1/sparks leaf when the first page is thin — still MIND, no GraphQL.
+      if (pool.length < 12 && this.sparksCursor) {
+        const more = await this.withTimeout(
+          this.surface.fetchSparks(24, this.sparksCursor, null, {
+            excludeIds: pool.map((p) => p.id),
           }),
           7000,
-          'sparksCountry'
-        ).catch(() => [] as CountryPost[]);
-        const countrySparks = (country || []).filter(
-          (p) => this.postsService.isSpark(p) || !!this.rawVideoUrl(p)
-        );
-        pool = this.mergeUnique(pool, countrySparks);
-        this.countryName =
-          countrySparks.find((p) => p.country_name)?.country_name || this.countryCode;
+          'thinSparks2'
+        ).catch(() => null);
+        if (more?.items?.length) {
+          pool = this.mergeUnique(pool, more.items);
+          this.sparksCursor = more.nextCursor ?? this.sparksCursor;
+        }
       }
 
-      if (pool.length < 12) {
+      // GraphQL discoverSparks only when the Sparks surface is empty (last resort).
+      if (!pool.length) {
         const discovered = await this.withTimeout(
-          this.postsService.discoverSparks(
-            24,
-            pool.map((p) => p.id)
-          ),
+          this.postsService.discoverSparks(24, []),
           8000,
           'discoverSparks'
         ).catch(() => [] as CountryPost[]);
-        pool = this.mergeUnique(pool, discovered);
+        pool = discovered || [];
       }
 
       pool = await this.playback.freshenPosts(pool, 12).catch(() => pool);
@@ -1963,6 +1958,11 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         excludeIds,
       });
       if (!page?.items?.length) {
+        // iOS: memory catalog / soft-recycle — GraphQL discover only if surface has no cursor.
+        if (this.sparksCursor) {
+          // Cursor advanced empty page — keep paging chance on next scroll.
+          return;
+        }
         const discovered = await this.postsService
           .discoverSparks(
             24,
@@ -1970,7 +1970,6 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
           )
           .catch(() => [] as CountryPost[]);
         if (!discovered.length) {
-          // Last resort: recycle viewed clips already in this.posts that are not on deck.
           this.appendPlayable(this.posts, { allowViewed: true });
           return;
         }
