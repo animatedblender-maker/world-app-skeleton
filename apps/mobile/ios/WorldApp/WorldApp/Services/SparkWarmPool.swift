@@ -577,11 +577,9 @@ final class SparkWarmPool {
         // Focus: short poll then adopt. Non-focus: full timeout for ahead preroll.
         let wait = focusBoost ? min(timeout, 0.45) : timeout
 
-        // Steal warm-in-progress immediately — do not wait for readyToPlay.
-        if let adopted = adoptInFlightWarm(postID: postID) {
-            return adopted
-        }
-
+        // Wait for tip fill FIRST. Early adopt used to yank the player out of `slots`
+        // mid-silentBufferFill; isParked went false and fill returned success without
+        // readyToPlay — every focus log showed adoptInFlight ready=false and black film.
         if let sourceURL, !hasWarmOrInflight(postID: postID) {
             Task {
                 await warm(
@@ -606,70 +604,27 @@ final class SparkWarmPool {
             await awaitReady(postIDs: [postID], timeout: wait)
         }
         if let hit = claim(postID: postID) { return hit }
-        // Still loading — hand the same player to the cell (never evict → cold duplicate).
-        if let adopted = adoptInFlightWarm(postID: postID) {
-            return adopted
-        }
         return nil
     }
 
-    /// Sync claim for focus: already-claimed, ready slot, or adopt in-flight (0 await).
-    /// Returning an existing claimed player prevents peek+focus dual AVPlayer (XPC -12860).
+    /// Sync claim for focus: already-claimed or ready parked slot only.
+    /// Never adopt a still-loading slot — that yanked the tip out of silentBufferFill
+    /// and every log showed adoptInFlight ready=false / black film.
+    /// Cell polls until tip fill parks readyToPlay.
     func claimReadyOrAdopt(postID: String) -> AVPlayer? {
         if let existing = claimedPlayers[postID],
            existing.currentItem != nil,
            existing.status != .failed,
            existing.currentItem?.status != .failed {
+            let ready = existing.status == .readyToPlay
+                || existing.currentItem?.status == .readyToPlay
+            // Not ready: leave claimed alone, do NOT mark inUse (that blocked re-warm).
+            guard ready else { return nil }
             inUse.insert(postID)
             lastClaimWasContinuing = continuingIDs.contains(postID)
             return existing
         }
-        if let hit = claim(postID: postID) { return hit }
-        return adoptInFlightWarm(postID: postID)
-    }
-
-    /// Hand a still-loading warm slot to the focus cell (not failed). Cell attaches
-    /// the layer immediately; readyToPlay observer kicks play — no second Range GET.
-    private func adoptInFlightWarm(postID: String) -> AVPlayer? {
-        // Idempotent — second adopt (peek then focus) must reuse, never spawn cold.
-        if let existing = claimedPlayers[postID],
-           existing.currentItem != nil,
-           existing.status != .failed,
-           existing.currentItem?.status != .failed {
-            inUse.insert(postID)
-            return existing
-        }
-        guard let slot = slots.removeValue(forKey: postID) else { return nil }
-        let player = slot.player
-        if player.currentItem == nil
-            || player.status == .failed
-            || player.currentItem?.status == .failed {
-            player.pause()
-            player.replaceCurrentItem(with: nil)
-            MediaPlaybackCoordinator.shared.unregister(player)
-            continuingIDs.remove(postID)
-            lastClaimWasContinuing = false
-            return nil
-        }
-        inUse.insert(postID)
-        claimedPlayers[postID] = player
-        lastClaimWasContinuing = continuingIDs.remove(postID) != nil
-        if let loader = slot.r2ResourceLoader {
-            pendingClaimLoaders[ObjectIdentifier(player)] = loader
-        }
-        player.isMuted = true
-        player.volume = 0
-        // Deepen only once ready — raising peak while still loading stressed XPC.
-        let ready = player.status == .readyToPlay || player.currentItem?.status == .readyToPlay
-        if ready {
-            Self.deepenForwardBufferIfNeeded(for: player)
-        }
-        player.pause()
-        player.rate = 0
-        #if DEBUG
-        print("[R2Playback] adoptInFlight=\(postID.prefix(8)) ready=\(ready)")
-        #endif
-        return player
+        return claim(postID: postID)
     }
 
     func claim(postID: String) -> AVPlayer? {
@@ -1026,7 +981,12 @@ final class SparkWarmPool {
 
     /// True if parked or actively warming (claim may succeed shortly).
     func hasWarmOrInflight(postID: String) -> Bool {
-        slots[postID] != nil || warming.contains(postID)
+        slots[postID] != nil || warming.contains(postID) || claimedPlayers[postID] != nil
+    }
+
+    /// Parked in the pool **or** already handed to a cell (adopt mid-fill).
+    private func ownsWarmPlayer(postID: String, player: AVPlayer) -> Bool {
+        slots[postID]?.player === player || claimedPlayers[postID] === player
     }
 
     /// True when a parked or claimed player is asset-ready (decoded / readyToPlay).
@@ -1317,8 +1277,15 @@ final class SparkWarmPool {
         }
         if ok {
             BunnyHotPathGate.shared.markOK(url: src)
+            #if DEBUG
+            let readyNow = player.status == .readyToPlay || player.currentItem?.status == .readyToPlay
+            print("[R2Playback] warmOK=\(postID.prefix(8)) ready=\(readyNow) deep=\(deep)")
+            #endif
             return
         }
+        #if DEBUG
+        print("[R2Playback] warmSoft=\(postID.prefix(8)) deep=\(deep) failed=\(player.status == .failed || player.currentItem?.status == .failed)")
+        #endif
 
         let itemFailed =
             player.status == .failed || player.currentItem?.status == .failed
@@ -1371,10 +1338,11 @@ final class SparkWarmPool {
     private func lightReady(postID: String, player: AVPlayer) async -> Bool {
         // ~2.4s — soft timeout must NOT trip R2; give Bunny Range time on cell.
         for _ in 0..<60 {
-            guard isParked(postID: postID, player: player) else { return true }
+            // Adopt mid-fill moves the player into claimedPlayers — keep waiting.
+            guard ownsWarmPlayer(postID: postID, player: player) else { return true }
             if player.currentItem == nil || player.status == .failed
                 || player.currentItem?.status == .failed {
-                evict(postID)
+                if slots[postID]?.player === player { evict(postID) }
                 return false
             }
             if player.status == .readyToPlay || player.currentItem?.status == .readyToPlay {
@@ -1406,8 +1374,13 @@ final class SparkWarmPool {
         await silentRewindCore(
             postID: postID,
             player: player,
-            stillOwned: { self.isParked(postID: postID, player: player) },
-            onDead: { self.evict(postID) }
+            // Must survive adoptInFlight (slots → claimedPlayers) or tip stays ready=false.
+            stillOwned: { self.ownsWarmPlayer(postID: postID, player: player) },
+            onDead: {
+                if self.slots[postID]?.player === player {
+                    self.evict(postID)
+                }
+            }
         )
     }
 
