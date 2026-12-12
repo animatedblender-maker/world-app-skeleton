@@ -316,14 +316,17 @@ final class FeedMediaPlane {
                   let raw = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post)
             else { continue }
             let url = MediaURLResolver.bunnyCDNURL(rewriting: raw) ?? raw
-            // Skip unsynced LongForm until probe-OK — otherwise AV hangs and tip starves.
-            if BunnyHotPathGate.shared.shouldDeferWarm(url: url) {
-                BunnyHotPathGate.shared.probeURL(url, postID: post.id)
-                continue
-            }
             let distance = abs(vi - warmIdx)
             let deep = distance <= tipDeep
             let boost = tipBoost < tipDeep
+            // Tip/focus: warm LongForm anyway (fail-fast AV). Far-ahead LongForm waits
+            // for probe-OK so missing Bunny 404s do not starve the tip queue.
+            if BunnyHotPathGate.shared.shouldDeferWarm(url: url) {
+                BunnyHotPathGate.shared.probeURL(url, postID: post.id)
+                if distance > 0, !boost {
+                    continue
+                }
+            }
             tipBoost += 1
             SparkWarmPool.shared.warmSingle(
                 postID: post.id,

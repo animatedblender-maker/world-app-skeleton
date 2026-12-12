@@ -551,10 +551,10 @@ struct VideoPlayerView: View {
             isPlaying = false
             return
         }
-        // Ready warm claim: play this turn (layer already has a chance to bind).
-        // Only defer when still loading — avoids extra frame of black on hot path.
-        let itemReady = player.currentItem?.status == .readyToPlay || player.status == .readyToPlay
-        if deferForLayer, !itemReady {
+        // Always defer one runloop so MatteryaVideoSurface can attach at non-zero
+        // bounds before play(). Same-turn play on a ready tip was the audio-on-black
+        // path: layer attach wiped contents and skipped forcePausedLayerPaint (rate>0).
+        if deferForLayer {
             DispatchQueue.main.async { [weak liveGate] in
                 guard let liveGate, liveGate.isActive, !liveGate.userWantsPause else { return }
                 guard self.player === player else { return }
