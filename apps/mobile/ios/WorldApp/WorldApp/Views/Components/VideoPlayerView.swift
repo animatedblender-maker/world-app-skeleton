@@ -555,9 +555,15 @@ struct VideoPlayerView: View {
         // bounds before play(). Same-turn play on a ready tip was the audio-on-black
         // path: layer attach wiped contents and skipped forcePausedLayerPaint (rate>0).
         if deferForLayer {
+            // Do NOT read `self.player` in the deferred closure — VideoPlayerView is a
+            // struct; the captured copy often still sees player==nil after `@State`
+            // assignment, so the identity guard aborted every ready Feed Spark kick
+            // (black on Feed, but Sparks player played the same URL).
+            liveGate.pendingKickPlayer = player
             DispatchQueue.main.async { [weak liveGate] in
                 guard let liveGate, liveGate.isActive, !liveGate.userWantsPause else { return }
-                guard self.player === player else { return }
+                guard liveGate.pendingKickPlayer === player else { return }
+                liveGate.pendingKickPlayer = nil
                 self.kickAudiblePlayback(on: player, deferForLayer: false)
             }
             return
@@ -2097,6 +2103,9 @@ private final class VideoPlayerLiveGate {
     var pageEpoch: UInt64 = 0
     /// Latest progress handler — time observers must not capture a stale View struct closure.
     var onProgress: ((Double, Double) -> Void)?
+    /// Deferred kick target — identity lives on the class so SwiftUI View copies cannot
+    /// abort play with a stale `@State player == nil` read after claim.
+    weak var pendingKickPlayer: AVPlayer?
 }
 
 // MARK: - Fullscreen
