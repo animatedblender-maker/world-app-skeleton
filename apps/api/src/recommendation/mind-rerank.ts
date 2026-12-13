@@ -4,8 +4,9 @@
  */
 import { voyageConfigured } from './mind-embeddings.js';
 
+/** Default rerank-3-lite: free pool for rerank-2.5-lite is exhausted on Matterya Voyage. */
 export const MIND_RERANK_MODEL =
-  process.env.MIND_RERANK_MODEL?.trim() || 'rerank-2.5-lite';
+  process.env.MIND_RERANK_MODEL?.trim() || 'rerank-3-lite';
 
 /** Max candidates sent to Voyage (latency + token budget). */
 export const MIND_RERANK_CANDIDATE_CAP = 64;

@@ -1939,6 +1939,10 @@ async function loadRawPostsByIds(ids: string[]): Promise<RawPostRow[]> {
 
 /**
  * Sparks thin page — reels/sparks only, optional slug filter.
+ *
+ * Logged-in: newest-first candidate pool → rankCandidates (`sparks`) with
+ * multimodal mm_ann soft-boost → serve top page. Guests stay chronological.
+ * No delivery ledger (endless via client excludeIds + cursor).
  */
 export async function fetchSparksPage(input: {
   limit?: number;
@@ -1949,6 +1953,7 @@ export async function fetchSparksPage(input: {
   /** Already-watched / already-in-pager IDs — keep Sparks endless with fresh clips. */
   excludeIds?: string[] | null;
 }): Promise<SurfacePage> {
+  const requestId = newMindRequestId();
   // App Review tester: empty Sparks too (same thin Review surface as Feed/Hubs).
   if (isAppReviewViewer(input.viewerEmail, input.viewerUserId)) {
     return {
@@ -1958,13 +1963,18 @@ export async function fetchSparksPage(input: {
       count: 0,
       batchId: null,
       deliveryPolicy: 'cursor',
-      requestId: newMindRequestId(),
+      requestId,
       modelVersion: MIND_POLICY_VERSION,
       reviewThin: true,
     };
   }
   // Pre-KNN: larger pages + feed_at so the full R2 spark library is reachable newest-first.
   const want = Math.min(Math.max(Number(input.limit) || 24, 1), 48);
+  const viewerId = input.viewerUserId?.trim() || null;
+  // Logged-in: over-fetch a rank pool; guests: fetch exactly one page.
+  const poolWant = viewerId
+    ? Math.min(Math.max(want * 4, want), 96)
+    : want;
   const focus = input.slug ? normalizeParentSlug(input.slug) : null;
   const cur = decodeCursor(input.cursor);
   const hasCol = await hasHubSlugColumn();
@@ -2009,8 +2019,9 @@ export async function fetchSparksPage(input: {
     params.push(cur.createdAt, cur.id);
     where += ` and (greatest(p.updated_at, p.created_at), p.id) < ($${params.length - 1}::timestamptz, $${params.length}::uuid)`;
   }
-  // Over-fetch when classifying in memory for slug focus.
-  params.push(focus && !hasCol ? want * 4 : want);
+  // Over-fetch for slug focus in memory, and for logged-in rank pool.
+  const fetchLimit = focus && !hasCol ? Math.max(poolWant * 4, poolWant) : poolWant;
+  params.push(fetchLimit);
   const sql = `
     select
       p.id, p.title, p.body, p.media_type, p.media_url, p.media_path, p.thumb_url,
@@ -2028,21 +2039,56 @@ export async function fetchSparksPage(input: {
     limit $${params.length}
   `;
   const { rows } = await pool.query<RawPostRow>(sql, params);
-  const items: ThinShelfCard[] = [];
-  let lastCursor: string | null = null;
+  const poolRows: RawPostRow[] = [];
+  let windowCursor: string | null = null;
   for (const row of rows) {
     const slug = classifyRow(row);
-    lastCursor = encodeCursor(toIso(row.feed_at ?? row.updated_at ?? row.created_at), row.id);
+    windowCursor = encodeCursor(toIso(row.feed_at ?? row.updated_at ?? row.created_at), row.id);
     if (focus && slug !== focus) continue;
-    // Prefer short/reel-ish; still accept tagged sparks + R2 spark shares.
-    items.push(rowToCard(row, slug));
-    if (items.length >= want) break;
+    poolRows.push(row);
+    if (poolRows.length >= poolWant) break;
   }
+
+  let servedRows = poolRows.slice(0, want);
+  if (viewerId && poolRows.length > 1) {
+    try {
+      const ranked = await rankCandidates({
+        entityId: viewerId,
+        surface: 'sparks',
+        candidateIds: poolRows.map((r) => r.id),
+        limit: Math.min(poolRows.length, want),
+      });
+      if (ranked.items.length) {
+        const byId = new Map(poolRows.map((r) => [r.id, r]));
+        const ordered = ranked.items
+          .map((i) => byId.get(i.id))
+          .filter((r): r is RawPostRow => !!r);
+        // Append any pool rows the ranker dropped so the page stays full.
+        const seen = new Set(ordered.map((r) => r.id));
+        for (const row of poolRows) {
+          if (seen.has(row.id)) continue;
+          ordered.push(row);
+        }
+        servedRows = ordered.slice(0, want);
+      }
+    } catch (err: any) {
+      console.warn('[sparks] rankCandidates failed', err?.message ?? err);
+    }
+  }
+
+  const items = servedRows.map((row) => rowToCard(row, classifyRow(row)));
   const liveItems = await freshenCardMedia(items);
+  // Advance past the whole candidate window (not only served) so the next
+  // page walks further into the catalog; client excludeIds covers re-sees.
+  const hasMore = poolRows.length >= Math.min(poolWant, want) || rows.length >= fetchLimit;
   return {
     surface: focus ? `sparks:${focus}` : 'sparks',
     items: liveItems,
-    nextCursor: lastCursor,
+    nextCursor: hasMore ? windowCursor : null,
     count: liveItems.length,
+    batchId: null,
+    deliveryPolicy: 'cursor',
+    requestId,
+    modelVersion: MIND_POLICY_VERSION,
   };
 }

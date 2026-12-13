@@ -44,7 +44,7 @@ export const MIND_SURFACE_CATALOG: MindSurfaceCatalogEntry[] = [
   {
     id: 'sparks',
     label: 'Sparks',
-    purpose: 'Short-form spark surface (cursor / shares; ledger optional).',
+    purpose: 'Short-form spark surface; logged-in rankCandidates + mm_ann soft-boost over newest-first pool (no ledger; endless via excludeIds).',
     http: 'GET /v1/sparks',
     ledgerSurface: null,
     client: 'iOS Sparks',
