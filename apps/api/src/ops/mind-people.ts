@@ -228,9 +228,12 @@ type MmLanePost = {
   bodyPreview: string;
   thumbUrl: string | null;
   mediaType: string | null;
+  authorName: string | null;
+  authorUsername: string | null;
   hits: number;
   surfaces: string[];
   sources: string[];
+  captionClone: boolean;
 };
 
 /**
@@ -244,6 +247,10 @@ export async function loadMultimodalLaneForUser(
   windowHours: number;
   decisionRows: number;
   mmTaggedItems: number;
+  /** Latest Voyage query text logged on decisions (after personalization fix). */
+  annQuery: string | null;
+  uniqueAuthors: number;
+  captionCloneGroups: number;
   posts: MmLanePost[];
 }> {
   const hours = Math.min(Math.max(opts?.hours ?? 48, 1), 168);
@@ -253,6 +260,9 @@ export async function loadMultimodalLaneForUser(
     windowHours: hours,
     decisionRows: 0,
     mmTaggedItems: 0,
+    annQuery: null as string | null,
+    uniqueAuthors: 0,
+    captionCloneGroups: 0,
     posts: [] as MmLanePost[],
   };
   if (!isUuid(entityId)) return empty;
@@ -260,10 +270,11 @@ export async function loadMultimodalLaneForUser(
   const { rows } = await pool.query<{
     surface: string;
     sources: unknown;
+    meta: unknown;
     created_at: Date;
   }>(
     `
-    select surface, sources, created_at
+    select surface, sources, meta, created_at
     from public.recommendation_decisions
     where entity_id = $1::uuid
       and created_at > now() - ($2::int * interval '1 hour')
@@ -272,6 +283,16 @@ export async function loadMultimodalLaneForUser(
     `,
     [entityId, hours, decisionLimit]
   );
+
+  let annQuery: string | null = null;
+  for (const row of rows) {
+    const meta = row.meta as { featureHits?: { annQuery?: string } } | null;
+    const q = meta?.featureHits?.annQuery;
+    if (typeof q === 'string' && q.trim()) {
+      annQuery = q.trim();
+      break;
+    }
+  }
 
   type Agg = {
     hits: number;
@@ -308,7 +329,12 @@ export async function loadMultimodalLaneForUser(
     .sort((a, b) => b[1].hits - a[1].hits)
     .slice(0, limit);
   if (!ranked.length) {
-    return { ...empty, decisionRows: rows.length, mmTaggedItems };
+    return {
+      ...empty,
+      decisionRows: rows.length,
+      mmTaggedItems,
+      annQuery,
+    };
   }
 
   const ids = ranked.map(([id]) => id);
@@ -321,17 +347,31 @@ export async function loadMultimodalLaneForUser(
     media_path: string | null;
     media_url: string | null;
     media_type: string | null;
+    author_name: string | null;
+    author_username: string | null;
   }>(
     `
-    select id::text, title, body, thumb_url, thumb_path, media_path, media_url, media_type
-    from public.posts
-    where id = any($1::uuid[])
+    select p.id::text, p.title, p.body, p.thumb_url, p.thumb_path, p.media_path, p.media_url, p.media_type,
+           pr.display_name as author_name, pr.username as author_username
+    from public.posts p
+    left join public.profiles pr on pr.user_id = p.author_id
+    where p.id = any($1::uuid[])
     `,
     [ids]
   );
   const byId = new Map(posts.map((p) => [p.id, p]));
 
+  const captionKey = (title: string, body: string) =>
+    `${title} ${body}`
+      .toLowerCase()
+      .replace(/#[\w\u0600-\u06ff]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 48);
+
   const out: MmLanePost[] = [];
+  const authorSet = new Set<string>();
+  const captionCounts = new Map<string, number>();
   for (const [id, a] of ranked) {
     const p = byId.get(id);
     let thumbUrl: string | null = null;
@@ -355,22 +395,37 @@ export async function loadMultimodalLaneForUser(
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 120);
+    const ck = captionKey(title, bodyPreview);
+    if (ck.length >= 8) captionCounts.set(ck, (captionCounts.get(ck) || 0) + 1);
+    const authorKey = p?.author_username || p?.author_name || '';
+    if (authorKey) authorSet.add(authorKey.toLowerCase());
     out.push({
       postId: id,
       title,
       bodyPreview,
       thumbUrl,
       mediaType: p?.media_type ?? null,
+      authorName: p?.author_name ?? null,
+      authorUsername: p?.author_username ?? null,
       hits: a.hits,
       surfaces: [...a.surfaces].sort(),
       sources: [...a.sourceTags].sort(),
+      captionClone: false,
     });
   }
+  for (const post of out) {
+    const ck = captionKey(post.title, post.bodyPreview);
+    post.captionClone = ck.length >= 8 && (captionCounts.get(ck) || 0) > 1;
+  }
+  const captionCloneGroups = [...captionCounts.values()].filter((n) => n > 1).length;
 
   return {
     windowHours: hours,
     decisionRows: rows.length,
     mmTaggedItems,
+    annQuery,
+    uniqueAuthors: authorSet.size,
+    captionCloneGroups,
     posts: out,
   };
 }

@@ -254,11 +254,21 @@ export async function rankCandidates(input: RankRequest): Promise<RankResponse> 
   // Never blocks ranking hard; missing embed = UNKNOWN.
   let annIdSet = new Set<string>();
   let mmAnnIdSet = new Set<string>();
-  const hubKeys = [...(bubbles?.hubs ? bubbles.hubs.keys() : [])].slice(0, 6);
+  // Weak hub-only queries (e.g. just "social") collapse every viewer into the same
+  // viral-hashtag multimodal cluster. Blend hubs + media + country + recent likes.
+  const hubKeys = topAffinityKeys(bubbles?.hubs, 6);
+  const mediaKeys = topAffinityKeys(bubbles?.media, 4);
+  const countryKeys = topAffinityKeys(bubbles?.countries, 3);
   const boostKeys = [...boostedTopicSet].slice(0, 4);
-  const annQueryText =
-    [...new Set([...boostKeys, ...hubKeys])].join(' ') ||
-    'matterya hubs travel music comedy food';
+  const recentSnippets = await loadRecentInterestSnippets(entityId, 6);
+  const annQueryText = buildAnnQueryText({
+    boostKeys,
+    hubKeys,
+    mediaKeys,
+    countryKeys,
+    recentSnippets,
+    surface,
+  });
 
   // Sparks surface: multimodal ANN. Home: text ANN + multimodal (Sparks + images).
   const wantMm =
@@ -267,11 +277,7 @@ export async function rankCandidates(input: RankRequest): Promise<RankResponse> 
   if (wantMm) {
     try {
       const mmIds = await multimodalAnnCandidates({
-        queryText:
-          annQueryText ||
-          (surface === 'sparks'
-            ? 'funny dance food travel'
-            : 'matterya sparks images travel food comedy'),
+        queryText: annQueryText,
         limit: surface === 'sparks' ? 32 : 20,
         excludeIds: [],
       });
@@ -592,6 +598,8 @@ export async function rankCandidates(input: RankRequest): Promise<RankResponse> 
     opportunityHits,
     trainedRanker: useTrained,
     controlMutes,
+    /** What Voyage actually searched — Ops /mind lane uses this to explain clones. */
+    annQuery: annQueryText.slice(0, 180),
   };
 
   // Fire-and-forget warehouse log + optional affinity refresh
@@ -849,6 +857,103 @@ async function loadHiddenContent(entityId: string): Promise<Set<string>> {
   return set;
 }
 
+function topAffinityKeys(
+  map: Map<string, number> | Record<string, number> | null | undefined,
+  n: number
+): string[] {
+  if (!map) return [];
+  const entries =
+    map instanceof Map
+      ? [...map.entries()]
+      : Object.entries(map).map(([k, v]) => [k, Number(v) || 0] as [string, number]);
+  return entries
+    .filter(([k, v]) => k && Math.abs(v) > 0.01)
+    .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+    .slice(0, n)
+    .map(([k]) => String(k).trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/** Recent positive watches/likes → short title/body tokens for ANN personalization. */
+async function loadRecentInterestSnippets(
+  entityId: string,
+  limit = 6
+): Promise<string[]> {
+  if (!isUuid(entityId)) return [];
+  try {
+    const { rows } = await pool.query<{ snippet: string | null }>(
+      `
+      select left(
+        nullif(trim(regexp_replace(
+          coalesce(p.title, '') || ' ' || coalesce(p.body, ''),
+          '__[a-z0-9_]+__\\|?', ' ', 'gi'
+        )), ''),
+        80
+      ) as snippet
+      from public.entity_engagement_events e
+      join public.posts p on p.id = e.content_id
+      where e.entity_id = $1::uuid
+        and e.event_type = any($2::text[])
+        and e.occurred_at > now() - interval '14 days'
+        and p.visibility = 'public'
+      order by e.occurred_at desc nulls last
+      limit $3
+      `,
+      [entityId, [...POSITIVE_TYPES], Math.min(Math.max(limit, 1), 12)]
+    );
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const r of rows) {
+      const s = String(r.snippet || '')
+        .replace(/#\S+/g, ' ') // drop viral hashtag spam from query
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (s.length < 4) continue;
+      const key = s.toLowerCase().slice(0, 40);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(s.slice(0, 60));
+      if (out.length >= limit) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function buildAnnQueryText(args: {
+  boostKeys: string[];
+  hubKeys: string[];
+  mediaKeys: string[];
+  countryKeys: string[];
+  recentSnippets: string[];
+  surface: string;
+}): string {
+  const parts = [
+    ...args.boostKeys,
+    ...args.hubKeys,
+    ...args.mediaKeys,
+    ...args.countryKeys,
+    ...args.recentSnippets,
+  ]
+    .map((x) => String(x || '').trim())
+    .filter(Boolean);
+  // Generic single hub like "social" alone → always the same Voyage neighborhood.
+  const unique = [...new Set(parts.map((p) => p.toLowerCase()))];
+  const weakOnly =
+    unique.length <= 1 &&
+    (unique[0] === 'social' || unique[0] === 'daily' || unique[0] === 'spark');
+  if (!parts.length || weakOnly) {
+    if (args.recentSnippets.length) {
+      return args.recentSnippets.join(' ').slice(0, 220);
+    }
+    return args.surface === 'sparks'
+      ? 'funny dance food travel music sports'
+      : 'matterya hubs travel music comedy food nature';
+  }
+  return parts.join(' ').slice(0, 220);
+}
+
 async function logDecision(args: {
   requestId: string;
   entityId: string;
@@ -870,6 +975,7 @@ async function logDecision(args: {
     opportunityHits?: number;
     trainedRanker?: boolean;
     controlMutes?: number;
+    annQuery?: string;
   };
 }): Promise<void> {
   const uuidItems = args.items.filter((i) => isUuid(i.id));

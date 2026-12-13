@@ -716,17 +716,24 @@ async function openPerson(id){
   const lanePosts = lane.posts || [];
   $('peopleLaneMeta').innerHTML = lanePosts.length
     ? ('Last '+fmt(lane.windowHours)+'h · '+fmt(lane.decisionRows)+' decisions · '
-      +fmt(lane.mmTaggedItems)+' mm_ann item tags · showing top '+fmt(lanePosts.length)
-      +' by how often they won the boost')
+      +fmt(lane.mmTaggedItems)+' mm_ann tags · '
+      +fmt(lane.uniqueAuthors||0)+' creators · '
+      +(lane.captionCloneGroups?('<span class="pill">'+fmt(lane.captionCloneGroups)+' caption-clone groups</span> · '):'')
+      +'top '+fmt(lanePosts.length)
+      +(lane.annQuery ? ('<br/><strong>Voyage query:</strong> <code style="font-size:11px">'+esc(lane.annQuery)+'</code>')
+        : '<br/><span class="muted">Voyage query not logged on these rows yet — scroll Sparks after deploy to refresh.</span>'))
     : 'No mm_ann-tagged posts in recent decisions for this user yet — open Sparks/Feed logged-in, then refresh.';
   $('peopleLane').innerHTML = lanePosts.length
     ? lanePosts.map(p =>
-        '<div class="room" style="padding:0;overflow:hidden;display:flex;flex-direction:column">'
+        '<div class="room" style="padding:0;overflow:hidden;display:flex;flex-direction:column'
+        +(p.captionClone?';outline:2px solid #c48a3a':')+'">'
         + (p.thumbUrl
           ? '<img src="'+esc(p.thumbUrl)+'" alt="" loading="lazy" style="width:100%;aspect-ratio:9/16;object-fit:cover;background:#111;display:block"/>'
           : '<div style="width:100%;aspect-ratio:9/16;background:#1a1a1a;display:flex;align-items:center;justify-content:center;color:#666;font-size:12px">no thumb</div>')
         + '<div style="padding:8px 10px;flex:1">'
         + '<div style="font-size:12px;font-weight:600;line-height:1.3;max-height:2.6em;overflow:hidden">'+esc(p.title||'')+'</div>'
+        + '<div class="muted" style="font-size:11px;margin-top:2px">@'+esc(p.authorUsername||p.authorName||'unknown')
+        +(p.captionClone?' · <span class="pill">clone caption</span>':'')+'</div>'
         + (p.bodyPreview ? '<div class="muted" style="font-size:11px;margin-top:4px;max-height:2.4em;overflow:hidden">'+esc(p.bodyPreview)+'</div>' : '')
         + '<div class="muted" style="font-size:10px;margin-top:6px">'
         + '<span class="pill">×'+fmt(p.hits)+'</span> '
