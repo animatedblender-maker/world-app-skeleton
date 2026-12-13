@@ -6,6 +6,7 @@
  * Those — plus harness/test Matterya emails — are excluded from People.
  */
 import { pool } from '../db.js';
+import { freshenThumbUrlString } from '../media/r2-playback.js';
 import { loadInterestBubbles } from '../recommendation/knn.service.js';
 
 const UUID_RE =
@@ -221,6 +222,159 @@ export async function searchPeople(
   }));
 }
 
+type MmLanePost = {
+  postId: string;
+  title: string;
+  bodyPreview: string;
+  thumbUrl: string | null;
+  mediaType: string | null;
+  hits: number;
+  surfaces: string[];
+  sources: string[];
+};
+
+/**
+ * Visual “lane” for Ops: posts most often tagged mm_ann (or cold_prior_mm_ann)
+ * in this user’s recent recommendation_decisions — with live thumbs + titles.
+ */
+export async function loadMultimodalLaneForUser(
+  entityId: string,
+  opts?: { hours?: number; limit?: number; decisionLimit?: number }
+): Promise<{
+  windowHours: number;
+  decisionRows: number;
+  mmTaggedItems: number;
+  posts: MmLanePost[];
+}> {
+  const hours = Math.min(Math.max(opts?.hours ?? 48, 1), 168);
+  const limit = Math.min(Math.max(opts?.limit ?? 32, 1), 48);
+  const decisionLimit = Math.min(Math.max(opts?.decisionLimit ?? 80, 10), 200);
+  const empty = {
+    windowHours: hours,
+    decisionRows: 0,
+    mmTaggedItems: 0,
+    posts: [] as MmLanePost[],
+  };
+  if (!isUuid(entityId)) return empty;
+
+  const { rows } = await pool.query<{
+    surface: string;
+    sources: unknown;
+    created_at: Date;
+  }>(
+    `
+    select surface, sources, created_at
+    from public.recommendation_decisions
+    where entity_id = $1::uuid
+      and created_at > now() - ($2::int * interval '1 hour')
+    order by created_at desc nulls last
+    limit $3
+    `,
+    [entityId, hours, decisionLimit]
+  );
+
+  type Agg = {
+    hits: number;
+    surfaces: Set<string>;
+    sourceTags: Set<string>;
+  };
+  const agg = new Map<string, Agg>();
+  let mmTaggedItems = 0;
+
+  for (const row of rows) {
+    const list = Array.isArray(row.sources) ? row.sources : [];
+    for (const raw of list) {
+      const item = raw as { id?: string; sources?: string[] };
+      const id = String(item?.id || '').trim();
+      if (!isUuid(id)) continue;
+      const tags = Array.isArray(item.sources) ? item.sources.map(String) : [];
+      const isMm = tags.some(
+        (t) => t === 'mm_ann' || t === 'cold_prior_mm_ann'
+      );
+      if (!isMm) continue;
+      mmTaggedItems += 1;
+      let cur = agg.get(id);
+      if (!cur) {
+        cur = { hits: 0, surfaces: new Set(), sourceTags: new Set() };
+        agg.set(id, cur);
+      }
+      cur.hits += 1;
+      if (row.surface) cur.surfaces.add(row.surface);
+      for (const t of tags) cur.sourceTags.add(t);
+    }
+  }
+
+  const ranked = [...agg.entries()]
+    .sort((a, b) => b[1].hits - a[1].hits)
+    .slice(0, limit);
+  if (!ranked.length) {
+    return { ...empty, decisionRows: rows.length, mmTaggedItems };
+  }
+
+  const ids = ranked.map(([id]) => id);
+  const { rows: posts } = await pool.query<{
+    id: string;
+    title: string | null;
+    body: string | null;
+    thumb_url: string | null;
+    thumb_path: string | null;
+    media_path: string | null;
+    media_url: string | null;
+    media_type: string | null;
+  }>(
+    `
+    select id::text, title, body, thumb_url, thumb_path, media_path, media_url, media_type
+    from public.posts
+    where id = any($1::uuid[])
+    `,
+    [ids]
+  );
+  const byId = new Map(posts.map((p) => [p.id, p]));
+
+  const out: MmLanePost[] = [];
+  for (const [id, a] of ranked) {
+    const p = byId.get(id);
+    let thumbUrl: string | null = null;
+    if (p) {
+      try {
+        thumbUrl =
+          (await freshenThumbUrlString(
+            p.thumb_url,
+            p.thumb_path,
+            p.media_path || p.media_url
+          )) ||
+          (p.thumb_url && /^https?:\/\//i.test(p.thumb_url) ? p.thumb_url : null);
+      } catch {
+        thumbUrl =
+          p.thumb_url && /^https?:\/\//i.test(p.thumb_url) ? p.thumb_url : null;
+      }
+    }
+    const title = String(p?.title || '').trim() || '(untitled)';
+    const bodyPreview = String(p?.body || '')
+      .replace(/__\w+__\|?/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 120);
+    out.push({
+      postId: id,
+      title,
+      bodyPreview,
+      thumbUrl,
+      mediaType: p?.media_type ?? null,
+      hits: a.hits,
+      surfaces: [...a.surfaces].sort(),
+      sources: [...a.sourceTags].sort(),
+    });
+  }
+
+  return {
+    windowHours: hours,
+    decisionRows: rows.length,
+    mmTaggedItems,
+    posts: out,
+  };
+}
+
 /** Full Ops dossier — everything MIND knows about one real user. */
 export async function getUserDossier(userId: string): Promise<Record<string, unknown> | null> {
   const id = String(userId || '').trim();
@@ -424,6 +578,7 @@ export async function getUserDossier(userId: string): Promise<Record<string, unk
     followersRes,
     postsRes,
     bubbles,
+    multimodalLane,
   ] = await Promise.all([
     profileQ,
     personalityQ,
@@ -437,6 +592,7 @@ export async function getUserDossier(userId: string): Promise<Record<string, unk
     followersQ,
     postsQ,
     loadInterestBubbles(id),
+    loadMultimodalLaneForUser(id, { hours: 48, limit: 32 }),
   ]);
 
   const profile = profileRes.rows[0];
@@ -551,6 +707,8 @@ export async function getUserDossier(userId: string): Promise<Record<string, unk
       count: Number(r.n) || 0,
     })),
     recentDecisions: annHitsRecent,
+    /** Visual Sparks/Home mm_ann cluster — thumbs + titles for Ops eyeballing. */
+    multimodalLane,
     neighbors: neighborsRes.rows.map((r) => ({
       neighborId: r.neighbor_id,
       name: r.display_name || r.username || r.neighbor_id.slice(0, 8),

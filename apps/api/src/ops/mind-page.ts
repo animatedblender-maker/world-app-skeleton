@@ -349,7 +349,7 @@ function mindHtml(): string {
     <section class="panel" id="panel-people">
       <div class="card">
         <h2>People — interest dossier</h2>
-        <p class="muted">Ops-only. <strong>Real humans only</strong> — pipeline seeds (<code>@seed.matterya.internal</code>) and test harness accounts are hidden. Search by name, @username, email, or UUID. Dossier: profile, hub/country interests, creator affinity, engagement, deliveries, neighbors, recent rank decisions (incl. ANN hits when present).</p>
+        <p class="muted">Ops-only. <strong>Real humans only</strong> — pipeline seeds (<code>@seed.matterya.internal</code>) and test harness accounts are hidden. Search by name, @username, email, or UUID. Dossier: profile, hub/country interests, creator affinity, engagement, deliveries, <strong>multimodal lane</strong> (thumbs tagged <code>mm_ann</code>), neighbors, recent rank decisions.</p>
         <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;align-items:center">
           <input id="peopleQ" type="search" placeholder="Search name, @username, email, or uuid…"
             style="flex:1;min-width:220px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--ink);font-size:15px"/>
@@ -387,6 +387,9 @@ function mindHtml(): string {
         </div>
         <h3 style="margin-top:16px">Recent events</h3>
         <div id="peopleRecent" class="muted" style="font-family:ui-monospace,monospace;font-size:12px;max-height:220px;overflow:auto"></div>
+        <h3 style="margin-top:16px">Multimodal lane <span class="muted" style="font-weight:400;font-size:13px">(posts MIND keeps boosting with <code>mm_ann</code> — see with your eyes)</span></h3>
+        <p id="peopleLaneMeta" class="muted" style="margin:4px 0 10px">—</p>
+        <div id="peopleLane" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px"></div>
         <h3 style="margin-top:16px">Recent rank decisions</h3>
         <div id="peopleDecisions" class="muted"></div>
         <h3 style="margin-top:16px">Similar users (neighbors)</h3>
@@ -705,6 +708,30 @@ async function openPerson(id){
     +(e.surface?' · '+esc(e.surface):'')
     +(e.contentId?' · '+esc(String(e.contentId).slice(0,8)):'')
   ).join('<br/>') || '—';
+  const lane = d.multimodalLane || {};
+  const lanePosts = lane.posts || [];
+  $('peopleLaneMeta').innerHTML = lanePosts.length
+    ? ('Last '+fmt(lane.windowHours)+'h · '+fmt(lane.decisionRows)+' decisions · '
+      +fmt(lane.mmTaggedItems)+' mm_ann item tags · showing top '+fmt(lanePosts.length)
+      +' by how often they won the boost')
+    : 'No mm_ann-tagged posts in recent decisions for this user yet — open Sparks/Feed logged-in, then refresh.';
+  $('peopleLane').innerHTML = lanePosts.length
+    ? lanePosts.map(p =>
+        '<div class="room" style="padding:0;overflow:hidden;display:flex;flex-direction:column">'
+        + (p.thumbUrl
+          ? '<img src="'+esc(p.thumbUrl)+'" alt="" loading="lazy" style="width:100%;aspect-ratio:9/16;object-fit:cover;background:#111;display:block"/>'
+          : '<div style="width:100%;aspect-ratio:9/16;background:#1a1a1a;display:flex;align-items:center;justify-content:center;color:#666;font-size:12px">no thumb</div>')
+        + '<div style="padding:8px 10px;flex:1">'
+        + '<div style="font-size:12px;font-weight:600;line-height:1.3;max-height:2.6em;overflow:hidden">'+esc(p.title||'')+'</div>'
+        + (p.bodyPreview ? '<div class="muted" style="font-size:11px;margin-top:4px;max-height:2.4em;overflow:hidden">'+esc(p.bodyPreview)+'</div>' : '')
+        + '<div class="muted" style="font-size:10px;margin-top:6px">'
+        + '<span class="pill">×'+fmt(p.hits)+'</span> '
+        + esc((p.surfaces||[]).join(', '))
+        + (p.mediaType ? ' · '+esc(p.mediaType) : '')
+        + '<br/><code style="font-size:9px">'+esc(String(p.postId||'').slice(0,8))+'…</code>'
+        + '</div></div></div>'
+      ).join('')
+    : '<p class="muted" style="grid-column:1/-1">Lane empty</p>';
   $('peopleDecisions').innerHTML = (d.recentDecisions||[]).length
     ? d.recentDecisions.map(x =>
         '<div class="room"><span><strong>'+esc(x.surface)+'</strong><br/><span class="muted">'
