@@ -458,6 +458,175 @@ function cleanSnippet(title: string | null, body: string | null): string {
     .trim();
 }
 
+function humanList(items: string[], max = 4): string {
+  const list = items.map((s) => s.trim()).filter(Boolean).slice(0, max);
+  if (!list.length) return '';
+  if (list.length === 1) return list[0]!;
+  if (list.length === 2) return `${list[0]} and ${list[1]}`;
+  return `${list.slice(0, -1).join(', ')}, and ${list[list.length - 1]}`;
+}
+
+/** Lightweight theme tags from titles/snippets for prose (not model inference). */
+function themeFromText(text: string): string[] {
+  const t = text.toLowerCase();
+  const themes: Array<[string, RegExp]> = [
+    ['cooking and recipes', /\b(pancake|recipe|cook|baking|food|kitchen|meal|homemade)\b/],
+    ['gaming and desks/setups', /\b(gaming|gamer|desk|ultradesk|pc setup|monitor|keyboard)\b/],
+    ['cars and builds', /\b(car|carro|auto|project|engine|drift|toyota|bmw)\b/],
+    ['DIY and makers', /\b(diy|homemade|build|craft|maker|workshop)\b/],
+    ['comedy and laughs', /\b(funny|comedy|joke|lol|😂|🙃)\b/],
+    ['sports', /\b(nba|soccer|football|match|athlete|sport)\b/],
+    ['music and dance', /\b(music|song|dance|dj|concert)\b/],
+    ['travel', /\b(travel|trip|tour|hotel|flight)\b/],
+    ['tech and gadgets', /\b(tech|gadget|iphone|android|ai|software)\b/],
+  ];
+  return themes.filter(([, re]) => re.test(t)).map(([name]) => name);
+}
+
+function formatLabel(media: string): string {
+  const m = media.toLowerCase();
+  if (m === 'spark' || m === 'reel') return 'short Sparks / reels';
+  if (m === 'video') return 'videos';
+  if (m === 'image' || m === 'photo') return 'image posts';
+  if (!m || m === 'none') return '';
+  return m;
+}
+
+function hubLabel(hub: string): string {
+  const h = hub.toLowerCase().trim();
+  if (!h || h === 'none' || h === 'null' || h === 'undefined') return '';
+  if (h === 'social') return 'general social clips';
+  if (h === 'daily') return 'daily life';
+  return h.replace(/_/g, ' ');
+}
+
+function buildNaturalLikesProse(args: {
+  days: number;
+  displayName: string | null;
+  positiveEvents: number;
+  uniquePosts: number;
+  uniqueCreators: number;
+  topPosts: Array<{
+    title: string;
+    snippet: string;
+    authorLabel: string;
+    score: number;
+    byType: Record<string, number>;
+  }>;
+  topCreators: Array<{ label: string; score: number; events: number }>;
+  topHubs: Array<[string, number]>;
+  topMedia: Array<[string, number]>;
+  topTypes: Array<[string, number]>;
+  topCountries: Array<[string, number]>;
+}): { text: string; summaryLine: string } {
+  const who = args.displayName?.trim() || 'This user';
+  const watchedish = args.topPosts.filter(
+    (p) =>
+      (p.byType.EngagementWatchComplete || 0) > 0 ||
+      (p.byType.EngagementScrollDwell || 0) > 0 ||
+      (p.byType.EngagementLiked || 0) > 0 ||
+      (p.byType.EngagementSaved || 0) > 0
+  );
+  const examples = (watchedish.length ? watchedish : args.topPosts)
+    .slice(0, 5)
+    .map((p) => {
+      const title = p.title.replace(/\s+/g, ' ').trim().slice(0, 70);
+      return title && title !== '(untitled)' ? `“${title}”` : null;
+    })
+    .filter((x): x is string => !!x);
+
+  const themeCounts = new Map<string, number>();
+  for (const p of args.topPosts) {
+    for (const th of themeFromText(`${p.title} ${p.snippet}`)) {
+      themeCounts.set(th, (themeCounts.get(th) || 0) + p.score);
+    }
+  }
+  const themes = [...themeCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([name]) => name)
+    .slice(0, 4);
+
+  const formats = args.topMedia
+    .map(([m]) => formatLabel(m))
+    .filter(Boolean)
+    .slice(0, 3);
+  const hubs = args.topHubs
+    .map(([h]) => hubLabel(h))
+    .filter(Boolean)
+    .slice(0, 4);
+  const countries = args.topCountries
+    .map(([c]) => c.toUpperCase())
+    .filter((c) => c && c !== 'ZZ' && c !== 'XX')
+    .slice(0, 4);
+  const creators = args.topCreators.slice(0, 4).map((c) => c.label);
+
+  const likes = args.topTypes.find(([t]) => t === 'EngagementLiked')?.[1] || 0;
+  const completes =
+    args.topTypes.find(([t]) => t === 'EngagementWatchComplete')?.[1] || 0;
+  const dwells =
+    args.topTypes.find(([t]) => t === 'EngagementScrollDwell')?.[1] || 0;
+  const saves = args.topTypes.find(([t]) => t === 'EngagementSaved')?.[1] || 0;
+
+  const paras: string[] = [];
+
+  paras.push(
+    `${who} has ${args.positiveEvents} positive engagements across ${args.uniquePosts} posts and ${args.uniqueCreators} creators in the last ${args.days} days` +
+      (formats.length ? `, mostly ${humanList(formats)}` : '') +
+      '.'
+  );
+
+  if (themes.length && examples.length) {
+    paras.push(
+      `They like to watch ${humanList(themes)}. Concrete examples from their history include ${humanList(examples, 4)}.`
+    );
+  } else if (examples.length) {
+    paras.push(
+      `They like to watch clips such as ${humanList(examples, 5)}.`
+    );
+  } else {
+    paras.push(
+      'Their engagement is real, but post titles are too sparse to name clear themes yet.'
+    );
+  }
+
+  if (creators.length) {
+    paras.push(
+      `Creators they come back to include ${humanList(creators)}.`
+    );
+  }
+
+  const flavor: string[] = [];
+  if (hubs.length) flavor.push(`hub signals lean toward ${humanList(hubs)}`);
+  if (countries.length) {
+    flavor.push(`geo tags on engaged posts include ${humanList(countries)}`);
+  }
+  if (flavor.length) {
+    paras.push(`${flavor.join('; ')}.`);
+  }
+
+  const actions: string[] = [];
+  if (completes) actions.push(`finished ${completes} watches`);
+  if (likes) actions.push(`liked ${likes} times`);
+  if (saves) actions.push(`saved ${saves} posts`);
+  if (dwells) actions.push(`lingered on ${dwells} clips`);
+  if (actions.length) {
+    paras.push(`In this window they ${humanList(actions)}.`);
+  }
+
+  paras.push(
+    'This write-up is grounded only in what they watched, liked, saved, shared, or commented on — not multimodal discovery suggestions.'
+  );
+
+  const summaryLine =
+    themes.length && examples.length
+      ? `${who} likes to watch ${humanList(themes)} — e.g. ${humanList(examples, 3)}.`
+      : examples.length
+        ? `${who} likes to watch ${humanList(examples, 4)}.`
+        : `${who}: ${args.positiveEvents} positive engagements on ${args.uniquePosts} posts (${args.days}d).`;
+
+  return { text: paras.join('\n\n'), summaryLine };
+}
+
 /**
  * Human-analysis report: what this user **actually** engaged with
  * (watches / likes / saves / …) — not multimodal discovery suggestions.
@@ -486,45 +655,62 @@ export async function buildActualLikesReport(
   };
   if (!isUuid(entityId)) return empty;
 
-  const { rows } = await pool.query<{
-    content_id: string;
-    event_type: string;
-    n: string;
-    title: string | null;
-    body: string | null;
-    hub_slug: string | null;
-    media_type: string | null;
-    author_id: string | null;
-    author_name: string | null;
-    author_username: string | null;
-  }>(
-    `
-    select
-      e.content_id::text,
-      e.event_type,
-      count(*)::text as n,
-      max(p.title) as title,
-      max(left(coalesce(p.body, ''), 200)) as body,
-      -- posts.hub_slug may be absent on older DBs; events carry hub_slug at ingest.
-      max(lower(coalesce(nullif(trim(e.hub_slug), ''), ''))) as hub_slug,
-      max(lower(coalesce(nullif(trim(e.media_type), ''), nullif(trim(p.media_type), ''), ''))) as media_type,
-      max(p.author_id::text) as author_id,
-      max(pr.display_name) as author_name,
-      max(pr.username) as author_username
-    from public.entity_engagement_events e
-    join public.posts p on p.id = e.content_id
-    left join public.profiles pr on pr.user_id = p.author_id
-    where e.entity_id = $1::uuid
-      and e.occurred_at > now() - ($2::int * interval '1 day')
-      and e.event_type = any($3::text[])
-      and e.content_id is not null
-      and p.visibility = 'public'
-    group by e.content_id, e.event_type
-    `,
-    [entityId, days, [...LIKES_REPORT_POSITIVE]]
-  );
+  const [nameRes, { rows }] = await Promise.all([
+    pool.query<{ display_name: string | null; username: string | null }>(
+      `
+      select display_name, username
+      from public.profiles
+      where user_id = $1::uuid
+      limit 1
+      `,
+      [entityId]
+    ),
+    pool.query<{
+      content_id: string;
+      event_type: string;
+      n: string;
+      title: string | null;
+      body: string | null;
+      hub_slug: string | null;
+      media_type: string | null;
+      country_code: string | null;
+      author_id: string | null;
+      author_name: string | null;
+      author_username: string | null;
+    }>(
+      `
+      select
+        e.content_id::text,
+        e.event_type,
+        count(*)::text as n,
+        max(p.title) as title,
+        max(left(coalesce(p.body, ''), 200)) as body,
+        -- posts.hub_slug may be absent on older DBs; events carry hub_slug at ingest.
+        max(lower(coalesce(nullif(trim(e.hub_slug), ''), ''))) as hub_slug,
+        max(lower(coalesce(nullif(trim(e.media_type), ''), nullif(trim(p.media_type), ''), ''))) as media_type,
+        max(lower(coalesce(nullif(trim(e.country_code), ''), ''))) as country_code,
+        max(p.author_id::text) as author_id,
+        max(pr.display_name) as author_name,
+        max(pr.username) as author_username
+      from public.entity_engagement_events e
+      join public.posts p on p.id = e.content_id
+      left join public.profiles pr on pr.user_id = p.author_id
+      where e.entity_id = $1::uuid
+        and e.occurred_at > now() - ($2::int * interval '1 day')
+        and e.event_type = any($3::text[])
+        and e.content_id is not null
+        and p.visibility = 'public'
+      group by e.content_id, e.event_type
+      `,
+      [entityId, days, [...LIKES_REPORT_POSITIVE]]
+    ),
+  ]);
 
   if (!rows.length) return empty;
+  const displayName =
+    nameRes.rows[0]?.display_name?.trim() ||
+    nameRes.rows[0]?.username?.trim() ||
+    null;
 
   type PostAgg = {
     id: string;
@@ -545,6 +731,7 @@ export async function buildActualLikesReport(
   >();
   const byHub = new Map<string, number>();
   const byMedia = new Map<string, number>();
+  const byCountry = new Map<string, number>();
   const byType = new Map<string, number>();
   let positiveEvents = 0;
 
@@ -592,11 +779,17 @@ export async function buildActualLikesReport(
       c.events += n;
       byCreator.set(r.author_id, c);
     }
-    if (r.hub_slug) {
-      byHub.set(r.hub_slug, (byHub.get(r.hub_slug) || 0) + w);
+    const hub = (r.hub_slug || '').trim();
+    if (hub && hub !== 'none') {
+      byHub.set(hub, (byHub.get(hub) || 0) + w);
     }
-    if (r.media_type) {
-      byMedia.set(r.media_type, (byMedia.get(r.media_type) || 0) + w);
+    const media = (r.media_type || '').trim();
+    if (media && media !== 'none') {
+      byMedia.set(media, (byMedia.get(media) || 0) + w);
+    }
+    const cc = (r.country_code || '').trim();
+    if (cc) {
+      byCountry.set(cc, (byCountry.get(cc) || 0) + w);
     }
   }
 
@@ -616,77 +809,31 @@ export async function buildActualLikesReport(
   const topTypes = [...byType.entries()]
     .sort((a, b) => b[1] - a[1])
     .slice(0, 8);
+  const topCountries = [...byCountry.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6);
 
-  const hubPhrase = topHubs.length
-    ? topHubs
-        .slice(0, 4)
-        .map(([h]) => h)
-        .join(', ')
-    : 'no clear hub tags';
-  const creatorPhrase = topCreators.length
-    ? topCreators
-        .slice(0, 3)
-        .map((c) => c.label)
-        .join(', ')
-    : 'no repeated creators';
-  const mediaPhrase = topMedia.length
-    ? topMedia.map(([m]) => m).join(', ')
-    : 'mixed';
-
-  const summaryLine = `Over ${days}d: ${positiveEvents} positive events on ${byPost.size} posts from ${byCreator.size} creators. Strongest hubs: ${hubPhrase}. Often returns to: ${creatorPhrase}. Formats: ${mediaPhrase}.`;
-
-  const lines: string[] = [];
-  lines.push('ACTUAL LIKES REPORT (engagement-grounded — not multimodal suggestions)');
-  lines.push(`Window: last ${days} days`);
-  lines.push(summaryLine);
-  lines.push('');
-  lines.push('Engagement mix:');
-  for (const [t, n] of topTypes) {
-    lines.push(`  - ${t.replace(/^Engagement/, '')}: ${n}`);
-  }
-  lines.push('');
-  lines.push('Hubs from content they engaged with:');
-  if (!topHubs.length) lines.push('  (none)');
-  for (const [h, s] of topHubs) {
-    lines.push(`  - ${h} (weight ${Math.round(s * 10) / 10})`);
-  }
-  lines.push('');
-  lines.push('Creators they actually return to:');
-  if (!topCreators.length) lines.push('  (none)');
-  for (const c of topCreators) {
-    lines.push(
-      `  - ${c.label} · score ${Math.round(c.score * 10) / 10} · ${c.events} events`
-    );
-  }
-  lines.push('');
-  lines.push('Top posts they engaged with (title / snippet):');
-  if (!topPosts.length) lines.push('  (none)');
-  for (let i = 0; i < topPosts.length; i++) {
-    const p = topPosts[i]!;
-    const bits = Object.entries(p.byType)
-      .map(([t, n]) => `${t.replace(/^Engagement/, '')}×${n}`)
-      .join(', ');
-    lines.push(
-      `  ${i + 1}. ${p.title.slice(0, 80)} — ${p.authorLabel}` +
-        (p.hub ? ` · hub:${p.hub}` : '') +
-        ` · ${bits}`
-    );
-    if (p.snippet && p.snippet !== p.title) {
-      lines.push(`     “${p.snippet.slice(0, 120)}”`);
-    }
-  }
-  lines.push('');
-  lines.push(
-    'Note: Multimodal lane elsewhere is discovery (unwatched lookalikes). This report is only what they did.'
-  );
+  const prose = buildNaturalLikesProse({
+    days,
+    displayName,
+    positiveEvents,
+    uniquePosts: byPost.size,
+    uniqueCreators: byCreator.size,
+    topPosts,
+    topCreators,
+    topHubs,
+    topMedia,
+    topTypes,
+    topCountries,
+  });
 
   return {
     windowDays: days,
     positiveEvents,
     uniquePosts: byPost.size,
     uniqueCreators: byCreator.size,
-    text: lines.join('\n'),
-    summaryLine,
+    text: prose.text,
+    summaryLine: prose.summaryLine,
   };
 }
 

@@ -364,7 +364,7 @@ function mindHtml(): string {
         <div class="grid" id="peopleStats" style="margin:14px 0"></div>
         <div style="margin:16px 0;padding:14px;border:1px solid var(--border);border-radius:12px;background:var(--surface)">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-            <h3 style="margin:0">What they actually like <span class="muted" style="font-weight:400;font-size:13px">(engagement report for human analysis)</span></h3>
+            <h3 style="margin:0">What they actually like <span class="muted" style="font-weight:400;font-size:13px">(natural-language report from watches / likes)</span></h3>
             <button type="button" id="peopleLikesCopy" class="out" style="cursor:pointer;font-size:12px">Copy report</button>
           </div>
           <p id="peopleLikesSummary" class="muted" style="margin:8px 0 10px">—</p>
