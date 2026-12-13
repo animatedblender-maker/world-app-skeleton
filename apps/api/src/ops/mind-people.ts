@@ -505,8 +505,9 @@ export async function buildActualLikesReport(
       count(*)::text as n,
       max(p.title) as title,
       max(left(coalesce(p.body, ''), 200)) as body,
-      max(lower(coalesce(p.hub_slug, ''))) as hub_slug,
-      max(lower(coalesce(p.media_type, ''))) as media_type,
+      -- posts.hub_slug may be absent on older DBs; events carry hub_slug at ingest.
+      max(lower(coalesce(nullif(trim(e.hub_slug), ''), ''))) as hub_slug,
+      max(lower(coalesce(nullif(trim(e.media_type), ''), nullif(trim(p.media_type), ''), ''))) as media_type,
       max(p.author_id::text) as author_id,
       max(pr.display_name) as author_name,
       max(pr.username) as author_username
