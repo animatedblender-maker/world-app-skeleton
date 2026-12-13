@@ -641,7 +641,7 @@ async function searchPeople(q){
   const hits = data.people || [];
   if (!hits.length) { $('peopleHits').innerHTML = '<p class="muted">No people matched.</p>'; return; }
   $('peopleHits').innerHTML = hits.map(h =>
-    '<button type="button" class="room people-hit" data-id="'+esc(h.userId)+'" style="width:100%;text-align:left;cursor:pointer;margin:0 0 8px;border:1px solid var(--border);background:var(--surface)">'
+    '<button type="button" class="room people-hit" data-id="'+esc(h.userId)+'" style="width:100%;text-align:left;cursor:pointer;margin:0 0 8px;border:1px solid var(--border);background:var(--surface)" title="Open dossier + multimodal thumb lane">'
     + '<span><strong>'+esc(h.displayName)+'</strong>'
     + (h.username ? ' <span class="muted">@'+esc(h.username)+'</span>' : '')
     + '<br/><span class="muted">'+(h.countryName||h.countryCode||'')+' · events7d '+fmt(h.events7d)+' · creators '+fmt(h.affinityCreators)+'</span></span>'
