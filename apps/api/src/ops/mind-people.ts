@@ -8,6 +8,7 @@
 import { pool } from '../db.js';
 import { freshenThumbUrlString } from '../media/r2-playback.js';
 import { loadInterestBubbles } from '../recommendation/knn.service.js';
+import { buildStrongLikesBrief } from './mind-likes-brief.js';
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -641,6 +642,10 @@ export async function buildActualLikesReport(
   uniqueCreators: number;
   text: string;
   summaryLine: string;
+  method?: string;
+  clusterCount?: number;
+  embeddedPosts?: number;
+  model?: string | null;
 }> {
   const days = Math.min(Math.max(opts?.days ?? 30, 7), 90);
   const topPostsN = Math.min(Math.max(opts?.topPosts ?? 15, 5), 30);
@@ -652,6 +657,7 @@ export async function buildActualLikesReport(
     uniqueCreators: 0,
     text: `No positive engagement in the last ${days} days.`,
     summaryLine: 'Insufficient engagement to describe tastes.',
+    method: 'none',
   };
   if (!isUuid(entityId)) return empty;
 
@@ -813,6 +819,30 @@ export async function buildActualLikesReport(
     .sort((a, b) => b[1] - a[1])
     .slice(0, 6);
 
+  // Prefer Voyage clusters + SpaceXAI brief when available.
+  try {
+    const strong = await buildStrongLikesBrief(entityId, {
+      days,
+      displayName,
+    });
+    if (strong?.text) {
+      return {
+        windowDays: days,
+        positiveEvents,
+        uniquePosts: byPost.size,
+        uniqueCreators: byCreator.size,
+        text: strong.text,
+        summaryLine: strong.summaryLine,
+        method: strong.method,
+        clusterCount: strong.clusterCount,
+        embeddedPosts: strong.embeddedPosts,
+        model: strong.model,
+      };
+    }
+  } catch (err: any) {
+    console.warn('[mind-people] strong likes brief failed', err?.message ?? err);
+  }
+
   const prose = buildNaturalLikesProse({
     days,
     displayName,
@@ -834,6 +864,7 @@ export async function buildActualLikesReport(
     uniqueCreators: byCreator.size,
     text: prose.text,
     summaryLine: prose.summaryLine,
+    method: 'heuristic',
   };
 }
 

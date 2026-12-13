@@ -702,7 +702,16 @@ async function openPerson(id){
     ['Creators liked', (d.creatorAffinity||[]).length],
   ].map(([l,n]) => '<div class="stat"><div class="n">'+fmt(n)+'</div><div class="l">'+l+'</div></div>').join('');
   const likes = d.actualLikesReport || {};
-  $('peopleLikesSummary').textContent = likes.summaryLine || 'No engagement report.';
+  const methodLabel = likes.method === 'clusters+llm'
+    ? ('SpaceXAI brief · '+(likes.model||'grok')+' · '+fmt(likes.clusterCount||0)+' clusters · '+fmt(likes.embeddedPosts||0)+' embedded')
+    : likes.method === 'clusters-only'
+      ? ('Voyage clusters only · '+fmt(likes.clusterCount||0)+' clusters')
+      : likes.method === 'heuristic'
+        ? 'Heuristic fallback'
+        : '';
+  $('peopleLikesSummary').innerHTML =
+    esc(likes.summaryLine || 'No engagement report.')
+    + (methodLabel ? ('<br/><span class="pill" style="margin-top:6px;display:inline-block">'+esc(methodLabel)+'</span>') : '');
   $('peopleLikesReport').textContent = likes.text || 'No positive engagement in window.';
   const copyBtn = $('peopleLikesCopy');
   if (copyBtn) {
