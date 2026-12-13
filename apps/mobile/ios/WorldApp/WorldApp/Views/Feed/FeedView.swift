@@ -21,8 +21,10 @@ struct FeedView: View {
         surface: "feed"
     )
 
-    /// Poster rails are disabled on Feed — skeleton only waits on posts.
-    private var hasAnyStrip: Bool { false }
+    /// Sparks + Continue watching rails on Home top (New on Hubs stays off).
+    private var hasAnyStrip: Bool {
+        !ReviewThinCatalog.isActive && (!feedReels.isEmpty || !continueWatching.isEmpty)
+    }
 
     var body: some View {
         ZStack {
@@ -159,10 +161,19 @@ struct FeedView: View {
 
                     Color.clear.frame(height: 1).id("feed-top")
 
-                    // No poster rails on Feed (Sparks / Continue / New) — vertical film only.
-                    // Single unified feed (Phase-0 recsys mixes following + discovery).
+                    // Home top rails: Sparks strip + Continue watching (Hubs).
+                    // New on Hubs stays off this pass. Vertical MIND feed follows.
+                    if !ReviewThinCatalog.isActive {
+                        if !feedReels.isEmpty {
+                            feedReelsStrip
+                                .padding(.bottom, 8)
+                        }
+                        if !continueWatching.isEmpty {
+                            continueWatchingStrip
+                        }
+                    }
 
-                    // Uploading video sits as the first feed card.
+                    // Uploading video sits as the first feed card under the rails.
                     ForEach(store.pendingUploads) { draft in
                         FeedUploadingShadowCard(draft: draft)
                             .id("upload-\(draft.id)")

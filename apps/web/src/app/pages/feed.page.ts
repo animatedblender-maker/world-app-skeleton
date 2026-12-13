@@ -203,14 +203,6 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
             </button>
           </section>
 
-          <section class="rail-card">
-            <div class="rail-head">
-              <span class="rail-title">Explore</span>
-            </div>
-            <button type="button" class="rail-nav" (click)="openHubs()">Matterya Hubs</button>
-            <button type="button" class="rail-nav" (click)="openAnonymous()">Masquerade</button>
-            <button type="button" class="rail-nav" (click)="openSearch()">Search</button>
-          </section>
         </aside>
       </div>
 
@@ -405,8 +397,7 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
         font-weight: 500;
         color: var(--m-ink, #2c2825);
       }
-      .rail-link,
-      .rail-nav {
+      .rail-link {
         border: 0;
         background: transparent;
         color: var(--m-accent, #2c2825);
@@ -417,15 +408,6 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
         text-align: left;
         padding: 0;
       }
-      .rail-nav {
-        padding: 10px 12px;
-        min-height: var(--m-control-h, 44px);
-        border-radius: var(--m-control-radius, 8px);
-        background: var(--m-canvas-muted, #f2f0ec);
-        border: 1px solid var(--m-border, #ddd8d1);
-        box-sizing: border-box;
-      }
-      .rail-nav:hover,
       .rail-link:hover {
         text-decoration: underline;
       }
