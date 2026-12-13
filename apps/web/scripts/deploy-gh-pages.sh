@@ -71,6 +71,10 @@ fi
 cp "$DIST/index.html" "$DIST/404.html"
 cp "$WEB/public/CNAME" "$DIST/CNAME"
 printf '{"version":"%s"}\n' "$BUILD_STAMP" > "$DIST/version.json"
+# Skip Jekyll — Angular dist + }} in CSS/JS breaks legacy Pages builds (duration:0 "Page build failed").
+touch "$DIST/.nojekyll"
+# Demo datasets must never ship on the static site (bloated Pages tree / failed builds).
+rm -rf "$DIST/demo_social_dataset_30k" "$DIST/fake_users_60k_real_names" "$DIST/hub_video_seed"
 
 echo "=== Deploy to gh-pages only ==="
 WORKDIR="$(mktemp -d "${TMPDIR}/matterya-gh-pages.XXXXXX")"
@@ -105,10 +109,23 @@ git -c user.name="Matterya Deploy" -c user.email="deploy@matterya.com" \
   commit -m "Deploy web iOS-parity UI $(date -u +%Y-%m-%dT%H:%MZ)"
 
 git push origin HEAD:gh-pages
+PAGES_SHA="$(git rev-parse HEAD)"
+
+echo ""
+echo "=== Trigger GitHub Actions Pages publish ==="
+# Legacy branch builds are stuck/cancelled; matterya.com publishes via workflow deploy.yml.
+if command -v gh >/dev/null 2>&1; then
+  gh workflow run deploy.yml --ref main \
+    && echo "Dispatched deploy.yml (workflow build_type)." \
+    || echo "WARN: could not dispatch deploy.yml — run: gh workflow run deploy.yml --ref main"
+else
+  echo "WARN: gh CLI missing — run: gh workflow run deploy.yml --ref main"
+fi
 
 echo ""
 echo "=== SUCCESS ==="
 echo "Branch: gh-pages"
-echo "Commit: $(git rev-parse HEAD)"
+echo "Commit: $PAGES_SHA"
 echo "Site:   https://matterya.com"
 echo "Did NOT push main."
+echo "Poll until live matches: curl -s https://matterya.com/version.json"
