@@ -1448,9 +1448,24 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   }
 
   posterForRail(post: CountryPost): string | null {
-    const raw = post.thumb_url || post.media_url || '';
-    const url = resolveMediaUrl(raw);
-    if (!url || url.trim().startsWith('{')) return null;
+    // Prefer fresh Frame0 — Sparks API thumb_url is often an expired R2 signed URL.
+    const fresh = this.frame0.url(post.id);
+    if (fresh) return fresh;
+    const raw = String(post.thumb_url || '').trim();
+    if (!raw || raw.startsWith('{') || raw.startsWith('[')) {
+      void this.frame0.resolve(post.id).then(() => this.paint());
+      return null;
+    }
+    const url = resolveMediaUrl(raw) || raw;
+    if (!url || /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(url)) {
+      void this.frame0.resolve(post.id).then(() => this.paint());
+      return null;
+    }
+    // YouTube hqdefault etc. stay; skip expired R2 signatures.
+    if (/r2\.cloudflarestorage\.com/i.test(url) && /X-Amz-/i.test(url)) {
+      void this.frame0.resolve(post.id).then(() => this.paint());
+      return null;
+    }
     return url;
   }
 

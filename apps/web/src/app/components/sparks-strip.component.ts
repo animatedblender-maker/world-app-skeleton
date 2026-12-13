@@ -70,8 +70,14 @@ import { resolveMediaUrl } from '../core/utils/media-url.util';
             *ngFor="let p of posts; trackBy: track"
             (click)="open.emit(p)"
           >
-            <!-- iOS: play overlays removed — clean posters / Frame0 only -->
-            <img *ngIf="thumb(p)" [src]="thumb(p)" alt="" loading="lazy" decoding="async" />
+            <img
+              *ngIf="thumb(p) as src"
+              [src]="src"
+              alt=""
+              loading="lazy"
+              decoding="async"
+              (error)="onThumbError(p, $event)"
+            />
           </button>
         </div>
       </div>
@@ -156,7 +162,6 @@ import { resolveMediaUrl } from '../core/utils/media-url.util';
       .rail::-webkit-scrollbar {
         display: none;
       }
-      /* Mobile thumbs stay compact; desktop social rail ~148–168px */
       .tile {
         flex: 0 0 108px;
         width: 108px;
@@ -220,6 +225,10 @@ export class SparksStripComponent implements OnChanges {
   @Output() brandTap = new EventEmitter<void>();
   @ViewChild('rail') rail?: ElementRef<HTMLElement>;
 
+  /** Broken API thumb_urls we already skipped / are resolving via Frame0. */
+  private brokenThumbs = new Set<string>();
+  private resolving = new Set<string>();
+
   constructor(
     private frame0: Frame0PosterService,
     private cdr: ChangeDetectorRef
@@ -227,6 +236,11 @@ export class SparksStripComponent implements OnChanges {
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['posts'] && this.posts?.length) {
+      // Drop stale broken marks for ids no longer in the rail.
+      const live = new Set(this.posts.map((p) => p.id));
+      for (const id of [...this.brokenThumbs]) {
+        if (!live.has(id)) this.brokenThumbs.delete(id);
+      }
       void this.frame0.prefetch(this.posts.map((p) => p.id)).then(() => {
         try {
           this.cdr.detectChanges();
@@ -249,13 +263,114 @@ export class SparksStripComponent implements OnChanges {
     el.scrollBy({ left: direction * step * 2, behavior: 'smooth' });
   }
 
-  /** Image poster only — never fall back to video media_url. */
+  /**
+   * Prefer fresh /v1/poster Frame0. API `thumb_url` is often an expired R2 signed
+   * URL (HTTP 400) — never paint those; wait for Frame0 or recover on error.
+   */
   thumb(p: CountryPost): string | null {
+    const id = p?.id;
+    if (!id) return null;
+
+    const fresh = this.frame0.url(id);
+    if (fresh) return fresh;
+
+    if (this.brokenThumbs.has(id)) {
+      void this.ensureFrame0(id);
+      return null;
+    }
+
     const raw = String(p.thumb_url || '').trim();
     if (raw && !raw.startsWith('{') && !raw.startsWith('[')) {
       const url = resolveMediaUrl(raw) || raw;
-      if (url && !/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(url)) return url;
+      if (url && !/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(url) && !isExpiredSignedUrl(url)) {
+        return url;
+      }
+      // Expired / unusable signed R2 — fetch Frame0 instead of painting a broken img.
+      this.brokenThumbs.add(id);
+      void this.ensureFrame0(id);
+      return null;
     }
-    return this.frame0.url(p.id);
+
+    void this.ensureFrame0(id);
+    return null;
+  }
+
+  onThumbError(p: CountryPost, ev: Event): void {
+    const id = p?.id;
+    if (!id) return;
+    this.brokenThumbs.add(id);
+    const img = ev.target as HTMLImageElement | null;
+    if (img) {
+      img.removeAttribute('src');
+      img.style.display = 'none';
+    }
+    void this.ensureFrame0(id).then((url) => {
+      if (!url || !img) return;
+      img.style.display = '';
+      img.src = url;
+      try {
+        this.cdr.detectChanges();
+      } catch {
+        // destroyed
+      }
+    });
+  }
+
+  private async ensureFrame0(postId: string): Promise<string | null> {
+    if (this.resolving.has(postId)) return this.frame0.url(postId);
+    const cached = this.frame0.url(postId);
+    if (cached) return cached;
+    this.resolving.add(postId);
+    try {
+      const url = await this.frame0.resolve(postId);
+      try {
+        this.cdr.detectChanges();
+      } catch {
+        // destroyed
+      }
+      return url;
+    } finally {
+      this.resolving.delete(postId);
+    }
+  }
+}
+
+/** True when an AWS/R2 signed URL is past X-Amz-Expires (or unparsable → treat as stale). */
+function isExpiredSignedUrl(url: string): boolean {
+  const u = String(url || '');
+  if (!/X-Amz-Algorithm=/i.test(u) && !/Signature=/i.test(u)) return false;
+  try {
+    const parsed = new URL(u);
+    const dateRaw =
+      parsed.searchParams.get('X-Amz-Date') || parsed.searchParams.get('x-amz-date') || '';
+    const expiresRaw =
+      parsed.searchParams.get('X-Amz-Expires') || parsed.searchParams.get('Expires') || '';
+    if (!dateRaw) {
+      // Signed R2 without date — API thumbs are almost always stale; skip.
+      return /r2\.cloudflarestorage\.com/i.test(u);
+    }
+    // X-Amz-Date is YYYYMMDDTHHMMSSZ
+    const m = dateRaw.match(
+      /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/i
+    );
+    if (!m) return /r2\.cloudflarestorage\.com/i.test(u);
+    const signedAt = Date.UTC(
+      Number(m[1]),
+      Number(m[2]) - 1,
+      Number(m[3]),
+      Number(m[4]),
+      Number(m[5]),
+      Number(m[6])
+    );
+    const ttlSec = Math.max(0, Number(expiresRaw) || 0);
+    // 60s skew — if past expiry, skip.
+    if (ttlSec > 0 && Date.now() > signedAt + ttlSec * 1000 - 60_000) return true;
+    // Signed R2 older than 12h without usable expires → skip (common dead thumbs).
+    if (!ttlSec && /r2\.cloudflarestorage\.com/i.test(u) && Date.now() - signedAt > 12 * 3600_000) {
+      return true;
+    }
+    return false;
+  } catch {
+    return /r2\.cloudflarestorage\.com/i.test(u);
   }
 }
