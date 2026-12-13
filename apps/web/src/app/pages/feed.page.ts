@@ -141,13 +141,15 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
             ></app-matterya-post-card>
           </div>
 
+          <!-- Endless sentinel — IntersectionObserver (body scroll can miss window:scroll). -->
+          <div class="feed-endless-sentinel" #endlessSentinel aria-hidden="true"></div>
+
           <div class="feed-more" *ngIf="!loading && posts.length">
             <div class="feed-state" *ngIf="loadingMore">Loading more…</div>
-            <!-- Rare: only when content does not fill the viewport (scroll never triggers). -->
             <button
               type="button"
               class="feed-more-btn"
-              *ngIf="!loadingMore && feedCursor && showManualLoadMore"
+              *ngIf="!loadingMore && feedCursor"
               (click)="loadMore()"
             >
               See more posts
@@ -253,8 +255,13 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
         cursor: pointer;
       }
       .feed-card-slot {
-        content-visibility: auto;
-        contain-intrinsic-size: 720px;
+        /* Avoid content-visibility:auto — it zeroed IntersectionObserver ratios in Chrome
+           so playGate never mounted and Home looked like a static photo grid. */
+      }
+      .feed-endless-sentinel {
+        height: 1px;
+        width: 100%;
+        pointer-events: none;
       }
       .composer-card {
         display: grid;
@@ -590,6 +597,7 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
 })
 export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   @ViewChild('feedBody') feedBody?: ElementRef<HTMLElement>;
+  @ViewChild('endlessSentinel') endlessSentinel?: ElementRef<HTMLElement>;
 
   posts: CountryPost[] = [];
   sparksRail: CountryPost[] = [];
@@ -614,7 +622,10 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   feedModelVersion: string | null = null;
   feedMixLabel: string | null = null;
   private feedSession: string | null = null;
+  /** True while Home is paging /v1/feed (or sparks fallback with a usable cursor). */
   private usingThinFeed = false;
+  private endlessObserver: IntersectionObserver | null = null;
+  private loadMoreWalks = 0;
   /** Single feed focus winner — only this card mounts AV (iOS playGate). */
   focusPostId: string | null = null;
   /**
@@ -640,6 +651,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   private focusRaf = 0;
   private emptySilenceTimer: ReturnType<typeof setTimeout> | null = null;
   private autoplayUnlockTimer: ReturnType<typeof setTimeout> | null = null;
+  private bodyScrollListener: (() => void) | undefined;
   private visibilityListener?: () => void;
   /** Session-viewed video ids — never silently reshuffle these to the front. */
   private viewedVideoIds = new Set<string>();
@@ -706,16 +718,21 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       }
     };
     document.addEventListener('visibilitychange', this.visibilityListener);
+    this.bodyScrollListener = () => this.maybeLoadMoreFromScroll();
+    document.body.addEventListener('scroll', this.bodyScrollListener, { passive: true });
   }
 
   ngAfterViewChecked(): void {
     this.ensureFocusObserver();
+    this.ensureEndlessObserver();
   }
 
   ngOnDestroy(): void {
     this.hubsSub?.unsubscribe();
     this.focusObserver?.disconnect();
     this.focusObserver = null;
+    this.endlessObserver?.disconnect();
+    this.endlessObserver = null;
     if (this.focusRaf) cancelAnimationFrame(this.focusRaf);
     if (this.emptySilenceTimer) {
       clearTimeout(this.emptySilenceTimer);
@@ -728,6 +745,10 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     if (this.visibilityListener) {
       document.removeEventListener('visibilitychange', this.visibilityListener);
       this.visibilityListener = undefined;
+    }
+    if (this.bodyScrollListener) {
+      document.body.removeEventListener('scroll', this.bodyScrollListener);
+      this.bodyScrollListener = undefined;
     }
     this.mediaSession.releaseFeed(this.focusPostId);
   }
@@ -811,7 +832,18 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
 
   onRequestPlay(post: CountryPost): void {
     if (!post?.id || this.hubsPlayback.isActive) return;
-    if (!this.autoplayUnlocked) return;
+    // Poster tap must always unlock + mount AV (iOS tap-to-play), even before autoplay timer.
+    if (!this.autoplayUnlocked) {
+      this.autoplayUnlocked = true;
+      if (this.autoplayUnlockTimer) {
+        clearTimeout(this.autoplayUnlockTimer);
+        this.autoplayUnlockTimer = null;
+      }
+    }
+    // Stuck Sparks session ownership would block claimFeed forever → posters only.
+    if (this.mediaSession.sparksOwns) {
+      this.mediaSession.releaseSparks();
+    }
     this.setFocus(post.id);
   }
 
@@ -1046,15 +1078,32 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
 
   isVideo(post: CountryPost): boolean {
     const t = String(post.media_type || '').toLowerCase();
-    if (t === 'story' || t === 'moment') {
-      const url = this.mediaUrl(post).toLowerCase();
-      return /\.(mp4|webm|mov|m4v)(\?|#|$)/.test(url);
+    if (t === 'image' || t === 'photo' || t === 'gif' || t === 'picture' || t === 'text') {
+      return false;
     }
-    return t === 'video' || t === 'reel' || t === 'spark';
+    if (t === 'video' || t === 'reel' || t === 'spark' || t === 'long_form' || t === 'hub') {
+      return true;
+    }
+    if (t === 'story' || t === 'moment') {
+      const url = resolveMediaUrl(post.media_url || '').toLowerCase();
+      return /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(url);
+    }
+    const playable = resolveMediaUrl(post.media_url || '').toLowerCase();
+    if (playable && /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(playable)) return true;
+    const raw = String(post.media_url || '').toLowerCase();
+    return (
+      raw.includes('"kind":"spark"') ||
+      raw.includes('"reel":true') ||
+      raw.includes('/shortform/') ||
+      raw.includes('/longform/')
+    );
   }
 
   mediaUrl(post: CountryPost): string {
-    return resolveMediaUrl(post.media_url || post.thumb_url || '');
+    const fromMedia = resolveMediaUrl(post.media_url || '');
+    if (fromMedia) return fromMedia;
+    if (this.isVideo(post)) return '';
+    return resolveMediaUrl(post.thumb_url || '');
   }
 
   openSearch(): void {
@@ -1465,8 +1514,8 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         );
       }
       // iOS: empty thin → Sparks surface only (never hubs+sparks client mix into Home).
+      // Keep paging alive: sparks_fallback still uses /v1/sparks cursor via loadMore.
       if (!feed.length && !hadCachedPaint) {
-        this.usingThinFeed = false;
         const sparksPage = await this.withTimeout(
           this.surface.fetchSparks(40),
           5000,
@@ -1481,18 +1530,36 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
           topUp.push(p);
         }
         feed = topUp;
-        this.feedSurface = feed.length ? 'sparks_fallback' : this.feedSurface;
-        if (sparksPage?.nextCursor) this.feedCursor = sparksPage.nextCursor;
+        if (feed.length) {
+          this.feedSurface = 'sparks_fallback';
+          this.usingThinFeed = true;
+          if (sparksPage?.nextCursor) this.feedCursor = sparksPage.nextCursor;
+        }
       }
 
       // Soft-merge when already painted (cache / Sparks return); full replace only on cold empty.
+      // If cache head is image-heavy and network brings a real video mix, replace — otherwise
+      // Home looks like a photo grid until the user somehow pages past the pinned head.
       if (hadCachedPaint && feed.length) {
-        const pin =
-          this.returningFromSparks || this.pendingRestoreFocusId
-            ? Math.min(this.posts.length, Math.max(8, this.posts.length))
-            : Math.min(this.posts.length, 12);
-        this.posts = this.contentCache.softMergePreservingHead(this.posts, feed, pin);
-        // Soft-merge changes the list after cache unlock — clear stale ratios so
+        const cacheVideoRatio = this.videoRatio(this.posts.slice(0, 12));
+        const incomingVideoRatio = this.videoRatio(feed.slice(0, 12));
+        const replaceStaleImageHead =
+          !this.returningFromSparks &&
+          !this.pendingRestoreFocusId &&
+          cacheVideoRatio < 0.35 &&
+          incomingVideoRatio >= 0.5;
+        if (replaceStaleImageHead) {
+          this.posts = this.weaveHomeMix(feed);
+          this.focusPostId = null;
+          this.autoplayUnlocked = false;
+        } else {
+          const pin =
+            this.returningFromSparks || this.pendingRestoreFocusId
+              ? Math.min(this.posts.length, Math.max(8, this.posts.length))
+              : Math.min(this.posts.length, 12);
+          this.posts = this.contentCache.softMergePreservingHead(this.posts, feed, pin);
+        }
+        // Soft-merge / replace changes the list after cache unlock — clear stale ratios so
         // kickFocusElection (via scheduleAutoplayUnlock) can remount playGate.
         this.ratios.clear();
         this.stickyRatios.clear();
@@ -1583,10 +1650,14 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     }
   }
 
-  /** Only when content does not fill the viewport (infinite scroll never fires). */
-  get showManualLoadMore(): boolean {
-    if (typeof document === 'undefined' || typeof window === 'undefined') return false;
-    return document.documentElement.scrollHeight <= window.innerHeight + 240;
+  /** Share of posts that are playable video (Sparks / Hubs / TikTok family). */
+  private videoRatio(posts: CountryPost[]): number {
+    if (!posts.length) return 0;
+    let n = 0;
+    for (const p of posts) {
+      if (this.isVideo(p)) n += 1;
+    }
+    return n / posts.length;
   }
 
   private isHubPost(post: CountryPost): boolean {
@@ -1763,12 +1834,39 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
 
   @HostListener('window:scroll')
   onWindowScroll(): void {
-    if (this.loading || this.loadingMore || !this.feedCursor || !this.usingThinFeed) return;
+    this.maybeLoadMoreFromScroll();
+  }
+
+  private maybeLoadMoreFromScroll(): void {
+    if (this.loading || this.loadingMore || !this.feedCursor) return;
     const doc = document.documentElement;
-    const remaining = doc.scrollHeight - (window.scrollY + window.innerHeight);
-    if (remaining < 1800) {
+    const body = document.body;
+    const scrollY = window.scrollY || doc.scrollTop || body.scrollTop || 0;
+    const height = Math.max(doc.scrollHeight, body.scrollHeight);
+    const view = window.innerHeight || doc.clientHeight;
+    const remaining = height - (scrollY + view);
+    if (remaining < 2200) {
       void this.loadMore();
     }
+  }
+
+  private ensureEndlessObserver(): void {
+    const el = this.endlessSentinel?.nativeElement;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    if (!this.endlessObserver) {
+      this.endlessObserver = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) {
+              void this.loadMore();
+              break;
+            }
+          }
+        },
+        { root: null, rootMargin: '1200px 0px', threshold: 0 }
+      );
+    }
+    this.endlessObserver.observe(el);
   }
 
   retryFeed(): void {
@@ -1776,24 +1874,31 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   }
 
   async loadMore(): Promise<void> {
-    if (this.loadingMore || !this.usingThinFeed || !this.feedCursor) return;
+    if (this.loadingMore || !this.feedCursor) return;
     this.loadingMore = true;
     this.paint();
     try {
       const excludeIds = this.posts.map((p) => p.id);
+      const sparksFallback = this.feedSurface === 'sparks_fallback';
       const page = await this.withTimeout(
-        this.surface.fetchHomeFeed(36, this.feedCursor, {
-          session: this.feedSession,
-          excludeIds,
-          idempotencyKey: newIdempotencyKey(),
-        }),
-        8000,
+        sparksFallback
+          ? this.surface.fetchSparks(36, this.feedCursor, null, {
+              excludeIds,
+              idempotencyKey: newIdempotencyKey(),
+            })
+          : this.surface.fetchHomeFeed(36, this.feedCursor, {
+              session: this.feedSession,
+              excludeIds,
+              idempotencyKey: newIdempotencyKey(),
+            }),
+        12000,
         'thinFeedMore'
       ).catch(() => null);
+      // Timeout / network blip — keep cursor so the next scroll retries (never kill endless).
       if (!page) {
-        this.feedCursor = null;
         return;
       }
+      this.usingThinFeed = true;
       this.feedCursor = page.nextCursor;
       if (page.session) this.feedSession = page.session;
       if (page.modelVersion) this.feedModelVersion = page.modelVersion;
@@ -1808,18 +1913,36 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         appended.push(post);
       }
       if (!appended.length) {
-        if (!page.nextCursor) this.feedCursor = null;
+        // Page was all dupes / filtered — walk next cursor a few times (iOS expandFreshHead).
+        if (!page.nextCursor) {
+          this.feedCursor = null;
+          return;
+        }
+        if (this.loadMoreWalks < 5) {
+          this.loadMoreWalks += 1;
+          this.loadingMore = false;
+          this.paint();
+          await this.loadMore();
+          return;
+        }
+        this.loadMoreWalks = 0;
         return;
       }
+      this.loadMoreWalks = 0;
       this.posts = [...this.posts, ...appended];
       this.rebuildRailPeople();
       this.observedIds.clear();
       this.focusObserver?.disconnect();
       this.focusObserver = null;
       void this.frame0.prefetch(appended.filter((p) => this.isVideo(p)).map((p) => p.id));
+      this.persistHomeCache();
     } finally {
       this.loadingMore = false;
       this.paint();
+      // If we still have a cursor and the viewport isn't full, keep filling.
+      if (this.feedCursor && this.posts.length) {
+        requestAnimationFrame(() => this.maybeLoadMoreFromScroll());
+      }
     }
   }
 

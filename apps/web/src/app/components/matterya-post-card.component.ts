@@ -1012,10 +1012,20 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
     const t = String(this.post.media_type || '').toLowerCase();
     // Explicit image types must never take the tall video frame
     if (t === 'image' || t === 'photo' || t === 'gif' || t === 'picture') return false;
-    if (t === 'video' || t === 'reel' || t === 'spark') return true;
-    const url = this.mediaSrc.toLowerCase();
-    if (/\.(jpe?g|png|gif|webp|avif|heic|bmp)(\?|#|$)/i.test(url)) return false;
-    return /\.(mp4|webm|mov|m4v)(\?|#|$)/.test(url);
+    if (t === 'video' || t === 'reel' || t === 'spark' || t === 'long_form' || t === 'hub') {
+      return true;
+    }
+    // Prefer media_url (may be JSON with .mp4) — never classify via expired thumb webp.
+    const playable = resolveMediaUrl(this.post.media_url || '').toLowerCase();
+    if (playable) {
+      if (/\.(jpe?g|png|gif|webp|avif|heic|bmp)(\?|#|$)/i.test(playable)) return false;
+      if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(playable)) return true;
+    }
+    const raw = String(this.post.media_url || '').toLowerCase();
+    if (raw.includes('"kind":"spark"') || raw.includes('"reel":true') || raw.includes('/shortform/') || raw.includes('/longform/')) {
+      return true;
+    }
+    return false;
   }
 
   /** iOS FacebookMediaLayout.reelAspect / isReel */
@@ -1061,7 +1071,15 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   get mediaSrc(): string {
-    return resolveMediaUrl(this.post.media_url || this.post.thumb_url || '');
+    // Video cards must never fall back to thumb webp — that mounts an <video src=image>
+    // and the feed looks like a photo grid.
+    const fromMedia = resolveMediaUrl(this.post.media_url || '');
+    if (fromMedia) return fromMedia;
+    const t = String(this.post.media_type || '').toLowerCase();
+    if (t === 'video' || t === 'reel' || t === 'spark' || t === 'long_form' || t === 'hub') {
+      return '';
+    }
+    return resolveMediaUrl(this.post.thumb_url || '');
   }
 
   /** Poster only — never a video URL (avoids <img src=mp4> storms). */
