@@ -53,7 +53,7 @@ export class ContentCacheService {
     };
     this.memory.set('homeFeed', blob);
     try {
-      sessionStorage.setItem('matterya.cache.homeFeed.v2', JSON.stringify(blob));
+      sessionStorage.setItem('matterya.cache.homeFeed.v3', JSON.stringify(blob));
     } catch {
       // quota / private
     }
@@ -70,6 +70,7 @@ export class ContentCacheService {
       this.memory.delete(key);
       try {
         if (key === 'homeFeed') {
+          sessionStorage.removeItem('matterya.cache.homeFeed.v3');
           sessionStorage.removeItem('matterya.cache.homeFeed.v2');
           sessionStorage.removeItem('matterya.cache.homeFeed.v1');
         }
@@ -146,10 +147,10 @@ export class ContentCacheService {
   private readFeed(key: ContentCacheKey): FeedCacheBlob | null {
     const mem = this.memory.get(key);
     if (mem?.posts?.length) return mem;
-    // v2 drops stale image-heavy Home caches that soft-merge pinned forever.
+    // v3: fresh visits replace head; drop sticky soft-merged image/poster caches.
     const storageKey =
       key === 'homeFeed'
-        ? 'matterya.cache.homeFeed.v2'
+        ? 'matterya.cache.homeFeed.v3'
         : key === 'masqueradeFeed'
           ? 'matterya.cache.masqueradeFeed.v1'
           : null;

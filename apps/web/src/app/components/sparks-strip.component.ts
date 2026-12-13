@@ -1,5 +1,15 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, EventEmitter, Input, OnChanges, Output, SimpleChanges } from '@angular/core';
+import {
+  ChangeDetectorRef,
+  Component,
+  ElementRef,
+  EventEmitter,
+  Input,
+  OnChanges,
+  Output,
+  SimpleChanges,
+  ViewChild,
+} from '@angular/core';
 
 import { MatteryaCopy } from '../core/copy/matterya-copy';
 import type { CountryPost } from '../core/models/post.model';
@@ -18,20 +28,52 @@ import { resolveMediaUrl } from '../core/utils/media-url.util';
           <div class="title">{{ title }}</div>
           <div class="sub">{{ subtitle }}</div>
         </div>
-        <button type="button" class="brand" *ngIf="showsBrand" (click)="brandTap.emit()">
-          Matterya&nbsp;<b>Hubs</b>
-        </button>
+        <div class="head-actions">
+          <div class="scroll-btns" aria-hidden="false">
+            <button
+              type="button"
+              class="scroll-btn"
+              (click)="scrollRail(-1)"
+              aria-label="Scroll sparks left"
+            >
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                <path
+                  fill="currentColor"
+                  d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"
+                />
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="scroll-btn"
+              (click)="scrollRail(1)"
+              aria-label="Scroll sparks right"
+            >
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                <path
+                  fill="currentColor"
+                  d="M8.59 16.59 10 18l6-6-6-6-1.41 1.41L13.17 12z"
+                />
+              </svg>
+            </button>
+          </div>
+          <button type="button" class="brand" *ngIf="showsBrand" (click)="brandTap.emit()">
+            Matterya&nbsp;<b>Hubs</b>
+          </button>
+        </div>
       </div>
-      <div class="rail">
-        <button
-          type="button"
-          class="tile"
-          *ngFor="let p of posts; trackBy: track"
-          (click)="open.emit(p)"
-        >
-          <!-- iOS: play overlays removed — clean posters / Frame0 only -->
-          <img *ngIf="thumb(p)" [src]="thumb(p)" alt="" loading="lazy" decoding="async" />
-        </button>
+      <div class="rail-wrap">
+        <div class="rail" #rail>
+          <button
+            type="button"
+            class="tile"
+            *ngFor="let p of posts; trackBy: track"
+            (click)="open.emit(p)"
+          >
+            <!-- iOS: play overlays removed — clean posters / Frame0 only -->
+            <img *ngIf="thumb(p)" [src]="thumb(p)" alt="" loading="lazy" decoding="async" />
+          </button>
+        </div>
       </div>
     </section>
   `,
@@ -46,6 +88,12 @@ import { resolveMediaUrl } from '../core/utils/media-url.util';
         justify-content: space-between;
         gap: 12px;
         padding: 0 var(--m-feed-text-inset, 16px) 10px;
+      }
+      .head-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
       }
       .title {
         font-size: var(--m-text-lg, 18px);
@@ -73,6 +121,29 @@ import { resolveMediaUrl } from '../core/utils/media-url.util';
         font-family: system-ui, -apple-system, sans-serif;
         font-weight: 700;
       }
+      .scroll-btns {
+        display: none;
+        gap: 6px;
+      }
+      .scroll-btn {
+        width: 36px;
+        height: 36px;
+        border-radius: 999px;
+        border: 1px solid var(--m-border, #ddd8d1);
+        background: var(--m-surface, #fefdfb);
+        color: var(--m-ink, #2c2825);
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        padding: 0;
+        box-shadow: 0 4px 12px rgba(44, 40, 37, 0.08);
+      }
+      .scroll-btn:hover {
+        background: var(--m-canvas-muted, #f2f0ec);
+      }
+      .rail-wrap {
+        position: relative;
+      }
       .rail {
         display: flex;
         gap: 10px;
@@ -80,6 +151,7 @@ import { resolveMediaUrl } from '../core/utils/media-url.util';
         padding: 0 var(--m-feed-text-inset, 16px);
         scrollbar-width: none;
         -webkit-overflow-scrolling: touch;
+        scroll-behavior: smooth;
       }
       .rail::-webkit-scrollbar {
         display: none;
@@ -118,6 +190,9 @@ import { resolveMediaUrl } from '../core/utils/media-url.util';
         .sub {
           font-size: var(--m-text-sm, 13px);
         }
+        .scroll-btns {
+          display: flex;
+        }
         .rail {
           gap: 12px;
         }
@@ -143,6 +218,7 @@ export class SparksStripComponent implements OnChanges {
   @Input() showsBrand = true;
   @Output() open = new EventEmitter<CountryPost>();
   @Output() brandTap = new EventEmitter<void>();
+  @ViewChild('rail') rail?: ElementRef<HTMLElement>;
 
   constructor(
     private frame0: Frame0PosterService,
@@ -163,6 +239,14 @@ export class SparksStripComponent implements OnChanges {
 
   track(_: number, p: CountryPost): string {
     return p.id;
+  }
+
+  scrollRail(direction: -1 | 1): void {
+    const el = this.rail?.nativeElement;
+    if (!el) return;
+    const tile = el.querySelector('.tile') as HTMLElement | null;
+    const step = (tile?.offsetWidth || 156) + 12;
+    el.scrollBy({ left: direction * step * 2, behavior: 'smooth' });
   }
 
   /** Image poster only — never fall back to video media_url. */

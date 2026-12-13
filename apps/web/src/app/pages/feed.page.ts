@@ -31,10 +31,11 @@ import {
 } from '../core/services/surface-page.service';
 import { ContentCacheService } from '../core/services/content-cache.service';
 import { EngagementBatchService } from '../core/services/engagement-batch.service';
+import { NewsService } from '../core/services/news.service';
 import { RemoteConfigService } from '../core/services/remote-config.service';
 import { HubsPlaybackService } from '../hubs/hubs-playback.service';
 import { HubsCatalogService } from '../hubs/hubs-catalog.service';
-import type { CountryPost } from '../core/models/post.model';
+import type { CountryPost, ExternalNewsItem } from '../core/models/post.model';
 import { displayText, isAdultPost } from '../core/utils/content-sanitize';
 import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util';
 
@@ -94,8 +95,8 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
           <!-- iOS FeedView: Continue watching (Hubs long-form history) -->
           <section class="continue-strip" *ngIf="continueWatching.length">
             <div class="continue-head">
-              <div class="continue-title">Continue watching</div>
-              <button type="button" class="continue-link" (click)="openHubs()">Matterya Hubs</button>
+              <div class="continue-title">{{ copy.continueWatching }}</div>
+              <button type="button" class="continue-link" (click)="openHubs()">{{ copy.matteryaHubs }}</button>
             </div>
             <div class="continue-rail">
               <button
@@ -111,6 +112,27 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
                 <div class="continue-progress" *ngIf="continueProgress(p) > 0">
                   <span [style.width.%]="continueProgress(p)"></span>
                 </div>
+              </button>
+            </div>
+          </section>
+
+          <!-- New on Matterya Hubs — rotates every Home visit -->
+          <section class="continue-strip new-on-hubs" *ngIf="newOnHubs.length">
+            <div class="continue-head">
+              <div class="continue-title">{{ copy.newOnHubs }}</div>
+              <button type="button" class="continue-link" (click)="openHubs()">{{ copy.exploreHubs }}</button>
+            </div>
+            <div class="continue-rail">
+              <button
+                type="button"
+                class="continue-card"
+                *ngFor="let p of newOnHubs; trackBy: trackById"
+                (click)="openContinue(p)"
+              >
+                <div class="continue-thumb">
+                  <img *ngIf="posterForRail(p)" [src]="posterForRail(p)!" alt="" loading="lazy" />
+                </div>
+                <div class="continue-card-title">{{ continueHeadline(p) }}</div>
               </button>
             </div>
           </section>
@@ -160,24 +182,24 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
           </div>
         </main>
 
-        <!-- Desktop right rail (≥1280px) — Facebook-web style companion column -->
+        <!-- Desktop right rail (≥1280px) — News + People (Sparks live in the top strip) -->
         <aside class="feed-rail m-social-aside" aria-label="Suggestions">
-          <section class="rail-card" *ngIf="sparksRail.length">
+          <section class="rail-card" *ngIf="railNews.length">
             <div class="rail-head">
-              <span class="rail-title">{{ copy.sparks }}</span>
-              <button type="button" class="rail-link" (click)="openSparks()">Open</button>
+              <span class="rail-title">World news</span>
+              <button type="button" class="rail-link" (click)="openNewsHome()">More</button>
             </div>
             <button
               type="button"
-              class="rail-spark"
-              *ngFor="let spark of sparksRail.slice(0, 4); trackBy: trackById"
-              (click)="openSpark(spark)"
+              class="rail-news"
+              *ngFor="let item of railNews; trackBy: trackNewsId"
+              (click)="openNews(item)"
             >
-              <img *ngIf="posterForRail(spark)" [src]="posterForRail(spark)!" alt="" />
-              <span class="rail-spark-copy">
-                <span class="rail-spark-name">{{ displayName(spark) }}</span>
-                <span class="rail-spark-place" *ngIf="spark.country_name || spark.country_code">
-                  {{ spark.country_name || spark.country_code }}
+              <span class="rail-news-copy">
+                <span class="rail-news-src">{{ item.source_name || 'News' }}</span>
+                <span class="rail-news-title">{{ item.title }}</span>
+                <span class="rail-news-place" *ngIf="item.country_names?.length">
+                  {{ item.country_names.slice(0, 2).join(' · ') }}
                 </span>
               </span>
             </button>
@@ -418,7 +440,6 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
       .rail-link:hover {
         text-decoration: underline;
       }
-      .rail-spark,
       .rail-person {
         display: grid;
         grid-template-columns: var(--m-avatar-md, 48px) 1fr;
@@ -434,28 +455,53 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
         color: inherit;
         font: inherit;
       }
-      .rail-spark img {
-        width: var(--m-avatar-md, 48px);
-        height: calc(var(--m-avatar-md, 48px) * 4 / 3);
-        object-fit: cover;
-        border-radius: 10px;
-        background: #111;
+      .rail-news {
+        display: block;
+        width: 100%;
+        border: 0;
+        background: transparent;
+        cursor: pointer;
+        text-align: left;
+        padding: 8px 0;
+        min-height: var(--m-control-h, 44px);
+        color: inherit;
+        font: inherit;
+        border-bottom: 1px solid var(--m-divider, #e2ded8);
       }
-      .rail-spark-copy,
+      .rail-news:last-child {
+        border-bottom: 0;
+      }
+      .rail-news-copy,
       .rail-person-copy {
         display: grid;
         gap: 2px;
         min-width: 0;
       }
-      .rail-spark-name,
+      .rail-news-src {
+        font-size: var(--m-text-xs, 11px);
+        font-weight: 650;
+        letter-spacing: 0.02em;
+        text-transform: uppercase;
+        color: var(--m-ink-muted, #948b82);
+      }
+      .rail-news-title,
       .rail-person-name {
         font-weight: 650;
         font-size: var(--m-text-sm, 13px);
+        line-height: 1.3;
+        display: -webkit-box;
+        -webkit-line-clamp: 3;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .rail-person-name {
+        display: block;
+        -webkit-line-clamp: unset;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
       }
-      .rail-spark-place,
+      .rail-news-place,
       .rail-person-meta {
         color: var(--m-ink-muted, #948b82);
         font-size: var(--m-text-xs, 11px);
@@ -490,6 +536,7 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
           margin: 0;
         }
         .continue-strip,
+        .new-on-hubs,
         app-sparks-strip {
           margin-bottom: 2px;
           background: var(--m-surface, #fefdfb);
@@ -602,6 +649,9 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   posts: CountryPost[] = [];
   sparksRail: CountryPost[] = [];
   continueWatching: CountryPost[] = [];
+  /** Fresh Hubs long-form shelf — rotates every Home visit. */
+  newOnHubs: CountryPost[] = [];
+  railNews: ExternalNewsItem[] = [];
   railPeople: Array<{
     id: string;
     name: string;
@@ -622,6 +672,8 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   feedModelVersion: string | null = null;
   feedMixLabel: string | null = null;
   private feedSession: string | null = null;
+  /** Rotates New on Hubs /v1/hubs/for-you mix each Home visit. */
+  private hubsRailSession: string | null = null;
   /** True while Home is paging /v1/feed (or sparks fallback with a usable cursor). */
   private usingThinFeed = false;
   private endlessObserver: IntersectionObserver | null = null;
@@ -671,6 +723,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     private profiles: ProfileService,
     private location: LocationService,
     private notificationsUi: NotificationsUiService,
+    private news: NewsService,
     private router: Router,
     private cdr: ChangeDetectorRef,
     private engagement: EngagementBatchService,
@@ -680,6 +733,11 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
 
   async ngOnInit(): Promise<void> {
     void this.remoteConfig.refreshIfNeeded();
+    // Drop a stuck Sparks/Hubs claim so Home can mount playGate (poster-only feed).
+    if (this.mediaSession.sparksOwns) this.mediaSession.releaseSparks();
+    if (this.mediaSession.hubsOwns && !this.hubsPlayback.isActive) {
+      this.mediaSession.releaseHubs();
+    }
     // Instant first paint from disk/session cache (iOS ContentCache).
     this.paintFromCache();
     this.peekReturnBookmark();
@@ -824,6 +882,21 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
 
   trackById(_: number, post: CountryPost): string {
     return post.id;
+  }
+
+  trackNewsId(_: number, item: ExternalNewsItem): string {
+    return item.id;
+  }
+
+  openNews(item: ExternalNewsItem): void {
+    if (!item?.id) return;
+    void this.router.navigate(['/news', item.id], { state: { newsItem: item } });
+  }
+
+  openNewsHome(): void {
+    // World news lives on the first article for now (no /news index route).
+    const first = this.railNews[0];
+    if (first) this.openNews(first);
   }
 
   isVideoPost(post: CountryPost): boolean {
@@ -974,6 +1047,15 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         this.emptySilenceTimer = null;
       }
       return;
+    }
+
+    // Cold open / IO zero-ratio: still mount the first video so Home is not a photo grid.
+    if (!this.focusPostId) {
+      const firstVideo = this.posts.find((p) => this.isVideoPost(p));
+      if (firstVideo?.id) {
+        this.setFocus(firstVideo.id, Math.max(playMin, 0.2));
+        return;
+      }
     }
 
     // Debounce empty election — layout flaps used to kill in-frame audio (iOS 450ms).
@@ -1257,9 +1339,10 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       (p) => !!p?.id && !this.postsService.isMoment(p) && !isAdultPost(p)
     );
     if (!this.posts.length) return;
-    this.sparksRail = (blob.sparksRail || []).filter(
-      (p) => !!p?.id && this.postsService.isSpark(p) && !isAdultPost(p)
-    );
+    // Sparks / New on Hubs always re-fetch — never sticky-cache the same strip forever.
+    this.sparksRail = (blob.sparksRail || [])
+      .filter((p) => !!p?.id && this.postsService.isSpark(p) && !isAdultPost(p))
+      .slice(0, 12);
     this.feedSurface = blob.surface || 'home_for_you';
     this.feedModelVersion = blob.modelVersion || null;
     this.feedCursor = blob.cursor || null;
@@ -1270,8 +1353,9 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     this.paint();
     this.scheduleAutoplayUnlock();
     void this.warmPostersAfterPaint();
-    // Strip is /v1/sparks — refresh when cache had no rail (iOS refreshFeedReels).
-    if (!this.sparksRail.length) void this.refreshSparksRail(true);
+    void this.refreshSparksRail(true);
+    void this.loadNewOnHubs(true);
+    void this.loadRailNews();
   }
 
   private persistHomeCache(): void {
@@ -1457,8 +1541,16 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
 
       // iOS path: thin /v1/feed only. Never GraphQL listRecent as the Home spine.
       // On empty/fail: Sparks + Hubs top-up (same family as iOS), Moments/adult excluded.
-      // Soft-merge path keeps existing session; hard refresh rotates it.
-      if (!hadCachedPaint && !this.returningFromSparks) {
+      // Fresh Home visits rotate session so MIND + rails are not sticky forever.
+      if (!this.returningFromSparks && !this.pendingRestoreFocusId) {
+        this.feedCursor = null;
+        this.feedSurface = null;
+        this.feedModelVersion = null;
+        this.feedMixLabel = null;
+        this.usingThinFeed = false;
+        this.feedSession = newIdempotencyKey();
+        this.hubsRailSession = null;
+      } else if (!hadCachedPaint) {
         this.feedCursor = null;
         this.feedSurface = null;
         this.feedModelVersion = null;
@@ -1537,30 +1629,11 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         }
       }
 
-      // Soft-merge when already painted (cache / Sparks return); full replace only on cold empty.
-      // If cache head is image-heavy and network brings a real video mix, replace — otherwise
-      // Home looks like a photo grid until the user somehow pages past the pinned head.
-      if (hadCachedPaint && feed.length) {
-        const cacheVideoRatio = this.videoRatio(this.posts.slice(0, 12));
-        const incomingVideoRatio = this.videoRatio(feed.slice(0, 12));
-        const replaceStaleImageHead =
-          !this.returningFromSparks &&
-          !this.pendingRestoreFocusId &&
-          cacheVideoRatio < 0.35 &&
-          incomingVideoRatio >= 0.5;
-        if (replaceStaleImageHead) {
-          this.posts = this.weaveHomeMix(feed);
-          this.focusPostId = null;
-          this.autoplayUnlocked = false;
-        } else {
-          const pin =
-            this.returningFromSparks || this.pendingRestoreFocusId
-              ? Math.min(this.posts.length, Math.max(8, this.posts.length))
-              : Math.min(this.posts.length, 12);
-          this.posts = this.contentCache.softMergePreservingHead(this.posts, feed, pin);
-        }
-        // Soft-merge / replace changes the list after cache unlock — clear stale ratios so
-        // kickFocusElection (via scheduleAutoplayUnlock) can remount playGate.
+      // Soft-merge ONLY when returning from Sparks (keep scroll place). Fresh Home visits
+      // always replace — soft-merge was pinning poster-only / image heads forever.
+      if (hadCachedPaint && feed.length && (this.returningFromSparks || this.pendingRestoreFocusId)) {
+        const pin = Math.min(this.posts.length, Math.max(8, this.posts.length));
+        this.posts = this.contentCache.softMergePreservingHead(this.posts, feed, pin);
         this.ratios.clear();
         this.stickyRatios.clear();
         this.zeroStreak.clear();
@@ -1592,11 +1665,13 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       // iOS WorldAppApp → unlockAutoplayAfterFirstPaint(100) after splash settle.
       this.scheduleAutoplayUnlock();
 
-      // After first paint: Frame0 + freshen. Sparks strip = /v1/sparks (iOS refreshFeedReels).
+      // After first paint: Frame0 + freshen. Rails always re-pull so Sparks / New on Hubs rotate.
       void this.warmPostersAfterPaint();
       void this.freshenFeedHead();
       void this.refreshSparksRail(true);
+      void this.loadNewOnHubs(true);
       void this.loadContinueWatching();
+      void this.loadRailNews();
       void this.loadSecondary(authorId, countryCode, followingIds);
     } catch (e: any) {
       this.error = e?.message || 'Feed unavailable';
@@ -1691,10 +1766,14 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   /** iOS FeedView.refreshFeedReels — thin /v1/sparks only (never feed-post scrape / GraphQL). */
   private async refreshSparksRail(network: boolean): Promise<void> {
     try {
+      const prevIds = this.readRailExclude('matterya.sparksRail.shown.v1');
       let pool: CountryPost[] = [];
       if (network) {
         const page = await this.withTimeout(
-          this.surface.fetchSparks(16),
+          this.surface.fetchSparks(24, null, null, {
+            excludeIds: [...prevIds, ...this.sparksRail.map((p) => p.id)],
+            idempotencyKey: newIdempotencyKey(),
+          }),
           5000,
           'sparksRail'
         ).catch(() => null);
@@ -1709,8 +1788,9 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
           (p) => this.postsService.isSpark(p) && !isAdultPost(p)
         );
       }
-      const ranked = this.preferUnwatched(pool);
-      const seen = new Set<string>();
+      // Prefer unwatched, then shuffle so each visit is not the same sticky order.
+      const ranked = this.shuffleInPlace(this.preferUnwatched(pool));
+      const seen = new Set<string>(prevIds);
       const merged: CountryPost[] = [];
       for (const p of ranked) {
         if (!p?.id || seen.has(p.id)) continue;
@@ -1718,8 +1798,20 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         merged.push(p);
         if (merged.length >= 12) break;
       }
+      // If exclude emptied the pool, fall back to ranked without prev exclude.
+      if (!merged.length) {
+        for (const p of ranked) {
+          if (!p?.id || merged.some((x) => x.id === p.id)) continue;
+          merged.push(p);
+          if (merged.length >= 12) break;
+        }
+      }
       if (!merged.length) return;
       this.sparksRail = merged;
+      this.writeRailExclude(
+        'matterya.sparksRail.shown.v1',
+        merged.map((p) => p.id)
+      );
       this.rebuildRailPeople();
       this.persistHomeCache();
       this.paint();
@@ -1727,6 +1819,112 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     } catch {
       // best-effort
     }
+  }
+
+  /** New on Matterya Hubs — /v1/hubs/for-you with a fresh session every visit. */
+  private async loadNewOnHubs(forceRotate: boolean): Promise<void> {
+    try {
+      const prevIds = this.readRailExclude('matterya.newOnHubs.shown.v1');
+      const session = forceRotate || !this.hubsRailSession
+        ? newIdempotencyKey()
+        : this.hubsRailSession;
+      this.hubsRailSession = session;
+      const page = await this.withTimeout(
+        this.surface.fetchHubsForYou(24, null, { session }),
+        6000,
+        'newOnHubs'
+      ).catch(() => null);
+      let pool = (page?.items || []).filter(
+        (p) => !!p?.id && this.catalog.isLongForm(p) && !isAdultPost(p)
+      );
+      if (page?.session) this.hubsRailSession = page.session;
+      if (!pool.length) {
+        const catalog = await this.catalog.loadCatalog({
+          forceRefresh: forceRotate,
+          viewerCountry: this.homeCountry,
+        });
+        pool = catalog.filter((p) => this.catalog.isLongForm(p) && !isAdultPost(p));
+      }
+      const ranked = this.shuffleInPlace(pool.slice());
+      const seen = new Set<string>(prevIds);
+      const out: CountryPost[] = [];
+      for (const p of ranked) {
+        if (!p?.id || seen.has(p.id)) continue;
+        seen.add(p.id);
+        out.push(p);
+        if (out.length >= 8) break;
+      }
+      if (!out.length) {
+        for (const p of ranked) {
+          if (!p?.id || out.some((x) => x.id === p.id)) continue;
+          out.push(p);
+          if (out.length >= 8) break;
+        }
+      }
+      if (!out.length) return;
+      this.newOnHubs = out;
+      this.writeRailExclude(
+        'matterya.newOnHubs.shown.v1',
+        out.map((p) => p.id)
+      );
+      this.paint();
+    } catch {
+      // strip is optional
+    }
+  }
+
+  private async loadRailNews(): Promise<void> {
+    try {
+      const items = await this.withTimeout(
+        this.news.globalConflictUpdates(8, 0),
+        5000,
+        'railNews'
+      ).catch(() => [] as ExternalNewsItem[]);
+      this.railNews = (items || []).filter((n) => !!n?.id && !!n?.title).slice(0, 5);
+      this.paint();
+    } catch {
+      this.railNews = [];
+    }
+  }
+
+  private readRailExclude(key: string): string[] {
+    try {
+      const raw = sessionStorage.getItem(key);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as unknown;
+      if (!Array.isArray(parsed)) return [];
+      return parsed.map((x) => String(x)).filter(Boolean).slice(-64);
+    } catch {
+      return [];
+    }
+  }
+
+  private writeRailExclude(key: string, ids: string[]): void {
+    try {
+      const prev = this.readRailExclude(key);
+      const merged = [...ids, ...prev].filter(Boolean);
+      const seen = new Set<string>();
+      const out: string[] = [];
+      for (const id of merged) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        out.push(id);
+        if (out.length >= 64) break;
+      }
+      sessionStorage.setItem(key, JSON.stringify(out));
+    } catch {
+      // ignore
+    }
+  }
+
+  private shuffleInPlace<T>(arr: T[]): T[] {
+    for (let i = arr.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = arr[i];
+      arr[i] = arr[j];
+      arr[j] = tmp;
+    }
+    return arr;
   }
 
   /** Variety weave — iOS weaveWrittenAmongMedia (5 families); cap photos in first 12. */
