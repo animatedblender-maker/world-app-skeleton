@@ -89,22 +89,31 @@ enum SurfacePageClient {
         return page
     }
 
-    /// Cap exclude list by count + raw byte size. Prefer short UUIDs over long r2 paths.
+    /// Cap exclude list by count + raw byte size.
+    /// Server `/v1/feed` and `/v1/sparks` only match post UUIDs (`p.id <> all(...::uuid[])`
+    /// / `/^[0-9a-f-]{36}$/i`). R2 paths (`egypt/…/video.mp4`), `r2:`/`pack:`/`clip:`
+    /// keys, and content hashes are ignored server-side but used to win a
+    /// shortest-first pack and bloat the query into NSURLError -1001.
+    /// Keep input order (newest watches first from `viewedIDList`).
     static func compactExcludeQuery(_ ids: [String], maxIds: Int = 32, maxChars: Int = 900) -> String? {
         var out: [String] = []
         var seen = Set<String>()
         var chars = 0
-        // Short ids first so we pack more unique watches into the budget.
-        let ordered = ids.sorted { $0.count < $1.count }
-        for raw in ordered {
-            let id = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !id.isEmpty, seen.insert(id).inserted else { continue }
+        for raw in ids {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let id = serverExcludeUUID(trimmed), seen.insert(id).inserted else { continue }
             let add = id.count + (out.isEmpty ? 0 : 1)
             if out.count >= maxIds || chars + add > maxChars { break }
             out.append(id)
             chars += add
         }
         return out.isEmpty ? nil : out.joined(separator: ",")
+    }
+
+    /// Match API exclude filter — UUID string only (36 hex+hyphen chars).
+    private static func serverExcludeUUID(_ raw: String) -> String? {
+        guard raw.count == 36, UUID(uuidString: raw) != nil else { return nil }
+        return raw.lowercased()
     }
 
     /// Walk `/v1/sparks` newest-first until `want` unviewed items or the cursor ends.

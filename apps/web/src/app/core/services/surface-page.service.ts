@@ -18,15 +18,23 @@ export type SurfacePage = {
   reviewThin: boolean;
 };
 
-/** iOS compact exclude: ≤32 ids / ~900 chars so query strings stay thin. */
+/**
+ * iOS compact exclude: ≤32 ids / ~900 chars so query strings stay thin.
+ * Server `/v1/feed` + `/v1/sparks` only match post UUIDs (`/^[0-9a-f-]{36}$/i`).
+ * Drop R2 paths / content keys so they cannot bloat the query into timeouts.
+ */
+const SERVER_EXCLUDE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function compactExcludeIds(ids: string[], maxIds = 32, maxChars = 900): string[] {
   const out: string[] = [];
+  const seen = new Set<string>();
   let chars = 0;
   for (const raw of ids) {
-    const id = String(raw || '').trim();
-    if (!id) continue;
+    const id = String(raw || '').trim().toLowerCase();
+    if (!SERVER_EXCLUDE_UUID.test(id) || seen.has(id)) continue;
     const next = chars === 0 ? id.length : chars + 1 + id.length;
     if (out.length >= maxIds || next > maxChars) break;
+    seen.add(id);
     out.push(id);
     chars = next;
   }
