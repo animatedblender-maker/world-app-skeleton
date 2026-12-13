@@ -430,6 +430,265 @@ export async function loadMultimodalLaneForUser(
   };
 }
 
+const LIKES_REPORT_POSITIVE = [
+  'EngagementLiked',
+  'EngagementSaved',
+  'EngagementWatchComplete',
+  'EngagementScrollDwell',
+  'EngagementShared',
+  'EngagementCommented',
+  'EngagementHubVideoOpened',
+] as const;
+
+const LIKES_REPORT_WEIGHT: Record<string, number> = {
+  EngagementLiked: 4,
+  EngagementSaved: 5,
+  EngagementWatchComplete: 3,
+  EngagementScrollDwell: 1.2,
+  EngagementShared: 4.5,
+  EngagementCommented: 3.5,
+  EngagementHubVideoOpened: 2,
+};
+
+function cleanSnippet(title: string | null, body: string | null): string {
+  return `${title || ''} ${body || ''}`
+    .replace(/__\w+__\|?/g, ' ')
+    .replace(/#[\w\u0600-\u06ff]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Human-analysis report: what this user **actually** engaged with
+ * (watches / likes / saves / …) — not multimodal discovery suggestions.
+ */
+export async function buildActualLikesReport(
+  entityId: string,
+  opts?: { days?: number; topPosts?: number; topCreators?: number }
+): Promise<{
+  windowDays: number;
+  positiveEvents: number;
+  uniquePosts: number;
+  uniqueCreators: number;
+  text: string;
+  summaryLine: string;
+}> {
+  const days = Math.min(Math.max(opts?.days ?? 30, 7), 90);
+  const topPostsN = Math.min(Math.max(opts?.topPosts ?? 15, 5), 30);
+  const topCreatorsN = Math.min(Math.max(opts?.topCreators ?? 10, 3), 20);
+  const empty = {
+    windowDays: days,
+    positiveEvents: 0,
+    uniquePosts: 0,
+    uniqueCreators: 0,
+    text: `No positive engagement in the last ${days} days.`,
+    summaryLine: 'Insufficient engagement to describe tastes.',
+  };
+  if (!isUuid(entityId)) return empty;
+
+  const { rows } = await pool.query<{
+    content_id: string;
+    event_type: string;
+    n: string;
+    title: string | null;
+    body: string | null;
+    hub_slug: string | null;
+    media_type: string | null;
+    author_id: string | null;
+    author_name: string | null;
+    author_username: string | null;
+  }>(
+    `
+    select
+      e.content_id::text,
+      e.event_type,
+      count(*)::text as n,
+      max(p.title) as title,
+      max(left(coalesce(p.body, ''), 200)) as body,
+      max(lower(coalesce(p.hub_slug, ''))) as hub_slug,
+      max(lower(coalesce(p.media_type, ''))) as media_type,
+      max(p.author_id::text) as author_id,
+      max(pr.display_name) as author_name,
+      max(pr.username) as author_username
+    from public.entity_engagement_events e
+    join public.posts p on p.id = e.content_id
+    left join public.profiles pr on pr.user_id = p.author_id
+    where e.entity_id = $1::uuid
+      and e.occurred_at > now() - ($2::int * interval '1 day')
+      and e.event_type = any($3::text[])
+      and e.content_id is not null
+      and p.visibility = 'public'
+    group by e.content_id, e.event_type
+    `,
+    [entityId, days, [...LIKES_REPORT_POSITIVE]]
+  );
+
+  if (!rows.length) return empty;
+
+  type PostAgg = {
+    id: string;
+    score: number;
+    events: number;
+    title: string;
+    snippet: string;
+    hub: string;
+    media: string;
+    authorId: string | null;
+    authorLabel: string;
+    byType: Record<string, number>;
+  };
+  const byPost = new Map<string, PostAgg>();
+  const byCreator = new Map<
+    string,
+    { label: string; score: number; events: number }
+  >();
+  const byHub = new Map<string, number>();
+  const byMedia = new Map<string, number>();
+  const byType = new Map<string, number>();
+  let positiveEvents = 0;
+
+  for (const r of rows) {
+    const n = Number(r.n) || 0;
+    if (n <= 0) continue;
+    const w = (LIKES_REPORT_WEIGHT[r.event_type] ?? 1) * n;
+    positiveEvents += n;
+    byType.set(r.event_type, (byType.get(r.event_type) || 0) + n);
+
+    let p = byPost.get(r.content_id);
+    if (!p) {
+      const snippet = cleanSnippet(r.title, r.body);
+      p = {
+        id: r.content_id,
+        score: 0,
+        events: 0,
+        title: String(r.title || '').trim() || '(untitled)',
+        snippet: snippet.slice(0, 140),
+        hub: (r.hub_slug || '').trim(),
+        media: (r.media_type || '').trim(),
+        authorId: r.author_id,
+        authorLabel:
+          (r.author_username && `@${r.author_username}`) ||
+          r.author_name ||
+          'unknown',
+        byType: {},
+      };
+      byPost.set(r.content_id, p);
+    }
+    p.score += w;
+    p.events += n;
+    p.byType[r.event_type] = (p.byType[r.event_type] || 0) + n;
+
+    if (r.author_id) {
+      const c = byCreator.get(r.author_id) || {
+        label:
+          (r.author_username && `@${r.author_username}`) ||
+          r.author_name ||
+          r.author_id.slice(0, 8),
+        score: 0,
+        events: 0,
+      };
+      c.score += w;
+      c.events += n;
+      byCreator.set(r.author_id, c);
+    }
+    if (r.hub_slug) {
+      byHub.set(r.hub_slug, (byHub.get(r.hub_slug) || 0) + w);
+    }
+    if (r.media_type) {
+      byMedia.set(r.media_type, (byMedia.get(r.media_type) || 0) + w);
+    }
+  }
+
+  const topPosts = [...byPost.values()]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, topPostsN);
+  const topCreators = [...byCreator.entries()]
+    .map(([id, v]) => ({ id, ...v }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, topCreatorsN);
+  const topHubs = [...byHub.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8);
+  const topMedia = [...byMedia.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6);
+  const topTypes = [...byType.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8);
+
+  const hubPhrase = topHubs.length
+    ? topHubs
+        .slice(0, 4)
+        .map(([h]) => h)
+        .join(', ')
+    : 'no clear hub tags';
+  const creatorPhrase = topCreators.length
+    ? topCreators
+        .slice(0, 3)
+        .map((c) => c.label)
+        .join(', ')
+    : 'no repeated creators';
+  const mediaPhrase = topMedia.length
+    ? topMedia.map(([m]) => m).join(', ')
+    : 'mixed';
+
+  const summaryLine = `Over ${days}d: ${positiveEvents} positive events on ${byPost.size} posts from ${byCreator.size} creators. Strongest hubs: ${hubPhrase}. Often returns to: ${creatorPhrase}. Formats: ${mediaPhrase}.`;
+
+  const lines: string[] = [];
+  lines.push('ACTUAL LIKES REPORT (engagement-grounded — not multimodal suggestions)');
+  lines.push(`Window: last ${days} days`);
+  lines.push(summaryLine);
+  lines.push('');
+  lines.push('Engagement mix:');
+  for (const [t, n] of topTypes) {
+    lines.push(`  - ${t.replace(/^Engagement/, '')}: ${n}`);
+  }
+  lines.push('');
+  lines.push('Hubs from content they engaged with:');
+  if (!topHubs.length) lines.push('  (none)');
+  for (const [h, s] of topHubs) {
+    lines.push(`  - ${h} (weight ${Math.round(s * 10) / 10})`);
+  }
+  lines.push('');
+  lines.push('Creators they actually return to:');
+  if (!topCreators.length) lines.push('  (none)');
+  for (const c of topCreators) {
+    lines.push(
+      `  - ${c.label} · score ${Math.round(c.score * 10) / 10} · ${c.events} events`
+    );
+  }
+  lines.push('');
+  lines.push('Top posts they engaged with (title / snippet):');
+  if (!topPosts.length) lines.push('  (none)');
+  for (let i = 0; i < topPosts.length; i++) {
+    const p = topPosts[i]!;
+    const bits = Object.entries(p.byType)
+      .map(([t, n]) => `${t.replace(/^Engagement/, '')}×${n}`)
+      .join(', ');
+    lines.push(
+      `  ${i + 1}. ${p.title.slice(0, 80)} — ${p.authorLabel}` +
+        (p.hub ? ` · hub:${p.hub}` : '') +
+        ` · ${bits}`
+    );
+    if (p.snippet && p.snippet !== p.title) {
+      lines.push(`     “${p.snippet.slice(0, 120)}”`);
+    }
+  }
+  lines.push('');
+  lines.push(
+    'Note: Multimodal lane elsewhere is discovery (unwatched lookalikes). This report is only what they did.'
+  );
+
+  return {
+    windowDays: days,
+    positiveEvents,
+    uniquePosts: byPost.size,
+    uniqueCreators: byCreator.size,
+    text: lines.join('\n'),
+    summaryLine,
+  };
+}
+
 /** Full Ops dossier — everything MIND knows about one real user. */
 export async function getUserDossier(userId: string): Promise<Record<string, unknown> | null> {
   const id = String(userId || '').trim();
@@ -634,6 +893,7 @@ export async function getUserDossier(userId: string): Promise<Record<string, unk
     postsRes,
     bubbles,
     multimodalLane,
+    actualLikesReport,
   ] = await Promise.all([
     profileQ,
     personalityQ,
@@ -648,6 +908,7 @@ export async function getUserDossier(userId: string): Promise<Record<string, unk
     postsQ,
     loadInterestBubbles(id),
     loadMultimodalLaneForUser(id, { hours: 48, limit: 32 }),
+    buildActualLikesReport(id, { days: 30 }),
   ]);
 
   const profile = profileRes.rows[0];
@@ -764,6 +1025,8 @@ export async function getUserDossier(userId: string): Promise<Record<string, unk
     recentDecisions: annHitsRecent,
     /** Visual Sparks/Home mm_ann cluster — thumbs + titles for Ops eyeballing. */
     multimodalLane,
+    /** Human-analysis text: what they actually watched/liked (not mm discovery). */
+    actualLikesReport,
     neighbors: neighborsRes.rows.map((r) => ({
       neighborId: r.neighbor_id,
       name: r.display_name || r.username || r.neighbor_id.slice(0, 8),

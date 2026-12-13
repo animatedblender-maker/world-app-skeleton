@@ -362,6 +362,14 @@ function mindHtml(): string {
       <div id="peopleDossier" class="card" style="display:none">
         <div id="peopleHead"></div>
         <div class="grid" id="peopleStats" style="margin:14px 0"></div>
+        <div style="margin:16px 0;padding:14px;border:1px solid var(--border);border-radius:12px;background:var(--surface)">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+            <h3 style="margin:0">What they actually like <span class="muted" style="font-weight:400;font-size:13px">(engagement report for human analysis)</span></h3>
+            <button type="button" id="peopleLikesCopy" class="out" style="cursor:pointer;font-size:12px">Copy report</button>
+          </div>
+          <p id="peopleLikesSummary" class="muted" style="margin:8px 0 10px">—</p>
+          <pre id="peopleLikesReport" style="margin:0;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.45;max-height:420px;overflow:auto;background:#1a1816;color:#f2ebe3;padding:12px;border-radius:10px"></pre>
+        </div>
         <div class="two">
           <div>
             <h3>Hub interests (bubbles the ranker uses)</h3>
@@ -693,6 +701,21 @@ async function openPerson(id){
     ['Feature dims', i.featureVectorDims],
     ['Creators liked', (d.creatorAffinity||[]).length],
   ].map(([l,n]) => '<div class="stat"><div class="n">'+fmt(n)+'</div><div class="l">'+l+'</div></div>').join('');
+  const likes = d.actualLikesReport || {};
+  $('peopleLikesSummary').textContent = likes.summaryLine || 'No engagement report.';
+  $('peopleLikesReport').textContent = likes.text || 'No positive engagement in window.';
+  const copyBtn = $('peopleLikesCopy');
+  if (copyBtn) {
+    copyBtn.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(likes.text || '');
+        copyBtn.textContent = 'Copied';
+        setTimeout(() => { copyBtn.textContent = 'Copy report'; }, 1500);
+      } catch (_) {
+        copyBtn.textContent = 'Copy failed';
+      }
+    };
+  }
   $('peopleHubs').innerHTML = chipList(i.hubs, 'No hub bubbles yet');
   $('peopleCountries').innerHTML = chipList(i.countries, 'No country affinity yet');
   $('peopleMedia').innerHTML = chipList(i.media, 'No media affinity yet');
