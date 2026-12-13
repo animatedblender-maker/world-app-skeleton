@@ -63,9 +63,14 @@ if [[ -z "$DIST" ]]; then
 fi
 echo "Using dist: $DIST"
 
+BUILD_STAMP="$(date -u +%Y%m%d%H%M%S)"
+# Unique HTML comment every deploy so GitHub/Fastly cannot keep a stale index etag.
+if [[ -f "$DIST/index.html" ]]; then
+  printf '\n<!-- matterya-build %s -->\n' "$BUILD_STAMP" >> "$DIST/index.html"
+fi
 cp "$DIST/index.html" "$DIST/404.html"
 cp "$WEB/public/CNAME" "$DIST/CNAME"
-printf '{"version":"%s"}\n' "$(date -u +%Y%m%d%H%M%S)" > "$DIST/version.json"
+printf '{"version":"%s"}\n' "$BUILD_STAMP" > "$DIST/version.json"
 
 echo "=== Deploy to gh-pages only ==="
 WORKDIR="$(mktemp -d "${TMPDIR}/matterya-gh-pages.XXXXXX")"

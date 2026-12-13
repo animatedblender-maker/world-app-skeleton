@@ -156,7 +156,7 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
             <app-matterya-post-card
               [post]="post"
               [edgeToEdge]="false"
-              [playGate]="autoplayUnlocked && focusPostId === post.id && isVideoPost(post)"
+              [playGate]="shouldMountVideo(post)"
               (changed)="onPostChanged($event)"
               (requestPlay)="onRequestPlay($event)"
               (openSpark)="openSpark($event)"
@@ -692,7 +692,8 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   private static readonly MIN_VISIBLE_TO_KEEP = 0.08;
   private static readonly STEAL_EPSILON = 0.015;
   private static readonly EMPTY_SILENCE_MS = 450;
-  private static readonly AUTOPLAY_UNLOCK_MS = 100;
+  /** Unlock immediately — waiting left Home as a static photo wall. */
+  private static readonly AUTOPLAY_UNLOCK_MS = 0;
 
   private focusObserver: IntersectionObserver | null = null;
   private observedIds = new Set<string>();
@@ -737,6 +738,12 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     if (this.mediaSession.sparksOwns) this.mediaSession.releaseSparks();
     if (this.mediaSession.hubsOwns && !this.hubsPlayback.isActive) {
       this.mediaSession.releaseHubs();
+    }
+    // Drop sticky Home cache that soft-merged into an image/poster wall.
+    try {
+      this.contentCache.invalidate('homeFeed');
+    } catch {
+      // ignore
     }
     // Instant first paint from disk/session cache (iOS ContentCache).
     this.paintFromCache();
@@ -811,27 +818,41 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     this.mediaSession.releaseFeed(this.focusPostId);
   }
 
-  /** iOS FeedVideoFocus.unlockAutoplayAfterFirstPaint(delayMs: 100). */
+  /** iOS FeedVideoFocus.unlockAutoplayAfterFirstPaint — immediate on web. */
   private scheduleAutoplayUnlock(): void {
     if (this.autoplayUnlocked) {
       // Soft-merge / freshen often lands after the first unlock — still re-elect.
       this.kickFocusElection();
+      this.ensureFirstVideoFocus();
       return;
     }
     if (this.autoplayUnlockTimer) {
       clearTimeout(this.autoplayUnlockTimer);
       this.autoplayUnlockTimer = null;
     }
-    this.autoplayUnlockTimer = setTimeout(() => {
+    const unlock = () => {
       this.autoplayUnlockTimer = null;
-      if (this.autoplayUnlocked) {
-        this.kickFocusElection();
-        return;
+      if (!this.autoplayUnlocked) {
+        this.autoplayUnlocked = true;
+        this.paint();
       }
-      this.autoplayUnlocked = true;
-      this.paint();
+      this.ensureFirstVideoFocus();
       this.kickFocusElection();
-    }, FeedPageComponent.AUTOPLAY_UNLOCK_MS);
+    };
+    if (FeedPageComponent.AUTOPLAY_UNLOCK_MS <= 0) {
+      unlock();
+      return;
+    }
+    this.autoplayUnlockTimer = setTimeout(unlock, FeedPageComponent.AUTOPLAY_UNLOCK_MS);
+  }
+
+  /** Guarantee at least one video card mounts AV on cold open. */
+  private ensureFirstVideoFocus(): void {
+    if (this.focusPostId) return;
+    if (this.hubsPlayback.isActive) return;
+    const first = this.posts.find((p) => this.isVideoPost(p));
+    if (!first?.id) return;
+    this.setFocus(first.id, 0.25);
   }
 
   /**
@@ -901,6 +922,21 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
 
   isVideoPost(post: CountryPost): boolean {
     return this.isVideo(post);
+  }
+
+  /**
+   * Mount a real <video> — not a static poster that looks like an image post.
+   * Focus winner always; any card with visible ratio; cold open mounts the first
+   * two videos so Home is never a photo wall when IntersectionObserver is quiet.
+   */
+  shouldMountVideo(post: CountryPost): boolean {
+    if (!this.autoplayUnlocked || !this.isVideoPost(post)) return false;
+    if (this.focusPostId === post.id) return true;
+    const ratio =
+      this.ratios.get(post.id) ?? this.stickyRatios.get(post.id) ?? 0;
+    if (ratio >= 0.05) return true;
+    const head = this.posts.filter((p) => this.isVideoPost(p)).slice(0, 2);
+    return head.some((p) => p.id === post.id);
   }
 
   onRequestPlay(post: CountryPost): void {

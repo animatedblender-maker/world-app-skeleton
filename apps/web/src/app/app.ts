@@ -11,6 +11,7 @@ import { RemoteConfigService } from './core/services/remote-config.service';
 import { NotificationsOverlayComponent } from './components/notifications-overlay.component';
 import { HubsMiniPlayerComponent } from './hubs/components/hubs-mini-player.component';
 import { HubsPlaybackService } from './hubs/hubs-playback.service';
+import { environment } from '../envirnoments/envirnoment';
 
 @Component({
   selector: 'app-root',
@@ -146,6 +147,12 @@ export class AppComponent {
     private remoteConfig: RemoteConfigService,
     private hubsPlayback: HubsPlaybackService
   ) {
+    // Keep buildId referenced so production hashes change when it bumps (CDN bust).
+    try {
+      (window as any).__matteryaBuildId = (environment as { buildId?: string }).buildId || '';
+    } catch {
+      // ignore
+    }
     this.checkForAppUpdate();
     // iOS AppState: refresh remote flags early (kill switches / thin_* / seed).
     void this.remoteConfig.refreshIfNeeded();
