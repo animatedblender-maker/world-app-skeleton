@@ -41,6 +41,15 @@ function briefModel(): string {
   return process.env.MIND_LIKES_BRIEF_MODEL?.trim() || 'grok-4.5';
 }
 
+/**
+ * Grok briefs cost Console credits. Default OFF — Voyage clusters only.
+ * Set MIND_LIKES_BRIEF_LLM=1 to enable paid SpaceXAI prose.
+ */
+function llmBriefEnabled(): boolean {
+  const v = process.env.MIND_LIKES_BRIEF_LLM?.trim().toLowerCase();
+  return v === '1' || v === 'true' || v === 'yes' || v === 'on';
+}
+
 function parseVector(raw: unknown): number[] | null {
   if (Array.isArray(raw)) {
     const v = raw.map((x) => Number(x));
@@ -395,41 +404,50 @@ export async function buildStrongLikesBrief(
   const displayName = opts?.displayName?.trim() || 'This user';
   const positiveEvents = posts.reduce((s, p) => s + p.events, 0);
 
-  const llm = await callGrokBrief({
-    displayName,
-    days,
-    positiveEvents,
-    uniquePosts: posts.length,
-    uniqueCreators: new Set(posts.map((p) => p.author)).size,
-    clusters,
-    topCreators,
-  });
-
-  if (llm) {
-    const first = llm.split(/\n\n+/)[0]?.replace(/\s+/g, ' ').trim() || llm.slice(0, 220);
-    return {
-      text: llm,
-      summaryLine: first.slice(0, 280),
-      method: 'clusters+llm',
-      clusterCount: clusters.length,
-      embeddedPosts,
-      model: briefModel(),
-    };
+  // Paid path — opt-in only (MIND_LIKES_BRIEF_LLM=1).
+  if (llmBriefEnabled() && xaiKey()) {
+    const llm = await callGrokBrief({
+      displayName,
+      days,
+      positiveEvents,
+      uniquePosts: posts.length,
+      uniqueCreators: new Set(posts.map((p) => p.author)).size,
+      clusters,
+      topCreators,
+    });
+    if (llm) {
+      const first =
+        llm.split(/\n\n+/)[0]?.replace(/\s+/g, ' ').trim() || llm.slice(0, 220);
+      return {
+        text: llm,
+        summaryLine: first.slice(0, 280),
+        method: 'clusters+llm',
+        clusterCount: clusters.length,
+        embeddedPosts,
+        model: briefModel(),
+      };
+    }
   }
 
-  // Clusters without LLM still beat keyword soup.
+  // Default: free Voyage cluster prose (no Grok spend).
   const lines = clusters.map((c, i) => {
-    const themeHint = c.examples[0] || 'related clips';
-    return `Taste cluster ${i + 1}: they engage with ${c.size} similar posts (e.g. ${c.examples.slice(0, 3).join('; ') || themeHint}). Creators: ${c.creators.slice(0, 3).join(', ') || 'mixed'}.`;
+    const examples = c.examples.slice(0, 3).join('; ') || 'related clips';
+    const creators = c.creators.slice(0, 3).join(', ') || 'mixed creators';
+    return (
+      `They like to watch a cluster of ${c.size} similar posts — for example ${examples}. ` +
+      `Creators in this neighborhood include ${creators}.`
+    );
   });
   const text =
-    `${displayName} shows ${clusters.length} distinct engagement neighborhoods over the last ${days} days (${embeddedPosts}/${posts.length} posts had Voyage embeddings).\n\n` +
+    `${displayName} shows ${clusters.length} distinct “likes to watch” neighborhoods over the last ${days} days ` +
+    `(${embeddedPosts} of ${posts.length} engaged posts had Voyage title/body embeddings).\n\n` +
     lines.join('\n\n') +
-    `\n\n(LLM brief unavailable — showing cluster evidence only. Set XAI_API_KEY for full prose.)`;
+    `\n\nThis report uses engagement + Voyage clusters only (no LLM spend). ` +
+    `Set MIND_LIKES_BRIEF_LLM=1 on the API to enable optional SpaceXAI prose.`;
 
   return {
     text,
-    summaryLine: `${displayName}: ${clusters.length} taste clusters from ${posts.length} engaged posts.`,
+    summaryLine: `${displayName} likes to watch ${clusters.length} distinct content neighborhoods (${posts.length} engaged posts, ${days}d).`,
     method: 'clusters-only',
     clusterCount: clusters.length,
     embeddedPosts,
