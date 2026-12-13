@@ -357,13 +357,14 @@ function mindHtml(): string {
           <button type="button" id="peopleActiveBtn" class="out" style="cursor:pointer">Most active (7d)</button>
         </div>
         <div id="peopleHits" style="margin-top:14px"></div>
+        <p class="muted" style="margin-top:10px">Click a person → dossier opens with <strong>interest chips</strong> and a <strong>thumb grid</strong> of what multimodal actually boosted for them.</p>
       </div>
       <div id="peopleDossier" class="card" style="display:none">
         <div id="peopleHead"></div>
         <div class="grid" id="peopleStats" style="margin:14px 0"></div>
         <div class="two">
           <div>
-            <h3>Hub interests</h3>
+            <h3>Hub interests (bubbles the ranker uses)</h3>
             <div id="peopleHubs" class="muted">—</div>
             <h3 style="margin-top:14px">Countries</h3>
             <div id="peopleCountries" class="muted">—</div>
@@ -374,6 +375,12 @@ function mindHtml(): string {
             <h3>Creator affinity (top)</h3>
             <div id="peopleAffinity" class="muted">—</div>
           </div>
+        </div>
+        <div style="margin-top:18px;padding:14px;border:1px solid var(--border);border-radius:12px;background:var(--surface)">
+          <h3 style="margin:0 0 6px">Multimodal lane — did the algo pick a real interest?</h3>
+          <p class="muted" style="margin:0 0 10px">Interest chips above = what MIND thinks you like. Thumb grid = posters tagged <code>mm_ann</code> most often. Same visual theme ⇒ the lane is working.</p>
+          <p id="peopleLaneMeta" class="muted" style="margin:0 0 10px">—</p>
+          <div id="peopleLane" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px"></div>
         </div>
         <div class="two" style="margin-top:16px">
           <div>
@@ -387,9 +394,6 @@ function mindHtml(): string {
         </div>
         <h3 style="margin-top:16px">Recent events</h3>
         <div id="peopleRecent" class="muted" style="font-family:ui-monospace,monospace;font-size:12px;max-height:220px;overflow:auto"></div>
-        <h3 style="margin-top:16px">Multimodal lane <span class="muted" style="font-weight:400;font-size:13px">(posts MIND keeps boosting with <code>mm_ann</code> — see with your eyes)</span></h3>
-        <p id="peopleLaneMeta" class="muted" style="margin:4px 0 10px">—</p>
-        <div id="peopleLane" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px"></div>
         <h3 style="margin-top:16px">Recent rank decisions</h3>
         <div id="peopleDecisions" class="muted"></div>
         <h3 style="margin-top:16px">Similar users (neighbors)</h3>
@@ -751,6 +755,8 @@ async function openPerson(id){
       ).join('')
     : '<p class="muted">No KNN neighbors yet</p>';
   $('peopleDossier').scrollIntoView({ behavior:'smooth', block:'start' });
+  // Jump eyes to the thumb grid once chips + lane are painted.
+  setTimeout(() => { $('peopleLane')?.scrollIntoView({ behavior:'smooth', block:'center' }); }, 250);
 }
 
 $('peopleSearchBtn')?.addEventListener('click', () => void searchPeople($('peopleQ').value.trim()));
