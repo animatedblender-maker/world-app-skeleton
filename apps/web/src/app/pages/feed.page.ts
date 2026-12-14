@@ -1654,11 +1654,14 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
           (p) => !this.postsService.isMoment(p) && !isAdultPost(p)
         );
       }
-      // iOS: empty thin → Sparks surface only (never hubs+sparks client mix into Home).
-      // Keep paging alive: sparks_fallback still uses /v1/sparks cursor via loadMore.
+      // iOS: empty thin → Sparks surface; image-only MIND lane → Sparks+Hubs top-up
+      // (auth home_for_you can return only home_image — that painted a photo wall).
+      const videoInThin = feed.filter((p) => this.isVideo(p)).length;
       if (!feed.length && !hadCachedPaint) {
         const sparksPage = await this.withTimeout(
-          this.surface.fetchSparks(40),
+          this.surface.fetchSparks(40, null, null, {
+            session: this.sparksRailSession || newIdempotencyKey(),
+          }),
           5000,
           'sparksTopUp'
         ).catch(() => null);
@@ -1675,7 +1678,14 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
           this.feedSurface = 'sparks_fallback';
           this.usingThinFeed = true;
           if (sparksPage?.nextCursor) this.feedCursor = sparksPage.nextCursor;
+          if (sparksPage?.session) this.sparksRailSession = sparksPage.session;
         }
+      } else if (videoInThin < 8) {
+        // iOS homeFeedSparkTopUp + homeFeedHubTopUp before first paint when thin is image-heavy.
+        feed = await this.mergeSparksHubsTopUp(feed, {
+          sparkLimit: 20,
+          hubLimit: 12,
+        });
       }
 
       // Soft-merge ONLY when returning from Sparks (keep scroll place). Fresh Home visits
@@ -1715,6 +1725,8 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       this.scheduleAutoplayUnlock();
 
       // After first paint: Frame0 + freshen. Rails always re-pull so Sparks / New on Hubs rotate.
+      // iOS always soft-merges spark+hub top-ups after unlock — keep Home video-first.
+      void this.topUpFeedSparksAndHubsAfterPaint();
       void this.warmPostersAfterPaint();
       void this.freshenFeedHead();
       void this.refreshSparksRail(true);
@@ -1734,6 +1746,76 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       window.clearTimeout(hardStop);
       this.loading = false;
       this.paint();
+    }
+  }
+
+  /**
+   * iOS PostsService.homeFeedSparkTopUp + homeFeedHubTopUp — weave Sparks/Hubs into
+   * an image-heavy /v1/feed page so Home never paints as a photo wall.
+   */
+  private async mergeSparksHubsTopUp(
+    feed: CountryPost[],
+    opts: { sparkLimit: number; hubLimit: number }
+  ): Promise<CountryPost[]> {
+    const exclude = new Set(feed.map((p) => p.id).filter(Boolean));
+    const sparkSession = this.sparksRailSession || newIdempotencyKey();
+    const hubSession = this.hubsRailSession || newIdempotencyKey();
+    const [sparkPage, hubPage] = await Promise.all([
+      this.withTimeout(
+        this.surface.fetchSparks(opts.sparkLimit, null, null, {
+          session: sparkSession,
+          excludeIds: [...exclude],
+          idempotencyKey: newIdempotencyKey(),
+        }),
+        5000,
+        'sparkTopUpMerge'
+      ).catch(() => null),
+      this.withTimeout(
+        this.surface.fetchHubsForYou(opts.hubLimit, null, { session: hubSession }),
+        5000,
+        'hubTopUpMerge'
+      ).catch(() => null),
+    ]);
+    if (sparkPage?.session) this.sparksRailSession = sparkPage.session;
+    if (hubPage?.session) this.hubsRailSession = hubPage.session;
+
+    const extra: CountryPost[] = [];
+    for (const p of sparkPage?.items || []) {
+      if (!p?.id || exclude.has(p.id)) continue;
+      if (this.postsService.isMoment(p) || isAdultPost(p)) continue;
+      if (!this.postsService.isSpark(p) && !this.isVideo(p)) continue;
+      exclude.add(p.id);
+      extra.push(p);
+    }
+    for (const p of hubPage?.items || []) {
+      if (!p?.id || exclude.has(p.id)) continue;
+      if (isAdultPost(p) || this.postsService.isSpark(p)) continue;
+      if (!this.isHubsShelfVideo(p) && !this.isVideo(p)) continue;
+      exclude.add(p.id);
+      extra.push(p);
+    }
+    if (!extra.length) return feed;
+    return [...feed, ...extra];
+  }
+
+  /** iOS post-paint soft-merge of spark+hub top-ups when the spine is still image-heavy. */
+  private async topUpFeedSparksAndHubsAfterPaint(): Promise<void> {
+    try {
+      const videoCount = this.posts.filter((p) => this.isVideo(p)).length;
+      if (videoCount >= 10) return;
+      const merged = await this.mergeSparksHubsTopUp(this.posts, {
+        sparkLimit: 16,
+        hubLimit: 8,
+      });
+      if (merged.length <= this.posts.length) return;
+      const focus = this.focusPostId;
+      this.posts = this.weaveHomeMix(merged);
+      if (focus && this.posts.some((p) => p.id === focus)) this.focusPostId = focus;
+      this.persistHomeCache();
+      this.paint();
+      void this.freshenFeedHead();
+    } catch {
+      // best-effort
     }
   }
 
