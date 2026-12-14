@@ -238,14 +238,21 @@ export class SurfacePageService {
       mediaUrl = String(mediaUrl);
     }
     let mediaType = String(row?.media_type ?? 'none');
+    // Upgrade mistagged image/none cards when the payload is clearly video —
+    // otherwise Home paints them as plain photo posts.
     if (
-      (!mediaType || mediaType === 'none') &&
       typeof mediaUrl === 'string' &&
       (/\.mp4|\.webm|\.mov|"types"\s*:\s*\[\s*"video"/i.test(mediaUrl) ||
         /"kind"\s*:\s*"spark"/i.test(mediaUrl) ||
-        /"reel"\s*:\s*true/i.test(mediaUrl))
+        /"kind"\s*:\s*"longform"/i.test(mediaUrl) ||
+        /"reel"\s*:\s*true/i.test(mediaUrl) ||
+        /\/shortform\//i.test(mediaUrl) ||
+        /\/longform\//i.test(mediaUrl))
     ) {
-      mediaType = 'video';
+      const mt = mediaType.toLowerCase();
+      if (!mt || mt === 'none' || mt === 'image' || mt === 'photo' || mt === 'gif' || mt === 'picture') {
+        mediaType = 'video';
+      }
     }
     return {
       id,

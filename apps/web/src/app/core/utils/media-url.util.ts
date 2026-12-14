@@ -110,3 +110,49 @@ export function resolveMediaUrl(url: string | Record<string, unknown> | null | u
   const key = raw.replace(/^\/+/, '').replace(/^posts\//, '');
   return `${SUPABASE_URL}/storage/v1/object/public/posts/${key}`;
 }
+
+/**
+ * True when a post should render as in-feed video (not a plain photo).
+ * Prefer playable URL / JSON payload over a wrong media_type=image stamp —
+ * mistagged thin cards were painting Home as a photo wall.
+ */
+export function postLooksLikeVideo(post: {
+  media_type?: string | null;
+  media_url?: string | Record<string, unknown> | null;
+  thumb_url?: string | null;
+} | null | undefined): boolean {
+  if (!post) return false;
+  const t = String(post.media_type || '').toLowerCase();
+  if (t === 'video' || t === 'reel' || t === 'spark' || t === 'long_form' || t === 'hub') {
+    return true;
+  }
+
+  const playable = resolveMediaUrl(post.media_url || '').toLowerCase();
+  if (playable && /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(playable)) return true;
+
+  const raw =
+    typeof post.media_url === 'object' && post.media_url
+      ? JSON.stringify(post.media_url).toLowerCase()
+      : String(post.media_url || '').toLowerCase();
+  if (raw && raw !== '[object object]') {
+    if (
+      raw.includes('"kind":"spark"') ||
+      raw.includes('"kind":"longform"') ||
+      raw.includes('"reel":true') ||
+      raw.includes('"types":["video"]') ||
+      raw.includes('/shortform/') ||
+      raw.includes('/longform/') ||
+      raw.includes('shortform/') ||
+      raw.includes('longform/') ||
+      /\.mp4|\.webm|\.mov|\.m4v/i.test(raw)
+    ) {
+      return true;
+    }
+  }
+
+  if (t === 'story' || t === 'moment') {
+    return /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(playable);
+  }
+
+  return false;
+}

@@ -37,7 +37,11 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
 import { HubsCatalogService } from '../hubs/hubs-catalog.service';
 import type { CountryPost, ExternalNewsItem } from '../core/models/post.model';
 import { displayText, isAdultPost } from '../core/utils/content-sanitize';
-import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util';
+import {
+  postLooksLikeVideo,
+  resolveAvatarUrl,
+  resolveMediaUrl,
+} from '../core/utils/media-url.util';
 
 @Component({
   selector: 'app-feed-page',
@@ -79,6 +83,11 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
             <span class="feed-rank-title">For you</span>
             <span class="feed-rank-meta" *ngIf="feedModelVersion">{{ feedModelVersion }}</span>
             <span class="feed-rank-meta" *ngIf="feedMixLabel">{{ feedMixLabel }}</span>
+          </div>
+
+          <!-- Temporary Home media diagnostic — remove once video wall is confirmed. -->
+          <div class="feed-media-diag" *ngIf="posts.length" aria-live="polite">
+            Media: {{ feedVideoCount }} video · {{ feedPhotoCount }} photo · DOM check in console
           </div>
 
           <!-- iOS FeedView: Sparks for you horizontal strip -->
@@ -357,6 +366,17 @@ import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util'
       }
       .composer-action:hover {
         background: rgba(44, 40, 37, 0.06);
+      }
+      .feed-media-diag {
+        margin: 0 0 10px;
+        padding: 8px 12px;
+        border-radius: 10px;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+        color: #1c1917;
+        background: #fef3c7;
+        border: 1px solid #f59e0b;
       }
       .feed-rank-bar {
         display: flex;
@@ -924,6 +944,14 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     return this.isVideo(post);
   }
 
+  get feedVideoCount(): number {
+    return this.posts.reduce((n, p) => n + (this.isVideo(p) ? 1 : 0), 0);
+  }
+
+  get feedPhotoCount(): number {
+    return this.posts.reduce((n, p) => n + (this.isImage(p) ? 1 : 0), 0);
+  }
+
   /**
    * Mount a real <video> for Home video cards.
    * Poster-only / playGate-false made the whole feed look like a photo grid
@@ -1186,35 +1214,17 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   }
 
   isImage(post: CountryPost): boolean {
+    if (this.isVideo(post)) return false;
     const t = String(post.media_type || '').toLowerCase();
     if (t === 'story' || t === 'moment') {
       const url = this.mediaUrl(post).toLowerCase();
       return !/\.(mp4|webm|mov|m4v)(\?|#|$)/.test(url);
     }
-    return t === 'image' || t === 'photo' || (!!post.media_url && !this.isVideo(post));
+    return t === 'image' || t === 'photo' || !!post.media_url;
   }
 
   isVideo(post: CountryPost): boolean {
-    const t = String(post.media_type || '').toLowerCase();
-    if (t === 'image' || t === 'photo' || t === 'gif' || t === 'picture' || t === 'text') {
-      return false;
-    }
-    if (t === 'video' || t === 'reel' || t === 'spark' || t === 'long_form' || t === 'hub') {
-      return true;
-    }
-    if (t === 'story' || t === 'moment') {
-      const url = resolveMediaUrl(post.media_url || '').toLowerCase();
-      return /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(url);
-    }
-    const playable = resolveMediaUrl(post.media_url || '').toLowerCase();
-    if (playable && /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(playable)) return true;
-    const raw = String(post.media_url || '').toLowerCase();
-    return (
-      raw.includes('"kind":"spark"') ||
-      raw.includes('"reel":true') ||
-      raw.includes('/shortform/') ||
-      raw.includes('/longform/')
-    );
+    return postLooksLikeVideo(post);
   }
 
   mediaUrl(post: CountryPost): string {

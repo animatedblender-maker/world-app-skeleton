@@ -20,7 +20,11 @@ import type { CountryPost } from '../core/models/post.model';
 import { AuthService } from '../core/services/auth.service';
 import { Frame0PosterService } from '../core/services/frame0-poster.service';
 import { PostsService } from '../core/services/posts.service';
-import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util';
+import {
+  postLooksLikeVideo,
+  resolveAvatarUrl,
+  resolveMediaUrl,
+} from '../core/utils/media-url.util';
 import {
   displayText,
   formatInlineBold,
@@ -1007,34 +1011,7 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   get isVideo(): boolean {
-    const t = String(this.post.media_type || '').toLowerCase();
-    // Explicit image types must never take the tall video frame
-    if (t === 'image' || t === 'photo' || t === 'gif' || t === 'picture') return false;
-    if (t === 'video' || t === 'reel' || t === 'spark' || t === 'long_form' || t === 'hub') {
-      return true;
-    }
-    // Prefer media_url (may be JSON with .mp4) — never classify via expired thumb webp.
-    const playable = resolveMediaUrl(this.post.media_url || '').toLowerCase();
-    if (playable) {
-      if (/\.(jpe?g|png|gif|webp|avif|heic|bmp)(\?|#|$)/i.test(playable)) return false;
-      if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(playable)) return true;
-    }
-    const raw =
-      typeof this.post.media_url === 'object' && this.post.media_url
-        ? JSON.stringify(this.post.media_url).toLowerCase()
-        : String(this.post.media_url || '').toLowerCase();
-    if (raw === '[object object]') return false;
-    if (
-      raw.includes('"kind":"spark"') ||
-      raw.includes('"reel":true') ||
-      raw.includes('"types":["video"]') ||
-      raw.includes('/shortform/') ||
-      raw.includes('/longform/') ||
-      raw.includes('.mp4')
-    ) {
-      return true;
-    }
-    return false;
+    return postLooksLikeVideo(this.post);
   }
 
   /** iOS FacebookMediaLayout.reelAspect / isReel */
@@ -1083,11 +1060,19 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
     // Video cards must never fall back to thumb webp — that mounts an <video src=image>
     // and the feed looks like a photo grid.
     const fromMedia = resolveMediaUrl(this.post.media_url || '');
-    if (fromMedia) return fromMedia;
-    const t = String(this.post.media_type || '').toLowerCase();
-    if (t === 'video' || t === 'reel' || t === 'spark' || t === 'long_form' || t === 'hub') {
-      return '';
+    if (fromMedia) {
+      // If media_url resolved to a still but the payload is video, prefer empty
+      // so posterFloor shows until freshen lands a playable URL.
+      if (
+        this.isVideo &&
+        /\.(jpe?g|png|gif|webp|avif|heic|bmp)(\?|#|$)/i.test(fromMedia) &&
+        !/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(fromMedia)
+      ) {
+        return '';
+      }
+      return fromMedia;
     }
+    if (this.isVideo) return '';
     return resolveMediaUrl(this.post.thumb_url || '');
   }
 

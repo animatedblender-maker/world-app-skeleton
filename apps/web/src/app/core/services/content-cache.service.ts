@@ -53,7 +53,7 @@ export class ContentCacheService {
     };
     this.memory.set('homeFeed', blob);
     try {
-      sessionStorage.setItem('matterya.cache.homeFeed.v4', JSON.stringify(blob));
+      sessionStorage.setItem('matterya.cache.homeFeed.v5', JSON.stringify(blob));
     } catch {
       // quota / private
     }
@@ -70,6 +70,7 @@ export class ContentCacheService {
       this.memory.delete(key);
       try {
         if (key === 'homeFeed') {
+          sessionStorage.removeItem('matterya.cache.homeFeed.v5');
           sessionStorage.removeItem('matterya.cache.homeFeed.v4');
           sessionStorage.removeItem('matterya.cache.homeFeed.v3');
           sessionStorage.removeItem('matterya.cache.homeFeed.v2');
@@ -148,10 +149,10 @@ export class ContentCacheService {
   private readFeed(key: ContentCacheKey): FeedCacheBlob | null {
     const mem = this.memory.get(key);
     if (mem?.posts?.length) return mem;
-    // v4: always-mount Home videos; drop sticky poster-only caches from v3.
+    // v5: force-video classification; drop sticky photo-wall caches from v4.
     const storageKey =
       key === 'homeFeed'
-        ? 'matterya.cache.homeFeed.v4'
+        ? 'matterya.cache.homeFeed.v5'
         : key === 'masqueradeFeed'
           ? 'matterya.cache.masqueradeFeed.v1'
           : null;
