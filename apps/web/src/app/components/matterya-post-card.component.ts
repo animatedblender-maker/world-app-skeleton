@@ -140,10 +140,10 @@ import { VideoPlayerComponent } from './video-player.component';
             [adPlacement]="null"
             [adCountryCode]="post.country_code || null"
             [adPostId]="post.id"
-            [showsControls]="!isReel"
-            [allowsFullscreen]="!isReel"
+            [showsControls]="false"
+            [allowsFullscreen]="true"
             [showMute]="true"
-            [preload]="playGate ? 'auto' : 'metadata'"
+            [preload]="'auto'"
             centerOverlayMode="always"
             (videoTap)="onVideoTap()"
           ></app-video-player>

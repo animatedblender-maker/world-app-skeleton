@@ -1376,8 +1376,10 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
         }
         return;
       }
-      // Session release: do not stampede autoplay. Feed playGate / Sparks claim reclaim.
-      return;
+      // Session released — resume if this player is still in view.
+      if (!this.isInView || this.userPaused) return;
+      if (!video.paused && !video.ended) return;
+      this.requestAutoplay(video);
     };
     window.addEventListener('video-player-mute', this.muteHandler);
     window.addEventListener('video-player-ad-focus', this.adFocusHandler);
