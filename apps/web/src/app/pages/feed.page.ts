@@ -681,10 +681,10 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   /** Single feed focus winner — only this card mounts AV (iOS playGate). */
   focusPostId: string | null = null;
   /**
-   * iOS FeedVideoFocus.autoplayUnlocked — cold open stays silent ~100ms after first paint
-   * so splash/bootstrap cards are not audible before the surface settles.
+   * Web: start unlocked. Waiting on unlock left Home as a poster/photo wall when
+   * refresh reset this flag and paint raced ahead of scheduleAutoplayUnlock.
    */
-  autoplayUnlocked = false;
+  autoplayUnlocked = true;
   readonly copy = MatteryaCopy;
 
   /** iOS FeedVideoFocus thresholds — play ~12%, keep ~8%, steal epsilon. */
@@ -1694,7 +1694,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       } else if (feed.length) {
         this.posts = this.weaveHomeMix(feed);
         this.focusPostId = null;
-        this.autoplayUnlocked = false;
+        // Keep autoplayUnlocked — flipping false here raced paint and left a photo wall.
         this.ratios.clear();
         this.stickyRatios.clear();
         this.zeroStreak.clear();

@@ -130,25 +130,23 @@ import { VideoPlayerComponent } from './video-player.component';
             <span class="hubs-label">Hubs</span>
           </button>
 
-          <!-- Butter-smooth: poster floor until this card is the feed focus winner. -->
-          <ng-container *ngIf="playGate; else posterFloor">
-            <app-video-player
-              *ngIf="mediaSrc"
-              class="feed-media-player"
-              [class.reel-player]="isReel"
-              [src]="mediaSrc"
-              [poster]="poster"
-              [adPlacement]="null"
-              [adCountryCode]="post.country_code || null"
-              [adPostId]="post.id"
-              [showsControls]="!isReel"
-              [allowsFullscreen]="!isReel"
-              [showMute]="true"
-              [preload]="'metadata'"
-              centerOverlayMode="always"
-              (videoTap)="onVideoTap()"
-            ></app-video-player>
-          </ng-container>
+          <!-- Always mount <video> for video cards — playGate-only posters looked like a photo grid. -->
+          <app-video-player
+            *ngIf="mediaSrc; else posterFloor"
+            class="feed-media-player"
+            [class.reel-player]="isReel"
+            [src]="mediaSrc"
+            [poster]="poster"
+            [adPlacement]="null"
+            [adCountryCode]="post.country_code || null"
+            [adPostId]="post.id"
+            [showsControls]="!isReel"
+            [allowsFullscreen]="!isReel"
+            [showMute]="true"
+            [preload]="playGate ? 'auto' : 'metadata'"
+            centerOverlayMode="always"
+            (videoTap)="onVideoTap()"
+          ></app-video-player>
           <ng-template #posterFloor>
             <button type="button" class="poster-floor" (click)="onPosterTap()" aria-label="Play">
               <img *ngIf="poster" class="poster-img" [src]="poster" alt="" loading="lazy" decoding="async" />
