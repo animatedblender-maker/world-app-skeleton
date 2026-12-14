@@ -679,6 +679,8 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   private feedSession: string | null = null;
   /** Rotates New on Hubs /v1/hubs/for-you mix each Home visit. */
   private hubsRailSession: string | null = null;
+  /** Rotates Home Sparks strip /v1/sparks — separate from Sparks player session (iOS). */
+  private sparksRailSession: string | null = null;
   /** True while Home is paging /v1/feed (or sparks fallback with a usable cursor). */
   private usingThinFeed = false;
   private endlessObserver: IntersectionObserver | null = null;
@@ -739,6 +741,14 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
 
   async ngOnInit(): Promise<void> {
     void this.remoteConfig.refreshIfNeeded();
+    // Share Sparks viewed ledger with the player (iOS endless unwatched).
+    try {
+      for (const id of this.contentCache.getViewedIds('matterya.sparks.viewed.v1')) {
+        this.viewedVideoIds.add(id);
+      }
+    } catch {
+      // ignore
+    }
     // Drop a stuck Sparks/Hubs claim so Home can mount playGate (poster-only feed).
     if (this.mediaSession.sparksOwns) this.mediaSession.releaseSparks();
     if (this.mediaSession.hubsOwns && !this.hubsPlayback.isActive) {
@@ -1588,6 +1598,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         this.usingThinFeed = false;
         this.feedSession = newIdempotencyKey();
         this.hubsRailSession = null;
+        this.sparksRailSession = null;
       } else if (!hadCachedPaint) {
         this.feedCursor = null;
         this.feedSurface = null;
@@ -1805,16 +1816,21 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   private async refreshSparksRail(network: boolean): Promise<void> {
     try {
       const prevIds = this.readRailExclude('matterya.sparksRail.shown.v1');
+      const viewed = [...this.viewedVideoIds];
       let pool: CountryPost[] = [];
       if (network) {
+        // Fresh Home visit → new MIND session so strip ≠ sticky Sparks-player pool.
+        if (!this.sparksRailSession) this.sparksRailSession = newIdempotencyKey();
         const page = await this.withTimeout(
           this.surface.fetchSparks(24, null, null, {
-            excludeIds: [...prevIds, ...this.sparksRail.map((p) => p.id)],
+            session: this.sparksRailSession,
+            excludeIds: [...prevIds, ...viewed, ...this.sparksRail.map((p) => p.id)],
             idempotencyKey: newIdempotencyKey(),
           }),
           5000,
           'sparksRail'
         ).catch(() => null);
+        if (page?.session) this.sparksRailSession = page.session;
         pool = (page?.items || []).filter(
           (p) => !!p?.id && this.postsService.isSpark(p) && !isAdultPost(p)
         );
@@ -1826,9 +1842,9 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
           (p) => this.postsService.isSpark(p) && !isAdultPost(p)
         );
       }
-      // Prefer unwatched, then shuffle so each visit is not the same sticky order.
-      const ranked = this.shuffleInPlace(this.preferUnwatched(pool));
-      const seen = new Set<string>(prevIds);
+      // iOS: preserve MIND order; demote viewed — never reshuffle the ranked spine.
+      const ranked = this.preferUnwatched(pool);
+      const seen = new Set<string>([...prevIds, ...viewed]);
       const merged: CountryPost[] = [];
       for (const p of ranked) {
         if (!p?.id || seen.has(p.id)) continue;
@@ -1836,7 +1852,6 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         merged.push(p);
         if (merged.length >= 12) break;
       }
-      // If exclude emptied the pool, fall back to ranked without prev exclude.
       if (!merged.length) {
         for (const p of ranked) {
           if (!p?.id || merged.some((x) => x.id === p.id)) continue;
@@ -1859,31 +1874,38 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     }
   }
 
+  /** True for Hubs long-form shelf cards (iOS isHubFeedCardVideo / LongForm). */
+  private isHubsShelfVideo(post: CountryPost): boolean {
+    if (!post?.id || isAdultPost(post) || this.postsService.isSpark(post)) return false;
+    if (this.catalog.isLongForm(post)) return true;
+    const blob = `${post.media_url || ''} ${post.thumb_url || ''}`.toLowerCase();
+    if (blob.includes('/longform/') || blob.includes('"kind":"longform"')) return true;
+    return this.isHubPost(post) && this.isVideo(post);
+  }
+
   /** New on Matterya Hubs — /v1/hubs/for-you with a fresh session every visit. */
   private async loadNewOnHubs(forceRotate: boolean): Promise<void> {
     try {
       const prevIds = this.readRailExclude('matterya.newOnHubs.shown.v1');
-      const session = forceRotate || !this.hubsRailSession
-        ? newIdempotencyKey()
-        : this.hubsRailSession;
+      const session =
+        forceRotate || !this.hubsRailSession ? newIdempotencyKey() : this.hubsRailSession;
       this.hubsRailSession = session;
       const page = await this.withTimeout(
         this.surface.fetchHubsForYou(24, null, { session }),
         6000,
         'newOnHubs'
       ).catch(() => null);
-      let pool = (page?.items || []).filter(
-        (p) => !!p?.id && this.catalog.isLongForm(p) && !isAdultPost(p)
-      );
+      let pool = (page?.items || []).filter((p) => this.isHubsShelfVideo(p));
       if (page?.session) this.hubsRailSession = page.session;
       if (!pool.length) {
         const catalog = await this.catalog.loadCatalog({
           forceRefresh: forceRotate,
           viewerCountry: this.homeCountry,
         });
-        pool = catalog.filter((p) => this.catalog.isLongForm(p) && !isAdultPost(p));
+        pool = catalog.filter((p) => this.isHubsShelfVideo(p));
       }
-      const ranked = this.shuffleInPlace(pool.slice());
+      // Preserve MIND hubs_for_you order (iOS) — demote recently shown only.
+      const ranked = pool.slice();
       const seen = new Set<string>(prevIds);
       const out: CountryPost[] = [];
       for (const p of ranked) {

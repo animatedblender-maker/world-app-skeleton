@@ -1169,6 +1169,8 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
   private muteListener?: (event: Event) => void;
   private visibilityListener?: () => void;
   private sparksCursor: string | null = null;
+  /** Distinct from Home Sparks strip session — iOS GlobalSparksViewer MIND session. */
+  private sparksPlayerSession: string | null = null;
   private loadingMore = false;
   private resolvedSrc = new Map<string, string>();
   private recoveringIds = new Set<string>();
@@ -1860,20 +1862,27 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     try {
       // iOS ReelsVerticalFeed: thin /v1/sparks is the spine — never GraphQL country/discover
       // on cold open (those diluted MIND and stampeded -1001).
+      // Player uses its own MIND session so the pool ≠ Home Sparks strip.
+      this.sparksPlayerSession = this.sparksPlayerSession || `sp-${Date.now().toString(36)}`;
       const thin = await this.withTimeout(
-        this.surface.fetchSparks(24),
+        this.surface.fetchSparks(24, null, null, {
+          session: this.sparksPlayerSession,
+          excludeIds: [...this.viewedPostIds],
+        }),
         7000,
         'thinSparks'
       ).catch(() => null);
 
       let pool: CountryPost[] = thin?.items || [];
       this.sparksCursor = thin?.nextCursor ?? null;
+      if (thin?.session) this.sparksPlayerSession = thin.session;
 
       // Page another /v1/sparks leaf when the first page is thin — still MIND, no GraphQL.
       if (pool.length < 12 && this.sparksCursor) {
         const more = await this.withTimeout(
           this.surface.fetchSparks(24, this.sparksCursor, null, {
-            excludeIds: pool.map((p) => p.id),
+            session: this.sparksPlayerSession,
+            excludeIds: [...pool.map((p) => p.id), ...this.viewedPostIds],
           }),
           7000,
           'thinSparks2'
@@ -1881,6 +1890,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         if (more?.items?.length) {
           pool = this.mergeUnique(pool, more.items);
           this.sparksCursor = more.nextCursor ?? this.sparksCursor;
+          if (more.session) this.sparksPlayerSession = more.session;
         }
       }
 
@@ -1955,8 +1965,12 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     try {
       // Exclude only what's already on the deck — do not starve the API with the
       // entire lifetime viewed set (that made Sparks look "limited").
-      const excludeIds = this.videoPosts.map((p) => p.id);
+      const excludeIds = [
+        ...this.videoPosts.map((p) => p.id),
+        ...this.viewedPostIds,
+      ];
       const page = await this.surface.fetchSparks(24, this.sparksCursor, null, {
+        session: this.sparksPlayerSession,
         excludeIds,
       });
       if (!page?.items?.length) {

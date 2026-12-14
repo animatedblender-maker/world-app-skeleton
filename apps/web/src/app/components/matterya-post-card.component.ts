@@ -149,6 +149,7 @@ import { VideoPlayerComponent } from './video-player.component';
             [showMute]="true"
             [preload]="'auto'"
             centerOverlayMode="never"
+            [tapBehavior]="isReel || isLongFormHub ? 'emit' : 'toggle'"
             (videoTap)="onVideoTap()"
           ></app-video-player>
           <ng-template #posterFloor>
@@ -513,26 +514,22 @@ import { VideoPlayerComponent } from './video-player.component';
         object-position: center center !important;
         cursor: pointer;
       }
-      /* Facebook in-feed horizontal video = 16:9 of post width */
+      /* iOS hubFeedVideoHeight — LongForm / Hubs in-feed = 16:9 of post width */
       .media.video {
         width: 100%;
         aspect-ratio: 16 / 9;
         height: auto;
         max-height: min(520px, 68vh);
       }
-      /* iOS SparkFeedCard / FacebookMediaLayout.sparkFeedCardHeight — full-width tall stage */
+      /* iOS sparkFeedCardHeight — ShortForm / TikTok Sparks = full-width tall stage */
       .media.reel {
         width: 100%;
         margin-left: 0;
         margin-right: 0;
-        aspect-ratio: unset;
-        height: clamp(
-          min(52dvh, 520px),
-          min(calc(100cqw * 16 / 9), min(70dvh, 680px)),
-          min(70dvh, 680px)
-        );
+        aspect-ratio: 9 / 16;
+        height: auto;
         max-height: min(70dvh, 680px);
-        min-height: min(52dvh, 520px);
+        min-height: min(52dvh, 420px);
       }
       .poster-floor {
         position: absolute;
@@ -589,12 +586,21 @@ import { VideoPlayerComponent } from './video-player.component';
         height: 100% !important;
         max-height: none !important;
       }
-      :host ::ng-deep .media.video video,
+      /* iOS SparksStageLayout: fill portrait without letterbox; landscape contain (no hard crop). */
+      :host ::ng-deep .media.video video {
+        width: 100% !important;
+        height: 100% !important;
+        max-height: none !important;
+        object-fit: contain !important;
+        object-position: center center !important;
+        background: #000 !important;
+      }
+      /* Tall 9:16 stage + contain — matches iOS spark card height without hard crop. */
       :host ::ng-deep .media.reel video {
         width: 100% !important;
         height: 100% !important;
         max-height: none !important;
-        object-fit: cover !important;
+        object-fit: contain !important;
         object-position: center center !important;
         background: #000 !important;
       }

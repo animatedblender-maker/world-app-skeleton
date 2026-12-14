@@ -86,13 +86,19 @@ export class SurfacePageService {
     limit = 20,
     cursor?: string | null,
     slug?: string | null,
-    opts?: { excludeIds?: string[]; idempotencyKey?: string | null }
+    opts?: {
+      excludeIds?: string[];
+      idempotencyKey?: string | null;
+      /** iOS MIND session — rotate per Home visit / Sparks open so pools differ. */
+      session?: string | null;
+    }
   ): Promise<SurfacePage | null> {
     const q: Record<string, string> = {
       limit: String(Math.min(Math.max(limit, 1), 40)),
     };
     if (cursor) q['cursor'] = cursor;
     if (slug) q['slug'] = slug;
+    if (opts?.session) q['session'] = opts.session;
     if (opts?.idempotencyKey) q['idempotencyKey'] = opts.idempotencyKey;
     if (opts?.excludeIds?.length) {
       const compact = compactExcludeIds(opts.excludeIds);
@@ -213,15 +219,25 @@ export class SurfacePageService {
     const authorId = String(row?.author_id || 'unknown');
     const created = String(row?.created_at || new Date().toISOString());
     let externalRefType = row?.external_ref_type ?? null;
-    // iOS mapThinCard: stamp long-form / hub_* cards as hub when missing.
+    // iOS mapThinCard: stamp LongForm / hub_* cards as hub when missing.
     if (!externalRefType) {
       const mediaType = String(row?.media_type || '').toLowerCase();
-      const looksHub =
-        id.startsWith('hub_') ||
-        mediaType === 'video' ||
+      const mediaBlob = typeof row?.media_url === 'string'
+        ? row.media_url
+        : row?.media_url
+          ? JSON.stringify(row.media_url)
+          : '';
+      const looksLongForm =
+        /\/longform\//i.test(mediaBlob) ||
+        /"kind"\s*:\s*"longform"/i.test(mediaBlob) ||
         mediaType === 'long_form' ||
         mediaType === 'hub';
-      if (looksHub && (id.startsWith('hub_') || row?.hub_slug || row?.parent_hub_slug)) {
+      if (
+        looksLongForm ||
+        id.startsWith('hub_') ||
+        row?.hub_slug ||
+        row?.parent_hub_slug
+      ) {
         externalRefType = 'hub';
       }
     }
