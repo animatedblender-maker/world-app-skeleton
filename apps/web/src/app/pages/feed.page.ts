@@ -925,18 +925,18 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   }
 
   /**
-   * Mount a real <video> — not a static poster that looks like an image post.
-   * Focus winner always; any card with visible ratio; cold open mounts the first
-   * two videos so Home is never a photo wall when IntersectionObserver is quiet.
+   * Mount a real <video> for Home video cards.
+   * Poster-only / playGate-false made the whole feed look like a photo grid
+   * (plain thumbs, no play chrome). Mount every video while Home owns the tab;
+   * hubs mini still keeps a single focus winner.
    */
   shouldMountVideo(post: CountryPost): boolean {
     if (!this.autoplayUnlocked || !this.isVideoPost(post)) return false;
-    if (this.focusPostId === post.id) return true;
-    const ratio =
-      this.ratios.get(post.id) ?? this.stickyRatios.get(post.id) ?? 0;
-    if (ratio >= 0.05) return true;
-    const head = this.posts.filter((p) => this.isVideoPost(p)).slice(0, 2);
-    return head.some((p) => p.id === post.id);
+    if (this.hubsPlayback.isActive) {
+      return this.focusPostId === post.id;
+    }
+    // Home: always mount AV for video posts — never leave a poster/image wall.
+    return true;
   }
 
   onRequestPlay(post: CountryPost): void {

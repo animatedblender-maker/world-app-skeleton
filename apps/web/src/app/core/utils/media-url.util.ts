@@ -70,9 +70,24 @@ export function resolveAvatarUrl(
 }
 
 /** Resolve post/media URLs that may be bare storage keys or JSON payloads. */
-export function resolveMediaUrl(url: string | null | undefined): string {
+export function resolveMediaUrl(url: string | Record<string, unknown> | null | undefined): string {
+  // Thin/API rows sometimes deserialize media_url as an object — never String(obj).
+  if (url && typeof url === 'object') {
+    const parsed = url as Record<string, unknown>;
+    if (Array.isArray(parsed['urls'])) {
+      return resolveMediaUrl(String((parsed['urls'] as unknown[])[0] || ''));
+    }
+    if (parsed['url'] != null) return resolveMediaUrl(String(parsed['url']));
+    try {
+      return resolveMediaUrl(JSON.stringify(url));
+    } catch {
+      return '';
+    }
+  }
+
   let raw = String(url || '').trim();
   if (!raw) return '';
+  if (raw === '[object Object]') return '';
 
   if (raw.startsWith('{') || raw.startsWith('[')) {
     try {

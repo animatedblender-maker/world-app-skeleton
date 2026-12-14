@@ -225,12 +225,34 @@ export class SurfacePageService {
         externalRefType = 'hub';
       }
     }
+    // Keep media_url as a string — object payloads break resolveMediaUrl / isVideo
+    // and Home paints thumbs as plain photos.
+    let mediaUrl: string | null = row?.media_url ?? null;
+    if (mediaUrl && typeof mediaUrl === 'object') {
+      try {
+        mediaUrl = JSON.stringify(mediaUrl);
+      } catch {
+        mediaUrl = null;
+      }
+    } else if (mediaUrl != null) {
+      mediaUrl = String(mediaUrl);
+    }
+    let mediaType = String(row?.media_type ?? 'none');
+    if (
+      (!mediaType || mediaType === 'none') &&
+      typeof mediaUrl === 'string' &&
+      (/\.mp4|\.webm|\.mov|"types"\s*:\s*\[\s*"video"/i.test(mediaUrl) ||
+        /"kind"\s*:\s*"spark"/i.test(mediaUrl) ||
+        /"reel"\s*:\s*true/i.test(mediaUrl))
+    ) {
+      mediaType = 'video';
+    }
     return {
       id,
       title: row?.title ?? null,
       body: row?.body ?? '',
-      media_type: row?.media_type ?? 'none',
-      media_url: row?.media_url ?? null,
+      media_type: mediaType,
+      media_url: mediaUrl,
       thumb_url: row?.thumb_url ?? null,
       media_caption: null,
       shared_post_id: row?.shared_post_id ?? row?.origin_sid ?? null,

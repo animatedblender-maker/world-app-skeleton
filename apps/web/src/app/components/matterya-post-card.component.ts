@@ -1021,8 +1021,19 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
       if (/\.(jpe?g|png|gif|webp|avif|heic|bmp)(\?|#|$)/i.test(playable)) return false;
       if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(playable)) return true;
     }
-    const raw = String(this.post.media_url || '').toLowerCase();
-    if (raw.includes('"kind":"spark"') || raw.includes('"reel":true') || raw.includes('/shortform/') || raw.includes('/longform/')) {
+    const raw =
+      typeof this.post.media_url === 'object' && this.post.media_url
+        ? JSON.stringify(this.post.media_url).toLowerCase()
+        : String(this.post.media_url || '').toLowerCase();
+    if (raw === '[object object]') return false;
+    if (
+      raw.includes('"kind":"spark"') ||
+      raw.includes('"reel":true') ||
+      raw.includes('"types":["video"]') ||
+      raw.includes('/shortform/') ||
+      raw.includes('/longform/') ||
+      raw.includes('.mp4')
+    ) {
       return true;
     }
     return false;
