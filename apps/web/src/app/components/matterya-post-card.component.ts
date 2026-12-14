@@ -148,17 +148,12 @@ import { VideoPlayerComponent } from './video-player.component';
             [allowsFullscreen]="true"
             [showMute]="true"
             [preload]="'auto'"
-            centerOverlayMode="always"
+            centerOverlayMode="never"
             (videoTap)="onVideoTap()"
           ></app-video-player>
           <ng-template #posterFloor>
             <button type="button" class="poster-floor" (click)="onPosterTap()" aria-label="Play">
               <img *ngIf="poster" class="poster-img" [src]="poster" alt="" loading="lazy" decoding="async" />
-              <span class="poster-play" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="28" height="28">
-                  <path fill="currentColor" d="M8 5.5v13l11-6.5L8 5.5z" />
-                </svg>
-              </span>
             </button>
           </ng-template>
         </ng-container>

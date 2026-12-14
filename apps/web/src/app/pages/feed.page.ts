@@ -85,10 +85,6 @@ import {
             <span class="feed-rank-meta" *ngIf="feedMixLabel">{{ feedMixLabel }}</span>
           </div>
 
-          <!-- Temporary Home media diagnostic — remove once video wall is confirmed. -->
-          <div class="feed-media-diag" *ngIf="posts.length" aria-live="polite">
-            Media: {{ feedVideoCount }} video · {{ feedPhotoCount }} photo · DOM check in console
-          </div>
 
           <!-- iOS FeedView: Sparks for you horizontal strip -->
           <app-sparks-strip
@@ -366,17 +362,6 @@ import {
       }
       .composer-action:hover {
         background: rgba(44, 40, 37, 0.06);
-      }
-      .feed-media-diag {
-        margin: 0 0 10px;
-        padding: 8px 12px;
-        border-radius: 10px;
-        font-size: 12px;
-        font-weight: 600;
-        letter-spacing: 0.01em;
-        color: #1c1917;
-        background: #fef3c7;
-        border: 1px solid #f59e0b;
       }
       .feed-rank-bar {
         display: flex;
@@ -942,14 +927,6 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
 
   isVideoPost(post: CountryPost): boolean {
     return this.isVideo(post);
-  }
-
-  get feedVideoCount(): number {
-    return this.posts.reduce((n, p) => n + (this.isVideo(p) ? 1 : 0), 0);
-  }
-
-  get feedPhotoCount(): number {
-    return this.posts.reduce((n, p) => n + (this.isImage(p) ? 1 : 0), 0);
   }
 
   /**

@@ -689,7 +689,7 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   /** iOS/Android Matterya chrome: matte play, scrubber, mute, fullscreen. */
   @Input() showsControls = false;
   @Input() allowsFullscreen = false;
-  @Input() centerOverlayMode: 'always' | 'on-click' = 'on-click';
+  @Input() centerOverlayMode: 'always' | 'on-click' | 'never' = 'on-click';
   @Input() tapBehavior: 'toggle' | 'emit' | 'none' = 'toggle';
   /**
    * When true (default), pause while scrolled out of view — Feed playGate behavior.
@@ -952,6 +952,7 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
 
   get showCenterOverlay(): boolean {
     if (this.isAdMode || this.showsControls) return false;
+    if (this.centerOverlayMode === 'never') return false;
     if (this.centerOverlayMode === 'on-click') {
       return this.centerOverlayVisible;
     }
