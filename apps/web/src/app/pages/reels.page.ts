@@ -527,7 +527,9 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         inset: 0;
         width: 100%;
         height: 100%;
-        object-fit: cover;
+        /* Match Sparks film: contain, not cover (was zoomed/cropped). */
+        object-fit: contain;
+        object-position: center center;
         background: #000;
         pointer-events: none;
       }

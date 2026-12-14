@@ -225,10 +225,12 @@ import { AdsService, type AdSlotModel } from '../core/services/ads.service';
         bottom: 16px;
         right: 16px;
       }
+      /* Sparks: aspect-fit — cover was zooming every clip (heads/sides cut off). */
       :host(.reel-player) video {
         height: 100%;
         max-height: none;
-        object-fit: cover;
+        object-fit: contain;
+        object-position: center center;
       }
       :host(.reel-player) .center-play {
         width: 96px;
