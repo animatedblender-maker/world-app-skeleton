@@ -41,6 +41,7 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
               [preload]="'auto'"
               [showMute]="true"
               [showsControls]="true"
+              [tapToRevealControls]="true"
               [allowsFullscreen]="true"
               [pauseWhenOutOfView]="false"
               centerOverlayMode="on-click"

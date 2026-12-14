@@ -165,6 +165,7 @@ import {
               (changed)="onPostChanged($event)"
               (requestPlay)="onRequestPlay($event)"
               (openSpark)="openSpark($event)"
+              (clipViewed)="onClipViewed($event)"
             ></app-matterya-post-card>
           </div>
 
@@ -715,6 +716,9 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   private visibilityListener?: () => void;
   /** Session-viewed video ids — never silently reshuffle these to the front. */
   private viewedVideoIds = new Set<string>();
+  private static readonly HOME_VIEWED_KEY = 'matterya.home.viewed.v1';
+  private static readonly HOME_LAST_HEAD_KEY = 'matterya.home.lastHead.v1';
+  private brandTapHandler?: () => void;
   /** True when returning from Sparks — soft-merge + restore focus, no skeleton flash. */
   private returningFromSparks = false;
   private pendingRestoreFocusId: string | null = null;
@@ -741,14 +745,19 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
 
   async ngOnInit(): Promise<void> {
     void this.remoteConfig.refreshIfNeeded();
-    // Share Sparks viewed ledger with the player (iOS endless unwatched).
+    // Share Sparks + Home viewed ledgers (iOS FILO / endless unwatched).
     try {
       for (const id of this.contentCache.getViewedIds('matterya.sparks.viewed.v1')) {
+        this.viewedVideoIds.add(id);
+      }
+      for (const id of this.contentCache.getViewedIds(FeedPageComponent.HOME_VIEWED_KEY)) {
         this.viewedVideoIds.add(id);
       }
     } catch {
       // ignore
     }
+    this.brandTapHandler = () => this.onHomeBrandTap();
+    window.addEventListener('matterya:home-brand-tap', this.brandTapHandler);
     // Drop a stuck Sparks/Hubs claim so Home can mount playGate (poster-only feed).
     if (this.mediaSession.sparksOwns) this.mediaSession.releaseSparks();
     if (this.mediaSession.hubsOwns && !this.hubsPlayback.isActive) {
@@ -830,7 +839,115 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       document.body.removeEventListener('scroll', this.bodyScrollListener);
       this.bodyScrollListener = undefined;
     }
+    if (this.brandTapHandler) {
+      window.removeEventListener('matterya:home-brand-tap', this.brandTapHandler);
+      this.brandTapHandler = undefined;
+    }
+    this.rememberDisplayedHead();
     this.mediaSession.releaseFeed(this.focusPostId);
+  }
+
+  /**
+   * iOS noteClipWatched / FILO: watched video leaves the upcoming head
+   * (pinned on-screen stays), then we pull new content into the queue.
+   */
+  onClipViewed(post: CountryPost): void {
+    if (!post?.id || !this.isVideo(post)) return;
+    this.viewedVideoIds.add(post.id);
+    try {
+      this.contentCache.setViewedIds(FeedPageComponent.HOME_VIEWED_KEY, this.viewedVideoIds);
+    } catch {
+      // ignore
+    }
+    this.noteClipWatched(post.id);
+    const videoCount = this.posts.filter((p) => this.isVideo(p)).length;
+    if (videoCount < 12 && this.feedCursor) {
+      void this.loadMore();
+    } else if (videoCount < 12) {
+      void this.topUpFeedSparksAndHubsAfterPaint();
+    }
+  }
+
+  /** Matterya wordmark / Feed tab while already on Home — scroll top + FILO refresh. */
+  private onHomeBrandTap(): void {
+    try {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch {
+      // ignore
+    }
+    this.rememberDisplayedHead();
+    void this.refresh();
+  }
+
+  /** Drop watched clips from below the visible pin (iOS noteClipWatched). */
+  private noteClipWatched(postId: string): void {
+    if (!this.posts.length) return;
+    const pin = Math.min(3, Math.max(1, this.posts.findIndex((p) => p.id === this.focusPostId) + 1 || 2));
+    const head = this.posts.slice(0, pin);
+    const headIds = new Set(head.map((p) => p.id));
+    const rest: CountryPost[] = [];
+    for (const p of this.posts.slice(pin)) {
+      if (headIds.has(p.id)) continue;
+      if (this.viewedVideoIds.has(p.id) && this.isVideo(p)) continue;
+      headIds.add(p.id);
+      rest.push(p);
+    }
+    const next = [...head, ...rest];
+    if (next.length === this.posts.length && next.every((p, i) => p.id === this.posts[i]?.id)) {
+      return;
+    }
+    this.posts = next;
+    this.persistHomeCache();
+    this.paint();
+  }
+
+  /** iOS demoteRecentHead — last session's head goes to the tail; image cards hard-drop. */
+  private demoteRecentHead(posts: CountryPost[]): CountryPost[] {
+    const recent = this.readLastHeadIds();
+    if (!recent.size) return posts;
+    const fresh: CountryPost[] = [];
+    const stale: CountryPost[] = [];
+    for (const post of posts) {
+      if (recent.has(post.id)) {
+        if (this.isImage(post) && !this.isVideo(post)) continue;
+        stale.push(post);
+      } else {
+        fresh.push(post);
+      }
+    }
+    if (!fresh.length) return posts;
+    return [...fresh, ...stale];
+  }
+
+  private rememberDisplayedHead(): void {
+    try {
+      const ids = this.posts.slice(0, 24).map((p) => p.id).filter(Boolean);
+      if (!ids.length) return;
+      const prev = this.readLastHeadIds();
+      const merged: string[] = [];
+      const seen = new Set<string>();
+      for (const id of [...ids, ...prev]) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        merged.push(id);
+        if (merged.length >= 120) break;
+      }
+      sessionStorage.setItem(FeedPageComponent.HOME_LAST_HEAD_KEY, JSON.stringify(merged));
+    } catch {
+      // ignore
+    }
+  }
+
+  private readLastHeadIds(): Set<string> {
+    try {
+      const raw = sessionStorage.getItem(FeedPageComponent.HOME_LAST_HEAD_KEY);
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw) as unknown;
+      if (!Array.isArray(parsed)) return new Set();
+      return new Set(parsed.map((x) => String(x)).filter(Boolean));
+    } catch {
+      return new Set();
+    }
   }
 
   /** iOS FeedVideoFocus.unlockAutoplayAfterFirstPaint — immediate on web. */
@@ -1700,7 +1817,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         this.focusObserver?.disconnect();
         this.focusObserver = null;
       } else if (feed.length) {
-        this.posts = this.weaveHomeMix(feed);
+        this.posts = this.weaveHomeMix(this.demoteRecentHead(feed));
         this.focusPostId = null;
         // Keep autoplayUnlocked — flipping false here raced paint and left a photo wall.
         this.ratios.clear();
@@ -2249,6 +2366,8 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       for (const post of page.items || []) {
         if (!post?.id || seen.has(post.id)) continue;
         if (this.postsService.isMoment(post) || isAdultPost(post)) continue;
+        // FILO: watched videos stay out of the upcoming queue.
+        if (this.viewedVideoIds.has(post.id) && this.isVideo(post)) continue;
         seen.add(post.id);
         appended.push(post);
       }

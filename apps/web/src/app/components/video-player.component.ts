@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
 import {
   AfterViewInit,
+  ChangeDetectorRef,
   Component,
   ElementRef,
   EventEmitter,
@@ -90,10 +91,10 @@ import { AdsService, type AdSlotModel } from '../core/services/ads.service';
         aria-label="Play video"
         (click)="onVideoTap(videoEl, $event)"
       >
-        <svg *ngIf="!isPlaying" class="center-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <svg *ngIf="!isPlaying" class="center-icon play-glyph" viewBox="0 0 24 24" aria-hidden="true">
           <path d="M8 5v14l11-7z"></path>
         </svg>
-        <svg *ngIf="isPlaying" class="center-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <svg *ngIf="isPlaying" class="center-icon pause-glyph" viewBox="0 0 24 24" aria-hidden="true">
           <rect x="6" y="5" width="4" height="14" rx="1"></rect>
           <rect x="14" y="5" width="4" height="14" rx="1"></rect>
         </svg>
@@ -232,17 +233,33 @@ import { AdsService, type AdSlotModel } from '../core/services/ads.service';
         object-fit: contain;
         object-position: center center;
       }
+      /* iOS Sparks: flat matte play/pause glyph — no round capsule. */
       :host(.reel-player) .center-play {
-        width: 96px;
-        height: 96px;
-        background: rgba(210, 210, 220, 0.35);
-        border: 1px solid rgba(255, 255, 255, 0.4);
-        box-shadow: 0 18px 40px rgba(0, 0, 0, 0.4);
-        backdrop-filter: blur(4px);
+        width: auto;
+        height: auto;
+        min-width: 0;
+        min-height: 0;
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+        pointer-events: none;
+      }
+      :host(.reel-player) .center-play:hover {
+        transform: none;
+        background: transparent;
       }
       :host(.reel-player) .center-icon {
-        width: 34px;
-        height: 34px;
+        width: 64px;
+        height: 64px;
+        fill: rgba(246, 243, 239, 0.78); /* Theme.matte @ 0.78 */
+        filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.28));
+      }
+      :host(.reel-player) .center-icon.play-glyph {
+        transform: translateX(3px); /* iOS optical center for play triangle */
       }
       :host(.reel-player) .mute-toggle {
         top: 16px;
@@ -689,6 +706,8 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   /** iOS/Android Matterya chrome: matte play, scrubber, mute, fullscreen. */
   @Input() showsControls = false;
   @Input() allowsFullscreen = false;
+  /** iOS tapToRevealControls — chrome hidden until hover/touch; auto-hide while playing. */
+  @Input() tapToRevealControls = false;
   @Input() centerOverlayMode: 'always' | 'on-click' | 'never' = 'on-click';
   @Input() tapBehavior: 'toggle' | 'emit' | 'none' = 'toggle';
   /**
@@ -751,7 +770,10 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   private adStartedAt = 0;
   private adBlockedByAnother = false;
 
-  constructor(private ads: AdsService) {}
+  constructor(
+    private ads: AdsService,
+    private cdr: ChangeDetectorRef
+  ) {}
 
   qualityOptions: Array<{ id: string; label: string; src: string }> = [];
   /** Always prefer the original working stream as Auto. */
@@ -1296,11 +1318,14 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   }
 
   revealControls(): void {
+    if (!this.showsControls) return;
     this.controlsVisible = true;
+    this.cdr.markForCheck();
     this.clearHideTimer();
     if (this.isPlaying) {
       this.hideTimer = setTimeout(() => {
         this.controlsVisible = false;
+        this.cdr.markForCheck();
       }, 2200);
     }
   }
@@ -1323,16 +1348,24 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   private triggerCenterOverlay(): void {
     if (this.centerOverlayMode !== 'on-click') return;
     this.centerOverlayVisible = true;
+    this.cdr.markForCheck();
     if (this.centerTimer) {
       clearTimeout(this.centerTimer);
     }
+    // iOS Sparks: brief flash (~0.9s) then glyph disappears; film stays paused/playing.
     this.centerTimer = setTimeout(() => {
       this.centerOverlayVisible = false;
-    }, 1100);
+      this.cdr.markForCheck();
+    }, 900);
   }
 
   ngAfterViewInit(): void {
     this.rebuildQualityOptions();
+    // iOS Hubs feed: chrome starts hidden until hover/touch.
+    if (this.tapToRevealControls) {
+      this.controlsVisible = false;
+      this.cdr.markForCheck();
+    }
     const video = this.videoRef.nativeElement;
     const windowMuted = typeof window !== 'undefined' ? (window as any).__videoMuted : undefined;
     const globalMuted = windowMuted === true ? true : VideoPlayerComponent.globalMuted;

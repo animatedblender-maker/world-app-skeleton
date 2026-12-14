@@ -144,13 +144,15 @@ import { VideoPlayerComponent } from './video-player.component';
             [adPlacement]="null"
             [adCountryCode]="post.country_code || null"
             [adPostId]="post.id"
-            [showsControls]="false"
-            [allowsFullscreen]="true"
+            [showsControls]="isLongFormHub"
+            [tapToRevealControls]="isLongFormHub"
+            [allowsFullscreen]="isLongFormHub"
             [showMute]="true"
             [preload]="'auto'"
-            centerOverlayMode="never"
-            [tapBehavior]="isReel || isLongFormHub ? 'emit' : 'toggle'"
+            [centerOverlayMode]="isReel ? 'on-click' : 'never'"
+            [tapBehavior]="isReel ? 'emit' : 'toggle'"
             (videoTap)="onVideoTap()"
+            (viewed)="onClipViewed()"
           ></app-video-player>
           <ng-template #posterFloor>
             <button type="button" class="poster-floor" (click)="onPosterTap()" aria-label="Play">
@@ -810,6 +812,8 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
   @Output() requestPlay = new EventEmitter<CountryPost>();
   /** Parent (Feed) owns Sparks navigation — return scroll + continueAt handoff. */
   @Output() openSpark = new EventEmitter<CountryPost>();
+  /** iOS noteClipWatched — meaningful watch (≥0.5s) for FILO queue. */
+  @Output() clipViewed = new EventEmitter<CountryPost>();
 
   @ViewChild('photoLightbox') photoLightboxRef?: ElementRef<HTMLElement>;
 
@@ -1159,9 +1163,13 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
     img.src = next;
   }
 
+  onClipViewed(): void {
+    this.clipViewed.emit(this.post);
+  }
+
   onVideoTap(): void {
+    // Sparks → player. Hubs stay in-feed with Matterya chrome (iOS tapToRevealControls).
     if (this.posts.isSpark(this.post)) this.emitOpenSpark();
-    else if (this.isLongFormHub) this.openHubsWatch();
   }
 
   onPosterTap(): void {

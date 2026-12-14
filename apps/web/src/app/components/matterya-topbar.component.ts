@@ -20,8 +20,19 @@ import { NotificationsUiService } from '../core/services/notifications-ui.servic
         </svg>
       </button>
 
-      <!-- Mobile keeps banner brand; desktop left rail already says Matterya. -->
-      <div class="topbar-title" [class.is-brand]="isBrandTitle">{{ title }}</div>
+      <!-- Mobile keeps banner brand; tap Matterya → Home (iOS). Desktop rail owns brand. -->
+      <button
+        *ngIf="isBrandTitle; else plainTitle"
+        type="button"
+        class="topbar-title is-brand topbar-brand-btn"
+        aria-label="Matterya Home"
+        (click)="goHome()"
+      >
+        {{ title }}
+      </button>
+      <ng-template #plainTitle>
+        <div class="topbar-title">{{ title }}</div>
+      </ng-template>
 
       <div class="topbar-actions">
         <button
@@ -95,6 +106,18 @@ import { NotificationsUiService } from '../core/services/notifications-ui.servic
         text-overflow: ellipsis;
         white-space: nowrap;
         pointer-events: none;
+      }
+      .topbar-brand-btn {
+        border: 0;
+        background: transparent;
+        padding: 0;
+        margin: 0;
+        width: 100%;
+        cursor: pointer;
+        pointer-events: auto;
+        color: inherit;
+        font: inherit;
+        letter-spacing: inherit;
       }
       .topbar-actions {
         display: flex;
@@ -217,6 +240,21 @@ export class MatteryaTopbarComponent {
     private router: Router,
     private notificationsUi: NotificationsUiService
   ) {}
+
+  goHome(): void {
+    const onFeed =
+      this.router.url === '/' || this.router.url.startsWith('/feed');
+    if (onFeed) {
+      try {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        window.dispatchEvent(new CustomEvent('matterya:home-brand-tap'));
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    void this.router.navigate(['/feed']);
+  }
 
   onMenu(): void {
     if (this.menuMode === 'emit') {

@@ -28,7 +28,14 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
   },
   template: `
     <nav class="bottom-tabs" role="navigation" aria-label="Primary">
-      <div class="rail-brand" aria-hidden="true">Matterya</div>
+      <button
+        type="button"
+        class="rail-brand"
+        aria-label="Matterya Home"
+        (click)="goHomeBrand()"
+      >
+        Matterya
+      </button>
 
       <button type="button" class="tab-btn" aria-label="Feed" [class.active]="active === 'feed'" (click)="goFeed()">
         <svg class="tab-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
@@ -450,6 +457,11 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
         }
         .rail-brand {
           display: block;
+          width: 100%;
+          border: 0;
+          background: transparent;
+          text-align: left;
+          cursor: pointer;
           font-family: var(--m-serif, 'Iowan Old Style', Palatino, Georgia, serif);
           font-size: 30px;
           font-weight: 400;
@@ -458,6 +470,10 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
           padding: 12px 16px 22px;
           margin-bottom: 6px;
           line-height: 1.15;
+          border-radius: 12px;
+        }
+        .rail-brand:hover {
+          background: rgba(44, 40, 37, 0.05);
         }
         .tab-label {
           display: inline;
@@ -667,8 +683,40 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
     window.removeEventListener('matterya:open-hub-composer', this.openHubComposerHandler);
   }
 
+  /** Left-rail Matterya wordmark → Home (iOS brand → Feed). */
+  goHomeBrand(): void {
+    this.createMenuOpen = false;
+    const onFeed =
+      this.router.url === '/' ||
+      this.router.url.startsWith('/feed') ||
+      this.active === 'feed';
+    if (onFeed) {
+      try {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        window.dispatchEvent(new CustomEvent('matterya:home-brand-tap'));
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    void this.router.navigate(['/feed']);
+  }
+
   goFeed(): void {
     this.createMenuOpen = false;
+    const onFeed =
+      this.router.url === '/' ||
+      this.router.url.startsWith('/feed') ||
+      this.active === 'feed';
+    if (onFeed) {
+      try {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        window.dispatchEvent(new CustomEvent('matterya:home-brand-tap'));
+      } catch {
+        // ignore
+      }
+      return;
+    }
     void this.router.navigate(['/feed']);
   }
 
