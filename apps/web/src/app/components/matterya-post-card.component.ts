@@ -799,7 +799,7 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
    * iOS playGate — mount AV only for the single feed focus winner.
    * When false, render Frame0/poster floor (butter-smooth scroll).
    */
-  @Input() playGate = false;
+  @Input() playGate = true;
   @Output() liked = new EventEmitter<CountryPost>();
   @Output() changed = new EventEmitter<CountryPost>();
   @Output() requestPlay = new EventEmitter<CountryPost>();
