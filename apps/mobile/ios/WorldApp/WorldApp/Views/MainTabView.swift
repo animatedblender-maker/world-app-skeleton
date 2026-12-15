@@ -200,9 +200,9 @@ struct MainTabView: View {
             if tab == .messages {
                 messagesShellMounted = true
             }
-            // Clear election now; silence feed/Sparks on the next beat so the tab morph
-            // stays light. Continuous Hubs mini is spared. (clearElectionOnly alone left
-            // feed audio playing under other tabs / Search.)
+            // Clear election now; silence feed/Sparks/Masquerade on the hop so audio
+            // cannot keep talking under other tabs. Continuous Hubs mini stays only
+            // when a film is actually docked (YouTube-style PiP).
             FeedVideoFocus.shared.clearElectionOnly()
             // Closed or still-open Sparks must not keep talking under Masquerade / Chat / other tabs.
             if tab != .feed, appState.reelsViewerContext != nil {
@@ -210,13 +210,38 @@ struct MainTabView: View {
             }
             let leftFeed = oldTab == .feed && tab != .feed
             let leftHubs = oldTab == .hubs
+            let leftMasquerade = oldTab == .anonymous && tab != .anonymous
             let openedHubs = tab == .hubs
             let openedMasquerade = tab == .anonymous
             let openedMessages = tab == .messages
-            // One silence pass on the hop frame — second utility pass was doubling tab weight.
-            // Messages always hard-silences Sparks (continuing handoff was leaking into Chat).
-            if leftFeed || tab != .feed || openedMasquerade || openedMessages {
-                MediaPlaybackCoordinator.shared.silenceFeedSparksAudioPreservingHubsMini()
+            let hasHubsMini = appState.hubPlaybackPost != nil
+            // One silence pass on the hop frame. No mini → absolute hush (incl. stale continuous).
+            if leftFeed || leftMasquerade || tab != .feed || openedMasquerade || openedMessages {
+                if hasHubsMini {
+                    MediaPlaybackCoordinator.shared.silenceFeedSparksAudioPreservingHubsMini()
+                } else {
+                    MediaPlaybackCoordinator.shared.silenceAllAudioIncludingHubsMini()
+                }
+            }
+            // Catch late Feed/Bunny kicks after opacity-0 Feed stays mounted under other tabs.
+            if tab != .feed {
+                let hushAgain = {
+                    if hasHubsMini {
+                        MediaPlaybackCoordinator.shared.silenceFeedSparksAudioPreservingHubsMini()
+                    } else {
+                        MediaPlaybackCoordinator.shared.silenceAllAudioIncludingHubsMini()
+                    }
+                }
+                DispatchQueue.main.async(execute: hushAgain)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: hushAgain)
+            }
+            if openedMasquerade {
+                // Same-frame media prime — images + tip videos ready like Home Feed enter.
+                AnonymousStore.shared.primeMasqueradeForYouViewport()
+                Task { @MainActor in
+                    await AnonymousStore.shared.reshuffleFeedOnOpen()
+                    AnonymousStore.shared.primeMasqueradeForYouViewport()
+                }
             }
             // Tab morph first; bookkeeping off the critical path.
             appState.noteSelectedTabChanged(from: oldTab, to: tab)
@@ -238,11 +263,16 @@ struct MainTabView: View {
             }
             // Left the pinned chat while mini → never force-return there on next minimize.
             appState.syncHubPlaybackChatReturnWithPath()
-            // Push (Search / post / profile): kill feed/Sparks audio. Hubs mini stays.
+            // Push (Search / post / profile): kill feed/Sparks/Masquerade audio.
+            // Hubs mini stays only when a film is docked.
             // Pop back to root: election clears; feed cards re-report when live.
             FeedVideoFocus.shared.clearElectionOnly()
             if count > 0 {
-                MediaPlaybackCoordinator.shared.silenceFeedSparksAudioPreservingHubsMini()
+                if appState.hubPlaybackPost != nil {
+                    MediaPlaybackCoordinator.shared.silenceFeedSparksAudioPreservingHubsMini()
+                } else {
+                    MediaPlaybackCoordinator.shared.silenceAllAudioIncludingHubsMini()
+                }
             }
         }
         .onChange(of: appState.navigationPath) { _, _ in

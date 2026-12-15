@@ -21,9 +21,10 @@ extension AVPlayer {
 /// **Solo audio:** only one player may produce sound at a time. Warm-pool buffers and
 /// inactive pager cards stay registered but hard-muted — prevents “voice from two Sparks ago”.
 ///
-/// **Resign / minimize:** pause Sparks + warm-pool audio so old clips never keep playing
-/// when the app is backgrounded. Brief resign (screenshot / Control Center) resumes the
-/// prior solo on `didBecomeActive` — items stay intact (no teardown).
+/// **Resign / minimize / app switcher:** hard-pause **all** audio (Feed, Sparks, Hubs mini,
+/// Masquerade). No sound while the app is not in the foreground. Brief resign
+/// (screenshot / Control Center) resumes the prior solo on `didBecomeActive` —
+/// items stay intact (no teardown).
 @MainActor
 final class MediaPlaybackCoordinator {
     static let shared = MediaPlaybackCoordinator()
@@ -103,62 +104,87 @@ final class MediaPlaybackCoordinator {
         }
     }
 
-    /// Pause Sparks/warm-pool audio on resign/minimize; continuous Hubs keeps playing
-    /// (UIBackgroundModes audio). Remember non-continuous solo for foreground resume.
+    /// Resign / background / app switcher: hard-pause **every** player, including
+    /// continuous Hubs mini and Masquerade watch. No audio while the app is not
+    /// in the foreground. Remember who was solo so become-active can resume.
     private func noteResignActive() {
         soloPlayingThroughInterrupt = nil
-        let continuous = protectedContinuousPlayer
         if let solo = soloPlayer,
-           solo !== continuous,
            solo.rate > 0.01
             || solo.timeControlStatus == .playing
-            || solo.timeControlStatus == .waitingToPlayAtSpecifiedRate {
+            || solo.timeControlStatus == .waitingToPlayAtSpecifiedRate
+            || (!solo.isMuted && solo.volume > 0.01) {
             soloPlayingThroughInterrupt = solo
+        } else if let continuous = protectedContinuousPlayer,
+                  continuous.currentItem != nil,
+                  continuous.rate > 0.01
+                    || continuous.timeControlStatus == .playing {
+            soloPlayingThroughInterrupt = continuous
+        } else if let watch = protectedForegroundWatchPlayer,
+                  watch.currentItem != nil,
+                  watch.rate > 0.01
+                    || watch.timeControlStatus == .playing {
+            soloPlayingThroughInterrupt = watch
         }
-        pauseSparksAudioForAppInactive()
-        // Keep continuous hubs butter-smooth through Control Center / app switcher / minimize.
-        if let continuous, continuous.currentItem != nil {
-            soloPlayer = continuous
-            ensurePlaybackAudioSession()
-            if continuous.rate < 0.05 {
-                continuous.play()
-            }
-        }
+        pauseAllAudioForAppInactive()
     }
 
-    /// Hard-pause Sparks/feed/warm-pool without tearing items down.
-    /// Never touches protected continuous Hubs or intentional Masquerade watch.
-    private func pauseSparksAudioForAppInactive() {
+    /// Force-pause every registered + BunnyFilm player (including protected).
+    /// Items stay attached for seamless resume on become-active.
+    private func pauseAllAudioForAppInactive() {
         pausedForAppInactive = true
+        sparkPageEpoch &+= 1
         for player in players.allObjects {
-            if isProtected(player) { continue }
-            hardSilence(player)
+            forcePause(player)
         }
+        // Bypass hardSilenceAllBuffered's overlay guards — always mute the film pool.
+        BunnyFilmEngine.shared.silenceAll(hard: true)
         SparkWarmPool.shared.silenceAllBuffered()
+        soloPlayer = nil
     }
 
-    /// If we paused for resign/background (or the system did), re-solo and let controllers
-    /// re-assert mute + play (never play() while still hard-muted from pauseSparksAudio).
-    /// Never resume every registered player (that stacked audio from earlier Sparks).
+    /// Pause/mute without respecting continuous / watch protection (background only).
+    private func forcePause(_ player: AVPlayer) {
+        player.pause()
+        player.rate = 0
+        player.isMuted = true
+        player.volume = 0
+    }
+
+    /// Foreground again: resume only the remembered solo (Hubs mini / Masquerade watch /
+    /// Sparks tip). Never restart every registered player (that stacked old Sparks audio).
     private func resumeAfterInterrupt() {
+        guard pausedForAppInactive else {
+            soloPlayingThroughInterrupt = nil
+            return
+        }
         pausedForAppInactive = false
-        if let watch = protectedForegroundWatchPlayer, watch.currentItem != nil {
+        let remembered = soloPlayingThroughInterrupt
+        soloPlayingThroughInterrupt = nil
+
+        if let watch = protectedForegroundWatchPlayer,
+           watch.currentItem != nil,
+           remembered == nil || remembered === watch {
             soloPlayer = watch
             ensurePlaybackAudioSession()
+            watch.isMuted = false
+            watch.volume = 1
             if watch.rate < 0.05 {
                 watch.play()
             }
-        } else if let continuous = protectedContinuousPlayer, continuous.currentItem != nil {
+        } else if let continuous = protectedContinuousPlayer,
+                  continuous.currentItem != nil,
+                  remembered == nil || remembered === continuous {
             soloPlayer = continuous
             ensurePlaybackAudioSession()
+            // Hubs mini mute chrome is re-applied by the mini controller via the resume note.
             if continuous.rate < 0.05 {
                 continuous.play()
             }
-        } else if let player = soloPlayingThroughInterrupt, player.currentItem != nil {
+        } else if let player = remembered, player.currentItem != nil {
             _ = soloSparkAudio(keeping: player)
             ensurePlaybackAudioSession()
         }
-        soloPlayingThroughInterrupt = nil
         NotificationCenter.default.post(name: .matteryaResumePlaybackAfterInterrupt, object: nil)
     }
 
@@ -226,7 +252,8 @@ final class MediaPlaybackCoordinator {
         return false
     }
 
-    /// Leave Feed / open Search — kill feed+Sparks audio. Continuous Hubs mini stays.
+    /// Leave Feed / open Search / other tabs — kill feed+Sparks+Masquerade audio.
+    /// Continuous Hubs mini stays (YouTube-style PiP over other tabs).
     /// Lighter than `resetAll` remount storms: no item teardown, next-beat safe.
     func silenceFeedSparksAudioPreservingHubsMini() {
         sparkPageEpoch &+= 1
@@ -236,17 +263,30 @@ final class MediaPlaybackCoordinator {
         let keep = protectedContinuousPlayer
         for player in players.allObjects {
             if let keep, player === keep { continue }
-            player.pause()
-            player.isMuted = true
-            player.volume = 0
-            player.rate = 0
+            forcePause(player)
         }
+        // Direct film-pool hush — do not rely solely on warm-pool wrappers.
+        BunnyFilmEngine.shared.silenceAll(hard: true)
         SparkWarmPool.shared.hardSilenceAllBuffered()
         if let keep, keep.currentItem != nil {
             soloPlayer = keep
         } else {
             soloPlayer = nil
         }
+    }
+
+    /// Leave Hubs entirely with no mini — or user asked for absolute hush on tab hop.
+    /// Pauses continuous mini too (items stay for resume when returning to Hubs).
+    func silenceAllAudioIncludingHubsMini() {
+        sparkPageEpoch &+= 1
+        soloPlayingThroughInterrupt = nil
+        protectedForegroundWatchPlayer = nil
+        for player in players.allObjects {
+            forcePause(player)
+        }
+        BunnyFilmEngine.shared.silenceAll(hard: true)
+        SparkWarmPool.shared.hardSilenceAllBuffered()
+        soloPlayer = nil
     }
 
     /// True when this player is the current Sparks/Hubs audio owner.
@@ -292,15 +332,12 @@ final class MediaPlaybackCoordinator {
         // slots decoding and leaked the last Spark into Feed after close.
         SparkWarmPool.shared.hardSilenceAllBuffered()
         // Prefer intentional Masquerade watch audio ownership over mini when both exist.
-        // Never call play() here — tab-hop silence must stay feather-light (play hitch).
+        // Never play() here — tab-hop / empty-election silence must stay quiet; the Hubs
+        // mini controller reasserts play via `reassertContinuousHubsAudio` when it should.
         if let keepWatch, keepWatch.currentItem != nil {
             soloPlayer = keepWatch
-        } else if let keepContinuous {
+        } else if let keepContinuous, keepContinuous.currentItem != nil {
             soloPlayer = keepContinuous
-            ensurePlaybackAudioSession()
-            if keepContinuous.rate < 0.05, keepContinuous.currentItem != nil {
-                keepContinuous.play()
-            }
         } else {
             soloPlayer = nil
         }
@@ -417,6 +454,19 @@ final class MediaPlaybackCoordinator {
         SparkWarmPool.shared.silenceAllBuffered()
     }
 
+    /// Sparks overlay open: soft-pause continuous Hubs mini so Sparks can solo.
+    /// Keeps the Hubs item attached (resume mid-clip on Sparks dismiss).
+    func yieldContinuousHubsForSparks() {
+        guard let continuous = protectedContinuousPlayer else { return }
+        continuous.pause()
+        continuous.rate = 0
+        continuous.isMuted = true
+        continuous.volume = 0
+        if soloPlayer === continuous {
+            soloPlayer = nil
+        }
+    }
+
     /// Sparks page change: kill the *outgoing* page’s audio only.
     ///
     /// Critical: do **not** hard-silence every registered player. Neighbor / warm-pool
@@ -459,17 +509,17 @@ final class MediaPlaybackCoordinator {
         let foregroundWatch = protectedForegroundWatchPlayer
         // Intentional Masquerade/archive watch steals from live continuous mini.
         let keepIsForegroundWatch = keep != nil && keep === foregroundWatch
-        // Live continuous Hubs wins over feed/Sparks claims. Paused continuous (Sparks overlay)
-        // yields so Sparks can solo without tearing the hubs film down.
-        // Foreground watch (Masquerade) is allowed to take audio from continuous.
+        // Sparks / Masquerade watch: soft-pause continuous Hubs mini (keep item) then solo `keep`.
+        // Old path hard-silenced the Spark tip when mini rate lagged → stuck frame 0 / black.
         if let continuous, keep !== continuous, continuous.currentItem != nil, !keepIsForegroundWatch {
             let continuousLive = continuous.rate > 0.01
                 || continuous.timeControlStatus == .playing
                 || continuous.timeControlStatus == .waitingToPlayAtSpecifiedRate
             if continuousLive {
-                if let keep { hardSilence(keep) }
-                soloPlayer = continuous
-                return false
+                continuous.pause()
+                continuous.rate = 0
+                continuous.isMuted = true
+                continuous.volume = 0
             }
         }
         if let pageEpoch, pageEpoch != sparkPageEpoch {
@@ -540,8 +590,11 @@ final class MediaPlaybackCoordinator {
                 || continuous.timeControlStatus == .playing
                 || continuous.timeControlStatus == .waitingToPlayAtSpecifiedRate
             if continuousLive {
-                hardSilence(player)
-                return false
+                // Yield mini — never hard-silence the Sparks tip.
+                continuous.pause()
+                continuous.rate = 0
+                continuous.isMuted = true
+                continuous.volume = 0
             }
         }
         if let pageEpoch, pageEpoch != sparkPageEpoch {
@@ -573,6 +626,7 @@ final class MediaPlaybackCoordinator {
     /// Sparks dismiss over Chat/Feed — mute every registered player **without**
     /// `replaceCurrentItem(nil)`. Item teardown on the MainActor is what made Chat
     /// hitch when closing a Spark opened from a share.
+    /// Soft-silence the film pool so Feed-return continuingIDs / frame-0 survive.
     func silenceSparksDismissPreservingHubsMini() {
         sparkPageEpoch &+= 1
         soloPlayingThroughInterrupt = nil
@@ -581,7 +635,7 @@ final class MediaPlaybackCoordinator {
             if let keep, player === keep { continue }
             hardSilence(player)
         }
-        SparkWarmPool.shared.hardSilenceAllBuffered()
+        SparkWarmPool.shared.softSilencePreservingContinue()
         if let keep, keep.currentItem != nil {
             soloPlayer = keep
         } else {
