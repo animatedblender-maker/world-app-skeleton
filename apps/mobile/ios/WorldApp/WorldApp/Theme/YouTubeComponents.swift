@@ -359,7 +359,8 @@ private struct SparksTileChrome: View {
     let post: CountryPost
     var playIconSize: CGFloat = 28
     var maxPixelSize: CGFloat = 420
-    /// Feed: black tiles only (no Frame0 / thumb posters).
+    /// When false, tile stays black (no poster). Feed Sparks for you keeps this true
+    /// so first-frame Frame0 / thumbs paint.
     var showsPoster: Bool = true
 
     var body: some View {
@@ -492,7 +493,7 @@ struct SparksHorizontalStrip: View {
     var title: String = MatteryaCopy.sparksForYou
     var subtitle: String = "Swipe the world on Matterya"
     var showsBrandMark: Bool = true
-    /// Feed: black tiles only — no Frame0 / thumb posters.
+    /// Feed Sparks for you: true → first-frame posters; false → black tiles.
     var showsPosters: Bool = true
     var onOpen: (CountryPost) -> Void
     var onBrandTap: (() -> Void)? = nil

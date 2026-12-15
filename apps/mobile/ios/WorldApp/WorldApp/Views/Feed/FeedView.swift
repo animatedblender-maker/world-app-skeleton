@@ -306,7 +306,8 @@ struct FeedView: View {
     private var feedReelsStrip: some View {
         SparksHorizontalStrip(
             posts: feedReels,
-            showsPosters: false,
+            // First-frame posters (Frame0 / thumb) — black tiles looked broken.
+            showsPosters: true,
             onOpen: { post in
                 // Pass strip rail as seeds so open skips cold catalog / GraphQL.
                 appState.openGlobalSparksViewer(startingPost: post, seedPosts: feedReels)
@@ -405,9 +406,8 @@ struct FeedView: View {
         let home = ContentCache.shared.posts(for: .homeFeed) ?? store.posts
         let sessionHubs = PostsService.shared.hubsSessionCatalog
 
-        // Sparks-for-you rail — only seed when empty. Session reshuffle lives in
-        // `refreshFeedReels` (pure shuffle of the R2 catalog). Re-ranking here used to
-        // overwrite that shuffle with the same sticky discovery order every paint.
+        // Sparks-for-you rail — only seed when empty. Network rotation lives in
+        // `refreshFeedReels` (same `/v1/sparks` pager + discovery rank as Sparks player).
         if feedReels.isEmpty {
             var seen = Set<String>()
             var reels: [CountryPost] = []
@@ -426,11 +426,16 @@ struct FeedView: View {
             if !reels.isEmpty {
                 feedReels = reels
                 ImageCache.shared.prefetchPostThumbnails(
-                    Array(reels.prefix(4)),
-                    maxPixelSize: 320,
+                    Array(reels.prefix(8)),
+                    maxPixelSize: 360,
                     aggressive: false
                 )
-                // No Frame0 prefetch on Feed open — /v1/poster competed with Bunny film.
+                // First-frame strip thumbs — tiny Frame0 band only (visible lead).
+                Task {
+                    await Frame0PosterResolver.shared.prefetch(
+                        postIDs: Array(reels.prefix(8).map(\.id))
+                    )
+                }
             }
         }
 
@@ -474,33 +479,48 @@ struct FeedView: View {
     }
 
     private func refreshFeedReels(network: Bool) async {
-        // Top Sparks strip only — keep this LIGHT. Never call beginFreshSparksSession
-        // (deep multi-page catalog) for a 12-tile rail; that froze the feed top.
+        // Top Sparks strip — same rotation spine as Sparks player (`fetchSparksPages` +
+        // `rankForDiscovery` + skip viewed). Keep LIGHT: never `beginFreshSparksSession`
+        // (deep GraphQL catalog) for a 12-tile rail.
         if ReviewThinCatalog.isActive {
             feedReels = []
             return
         }
-        let snapshot = PostsService.shared.sparksCatalogSnapshot()
-        let pool: [CountryPost]
+
+        let previouslyShown = Self.readStripShownIDs()
+        var excluding = Set(previouslyShown)
+        excluding.formUnion(feedReels.map(\.id))
+
+        var pool: [CountryPost] = []
         if network {
-            // Thin /v1/sparks only — GraphQL discoverSparks stampeded -1001 on cold open.
-            let page = await SurfacePageClient.fetchSparks(limit: 16)
-            if page?.reviewThin == true {
+            // Same pager as Sparks player / homeFeedSparkTopUp — walk unviewed pages
+            // so the strip is not stuck on sticky page-1 forever.
+            let surface = await SurfacePageClient.fetchSparksPages(
+                want: 28,
+                startingCursor: nil,
+                maxPages: 3,
+                excluding: excluding,
+                skipViewed: true
+            )
+            if surface.reviewThin {
                 ReviewThinCatalog.noteServerReviewThin()
                 feedReels = []
                 return
             }
-            let remote = page?.items ?? []
-            pool = remote + snapshot
-        } else if snapshot.count > 1 {
-            var shuffled = snapshot
-            shuffled.shuffle()
-            pool = shuffled
+            pool = surface.items
+            // Soft fill from session catalog only when the pager is thin.
+            if pool.count < 12 {
+                pool.append(contentsOf: PostsService.shared.sparksCatalogSnapshot())
+            }
         } else {
+            var snapshot = PostsService.shared.sparksCatalogSnapshot()
+            if snapshot.count > 1 { snapshot.shuffle() }
             pool = snapshot
         }
 
-        // Unviewed only — strip seeds the Sparks player and must not re-offer watched clips.
+        // Same discovery rank as Sparks player — unviewed only.
+        // Do not hard-exclude last strip head here; demote it below so the rail
+        // still fills when the pager is thin.
         let ranked = SparkDiscoveryEngine.rankForDiscovery(
             pool.filter {
                 ReelsRankingEngine.isSparkEligible($0)
@@ -509,31 +529,64 @@ struct FeedView: View {
             }
         )
         var seen = Set<String>()
-        var merged: [CountryPost] = []
+        var fresh: [CountryPost] = []
+        var stale: [CountryPost] = []
+        let recentHead = Set(previouslyShown.prefix(12))
         for post in ranked {
             guard seen.insert(post.id).inserted else { continue }
             guard !SparkDiscoveryEngine.isViewed(post) else { continue }
-            merged.append(post)
-            if merged.count >= 12 { break }
+            if recentHead.contains(post.id) {
+                stale.append(post)
+            } else {
+                fresh.append(post)
+            }
+            if fresh.count + stale.count >= 14 { break }
         }
+        let merged = Array((fresh + stale).prefix(12))
         if !merged.isEmpty {
             feedReels = merged
-            // Ultra-light strip: visible lead only — never Frame0 the whole rail.
+            Self.writeStripShownIDs(merged.map(\.id))
+            // First-frame thumbs: CDN posters + Frame0 for the visible lead.
             ImageCache.shared.prefetchPostThumbnails(
-                Array(merged.prefix(4)),
-                maxPixelSize: 320,
+                Array(merged.prefix(8)),
+                maxPixelSize: 360,
                 aggressive: false
             )
-            // No Frame0 — Feed film owns api.matterya.com connection budget.
+            let frame0IDs = merged.prefix(8).map(\.id)
+            Task {
+                await Frame0PosterResolver.shared.prefetch(postIDs: Array(frame0IDs))
+            }
         }
+    }
+
+    /// Persist last Sparks-for-you strip head so the next refresh advances the pool
+    /// (same spirit as Sparks player viewed/exclude — strip-local, not player session).
+    private static let stripShownKey = "matterya.feed.sparksStrip.shown.v1"
+
+    private static func readStripShownIDs() -> [String] {
+        (UserDefaults.standard.array(forKey: stripShownKey) as? [String]) ?? []
+    }
+
+    private static func writeStripShownIDs(_ ids: [String]) {
+        var merged: [String] = []
+        var seen = Set<String>()
+        for id in ids + readStripShownIDs() {
+            guard !id.isEmpty, seen.insert(id).inserted else { continue }
+            merged.append(id)
+            if merged.count >= 64 { break }
+        }
+        UserDefaults.standard.set(merged, forKey: stripShownKey)
     }
 
     /// Warm visible top-rail posters — tiny bands only (dual-mounted Feed+Hubs).
     private func prefetchStripThumbnails() {
-        let sparks = Array(feedReels.prefix(4))
+        let sparks = Array(feedReels.prefix(8))
         let hubs = Array((newOnPlay + continueWatching).prefix(3))
         if !sparks.isEmpty {
-            ImageCache.shared.prefetchPostThumbnails(sparks, maxPixelSize: 320, aggressive: false)
+            ImageCache.shared.prefetchPostThumbnails(sparks, maxPixelSize: 360, aggressive: false)
+            Task {
+                await Frame0PosterResolver.shared.prefetch(postIDs: sparks.map(\.id))
+            }
         }
         if !hubs.isEmpty {
             ImageCache.shared.prefetchPostThumbnails(hubs, maxPixelSize: 280, aggressive: false)
