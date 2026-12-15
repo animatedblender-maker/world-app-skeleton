@@ -107,6 +107,61 @@ export class SurfacePageService {
     return this.get('/v1/sparks', q);
   }
 
+  /**
+   * iOS SurfacePageClient.fetchSparksPages — walk /v1/sparks until `want` unviewed
+   * items (or maxPages). Used by Sparks player + Home top-up so pools advance.
+   */
+  async fetchSparksPages(
+    want: number,
+    opts?: {
+      startingCursor?: string | null;
+      maxPages?: number;
+      excludeIds?: string[];
+      session?: string | null;
+      skipIds?: Set<string> | string[];
+    }
+  ): Promise<{ items: CountryPost[]; nextCursor: string | null; session: string | null }> {
+    const out: CountryPost[] = [];
+    const seen = new Set<string>(
+      opts?.skipIds
+        ? [...(opts.skipIds instanceof Set ? opts.skipIds : opts.skipIds)]
+        : []
+    );
+    for (const id of opts?.excludeIds || []) {
+      if (id) seen.add(id);
+    }
+    let cursor = opts?.startingCursor ?? null;
+    let session = opts?.session ?? null;
+    let pages = 0;
+    const maxPages = Math.max(1, opts?.maxPages ?? 4);
+    const pageSize = Math.min(40, Math.max(want, 24));
+    while (out.length < want && pages < maxPages) {
+      pages += 1;
+      const page = await this.fetchSparks(pageSize, cursor, null, {
+        session,
+        excludeIds: [...seen],
+        idempotencyKey: newIdempotencyKey(),
+      });
+      if (!page) break;
+      if (page.session) session = page.session;
+      let absorbed = 0;
+      for (const p of page.items || []) {
+        if (!p?.id || seen.has(p.id)) continue;
+        seen.add(p.id);
+        out.push(p);
+        absorbed += 1;
+        if (out.length >= want) break;
+      }
+      cursor = page.nextCursor;
+      if (!page.nextCursor) break;
+      if (!page.items?.length && !absorbed) {
+        // Empty leaf with cursor — keep walking once more then stop.
+        if (pages >= 2) break;
+      }
+    }
+    return { items: out, nextCursor: cursor, session };
+  }
+
   async fetchHubsForYou(
     limit = 36,
     cursor?: string | null,

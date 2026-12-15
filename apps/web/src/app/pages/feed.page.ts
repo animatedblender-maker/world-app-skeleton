@@ -9,6 +9,7 @@ import {
   OnInit,
   ViewChild,
 } from '@angular/core';
+import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { Subscription } from 'rxjs';
 
@@ -21,6 +22,7 @@ import { AuthService } from '../core/services/auth.service';
 import { NotificationsUiService } from '../core/services/notifications-ui.service';
 import { LocationService } from '../core/services/location.service';
 import { Frame0PosterService } from '../core/services/frame0-poster.service';
+import { MediaService } from '../core/services/media.service';
 import { MediaSessionService } from '../core/services/media-session.service';
 import { PostsService } from '../core/services/posts.service';
 import { ProfileService } from '../core/services/profile.service';
@@ -48,6 +50,7 @@ import {
   standalone: true,
   imports: [
     CommonModule,
+    FormsModule,
     BottomTabsComponent,
     MatteryaTopbarComponent,
     MatteryaPostCardComponent,
@@ -63,19 +66,127 @@ import {
 
       <div class="feed-layout m-social-layout">
         <main class="feed-body m-social-main" #feedBody>
-          <!-- Desktop-style composer (Facebook / IG web) -->
-          <section class="composer-card" *ngIf="!loading || posts.length">
-            <button type="button" class="composer-hit" (click)="openCreate()">
+          <!-- Inline composer — expands in-card (never opens the + create menu). -->
+          <section class="composer-card" *ngIf="!loading || posts.length" [class.is-expanded]="composerExpanded">
+            <button
+              *ngIf="!composerExpanded"
+              type="button"
+              class="composer-hit"
+              (click)="expandComposer('post')"
+            >
               <span class="composer-avatar">
                 <img *ngIf="myAvatar" [src]="myAvatar" alt="" />
                 <span *ngIf="!myAvatar">{{ myInitials }}</span>
               </span>
               <span class="composer-prompt">What's happening in your world?</span>
             </button>
-            <div class="composer-actions">
-              <button type="button" class="composer-action" (click)="openCreate()">Post</button>
+            <div class="composer-actions" *ngIf="!composerExpanded">
+              <button type="button" class="composer-action" (click)="expandComposer('post')">Post</button>
               <button type="button" class="composer-action" (click)="openSparks()">{{ copy.spark }}</button>
-              <button type="button" class="composer-action" (click)="openHubs()">Hubs</button>
+              <button type="button" class="composer-action" (click)="expandComposer('hub')">Hubs</button>
+            </div>
+
+            <div class="composer-expanded" *ngIf="composerExpanded">
+              <div class="composer-expanded-head">
+                <span class="composer-avatar">
+                  <img *ngIf="myAvatar" [src]="myAvatar" alt="" />
+                  <span *ngIf="!myAvatar">{{ myInitials }}</span>
+                </span>
+                <div class="composer-kind-row" role="tablist" aria-label="Post kind">
+                  <button
+                    type="button"
+                    class="composer-kind"
+                    [class.active]="composerMode === 'post'"
+                    (click)="composerMode = 'post'"
+                    [disabled]="composerBusy"
+                  >
+                    Post
+                  </button>
+                  <button
+                    type="button"
+                    class="composer-kind"
+                    [class.active]="composerMode === 'hub'"
+                    (click)="composerMode = 'hub'"
+                    [disabled]="composerBusy"
+                  >
+                    Hubs video
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  class="composer-cancel"
+                  (click)="collapseComposer()"
+                  [disabled]="composerBusy"
+                >
+                  Cancel
+                </button>
+              </div>
+              <textarea
+                class="composer-textarea"
+                [(ngModel)]="composerBody"
+                [rows]="composerMode === 'hub' ? 3 : 4"
+                maxlength="4000"
+                [placeholder]="
+                  composerMode === 'hub'
+                    ? 'Title or description for your Hubs video…'
+                    : 'What is happening in your world?'
+                "
+                [disabled]="composerBusy"
+              ></textarea>
+              <div class="composer-media-row">
+                <input
+                  #composerMediaInput
+                  type="file"
+                  [attr.accept]="composerMode === 'hub' ? 'video/*' : 'image/*,video/*'"
+                  hidden
+                  (change)="onComposerMediaPicked($event)"
+                />
+                <button
+                  type="button"
+                  class="composer-media-btn"
+                  (click)="composerMediaInput.click()"
+                  [disabled]="composerBusy"
+                >
+                  {{ composerMode === 'hub' ? 'Choose video' : 'Add photo or video' }}
+                </button>
+                <button
+                  type="button"
+                  class="composer-media-clear"
+                  *ngIf="composerMediaFile"
+                  (click)="clearComposerMedia()"
+                  [disabled]="composerBusy"
+                >
+                  Remove
+                </button>
+                <button
+                  type="button"
+                  class="composer-submit"
+                  (click)="submitComposer()"
+                  [disabled]="composerBusy || !canSubmitComposer"
+                >
+                  {{
+                    composerBusy
+                      ? composerMode === 'hub'
+                        ? 'Uploading…'
+                        : 'Posting…'
+                      : composerMode === 'hub'
+                        ? 'Publish'
+                        : 'Post'
+                  }}
+                </button>
+              </div>
+              <div class="composer-media-error" *ngIf="composerMediaError">{{ composerMediaError }}</div>
+              <div class="composer-error" *ngIf="composerError">{{ composerError }}</div>
+              <div class="composer-media-preview" *ngIf="composerMediaPreview">
+                <img *ngIf="composerMediaType === 'image'" [src]="composerMediaPreview" alt="" />
+                <video
+                  *ngIf="composerMediaType === 'video'"
+                  [src]="composerMediaPreview"
+                  controls
+                  playsinline
+                ></video>
+                <div class="composer-media-name" *ngIf="composerMediaFile">{{ composerMediaFile.name }}</div>
+              </div>
             </div>
           </section>
 
@@ -363,6 +474,127 @@ import {
       }
       .composer-action:hover {
         background: rgba(44, 40, 37, 0.06);
+      }
+      .composer-card.is-expanded {
+        gap: 10px;
+      }
+      .composer-expanded {
+        display: grid;
+        gap: 10px;
+      }
+      .composer-expanded-head {
+        display: grid;
+        grid-template-columns: auto 1fr auto;
+        gap: 10px;
+        align-items: center;
+      }
+      .composer-kind-row {
+        display: inline-flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .composer-kind {
+        border: 0.5px solid var(--m-border, #ddd8d1);
+        background: transparent;
+        color: var(--m-ink-muted, #948b82);
+        border-radius: 999px;
+        padding: 6px 12px;
+        font: inherit;
+        font-size: 13px;
+        font-weight: 650;
+        cursor: pointer;
+      }
+      .composer-kind.active {
+        background: var(--m-ink, #2c2825);
+        color: var(--m-paper, #f8f6f2);
+        border-color: var(--m-ink, #2c2825);
+      }
+      .composer-cancel {
+        border: 0;
+        background: transparent;
+        color: var(--m-ink-muted, #948b82);
+        font: inherit;
+        font-weight: 650;
+        cursor: pointer;
+        padding: 6px 8px;
+      }
+      .composer-textarea {
+        width: 100%;
+        min-height: 88px;
+        resize: vertical;
+        border: 0.5px solid var(--m-border, #ddd8d1);
+        border-radius: 14px;
+        padding: 12px 14px;
+        font: inherit;
+        font-size: 15px;
+        line-height: 1.45;
+        background: var(--m-paper, #f8f6f2);
+        color: var(--m-ink, #2c2825);
+        box-sizing: border-box;
+      }
+      .composer-textarea:focus {
+        outline: 2px solid rgba(44, 40, 37, 0.18);
+        outline-offset: 1px;
+      }
+      .composer-media-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+      }
+      .composer-media-btn,
+      .composer-submit {
+        border: 0;
+        border-radius: 999px;
+        font: inherit;
+        font-weight: 650;
+        cursor: pointer;
+        padding: 8px 14px;
+      }
+      .composer-media-btn {
+        background: rgba(44, 40, 37, 0.06);
+        color: var(--m-ink, #2c2825);
+      }
+      .composer-submit {
+        margin-left: auto;
+        background: var(--m-ink, #2c2825);
+        color: var(--m-paper, #f8f6f2);
+      }
+      .composer-submit:disabled,
+      .composer-media-btn:disabled,
+      .composer-kind:disabled,
+      .composer-cancel:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      .composer-media-clear {
+        border: 0;
+        background: transparent;
+        color: var(--m-ink-muted, #948b82);
+        font: inherit;
+        font-weight: 650;
+        cursor: pointer;
+      }
+      .composer-media-error,
+      .composer-error {
+        font-size: 13px;
+        color: #b42318;
+      }
+      .composer-media-preview {
+        display: grid;
+        gap: 6px;
+      }
+      .composer-media-preview img,
+      .composer-media-preview video {
+        width: 100%;
+        max-height: 280px;
+        object-fit: contain;
+        border-radius: 12px;
+        background: #0a0a0a;
+      }
+      .composer-media-name {
+        font-size: 12px;
+        color: var(--m-ink-muted, #948b82);
       }
       .feed-rank-bar {
         display: flex;
@@ -732,6 +964,20 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   private returningFromSparks = false;
   private pendingRestoreFocusId: string | null = null;
 
+  /** Inline Feed composer (expands in-card — never opens + create menu). */
+  composerExpanded = false;
+  composerMode: 'post' | 'hub' = 'post';
+  composerBody = '';
+  composerBusy = false;
+  composerError = '';
+  composerMediaFile: File | null = null;
+  composerMediaPreview = '';
+  composerMediaType: 'image' | 'video' | null = null;
+  composerMediaError = '';
+  private composerCountryCode = '';
+  private composerCountryName = '';
+  private composerCityName: string | null = null;
+
   constructor(
     private postsService: PostsService,
     private surface: SurfacePageService,
@@ -749,8 +995,17 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     private cdr: ChangeDetectorRef,
     private engagement: EngagementBatchService,
     private remoteConfig: RemoteConfigService,
-    private contentCache: ContentCacheService
+    private contentCache: ContentCacheService,
+    private media: MediaService
   ) {}
+
+  get canSubmitComposer(): boolean {
+    if (!this.meId) return false;
+    if (this.composerMode === 'hub') {
+      return !!this.composerMediaFile && this.composerMediaType === 'video';
+    }
+    return !!(this.composerBody.trim() || this.composerMediaFile);
+  }
 
   async ngOnInit(): Promise<void> {
     void this.remoteConfig.refreshIfNeeded();
@@ -1802,13 +2057,8 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       feed = feed.filter(
         (p) => !(this.viewedVideoIds.has(p.id) && this.isVideo(p))
       );
-      // iOS: empty thin → Sparks surface; always weave Sparks/Hubs from the big pool
-      // (auth home_for_you can be image-heavy or repeat the same few clips).
-      const shortInThin = feed.filter((p) => {
-        const k = this.homeKind(p);
-        return k === 'shortform' || k === 'tiktok';
-      }).length;
-      const videoInThin = feed.filter((p) => this.isVideo(p)).length;
+      // iOS: always soft-top-up Sparks + Hubs into the thin spine so weaveWrittenAmongMedia
+      // gets the same shortform/hub/tiktok/image/text inventory ratio (not sticky MIND-only).
       if (!feed.length && !hadCachedPaint) {
         feed = await this.mergeSparksHubsTopUp([], {
           sparkLimit: 40,
@@ -1820,11 +2070,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
           this.usingThinFeed = true;
           if (this.homeSparksSurfaceCursor) this.feedCursor = this.homeSparksSurfaceCursor;
         }
-      } else if (
-        videoInThin < 8 ||
-        shortInThin < FeedPageComponent.MIN_HOME_SHORTFORM
-      ) {
-        // Pre-paint top-up when thin is image-heavy OR short on Sparks (big pool exists).
+      } else if (feed.length && !this.returningFromSparks) {
         feed = await this.mergeSparksHubsTopUp(feed, {
           sparkLimit: 28,
           hubLimit: 12,
@@ -1867,16 +2113,19 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       // iOS WorldAppApp → unlockAutoplayAfterFirstPaint(100) after splash settle.
       this.scheduleAutoplayUnlock();
 
-      // After first paint: Frame0 + freshen. Rails always re-pull so Sparks / New on Hubs rotate.
-      // iOS always soft-merges spark+hub top-ups after unlock — drain the big Sparks pool.
-      void this.refillHomeFromPools(false);
-      void this.warmPostersAfterPaint();
+      // After first paint: tip freshen first; defer rails so Home does not stampede.
       void this.freshenFeedHead();
-      void this.refreshSparksRail(true);
-      void this.loadNewOnHubs(true);
-      void this.loadContinueWatching();
-      void this.loadRailNews();
-      void this.loadSecondary(authorId, countryCode, followingIds);
+      void this.refillHomeFromPools(false);
+      window.setTimeout(() => {
+        void this.warmPostersAfterPaint();
+        void this.refreshSparksRail(true);
+      }, 350);
+      window.setTimeout(() => {
+        void this.loadNewOnHubs(true);
+        void this.loadContinueWatching();
+        void this.loadRailNews();
+        void this.loadSecondary(authorId, countryCode, followingIds);
+      }, 900);
     } catch (e: any) {
       this.error = e?.message || 'Feed unavailable';
       if (!this.posts.length) {
@@ -1941,55 +2190,33 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   }
 
   /**
-   * iOS SurfacePageClient.fetchSparksPages — walk up to 4 /v1/sparks leaves so Home
-   * uses the deep Sparks pool (hundreds of clips), not a sticky first page.
+   * iOS SurfacePageClient.fetchSparksPages — shared pager with Sparks player.
    */
   private async fetchSparksPagesForHome(
     want: number,
     excluding: Set<string>
   ): Promise<CountryPost[]> {
-    const out: CountryPost[] = [];
-    const seen = new Set(excluding);
-    let cursor = this.homeSparksSurfaceCursor;
-    let pages = 0;
-    const maxPages = 4;
-    while (out.length < want && pages < maxPages) {
-      pages += 1;
-      if (!this.sparksRailSession) this.sparksRailSession = newIdempotencyKey();
-      const page = await this.withTimeout(
-        this.surface.fetchSparks(Math.min(40, Math.max(want, 24)), cursor, null, {
-          session: this.sparksRailSession,
-          excludeIds: [...seen],
-          idempotencyKey: newIdempotencyKey(),
-        }),
-        5000,
-        `sparkPages${pages}`
-      ).catch(() => null);
-      if (!page) break;
-      if (page.session) this.sparksRailSession = page.session;
-      let absorbed = 0;
-      for (const p of page.items || []) {
-        if (!p?.id || seen.has(p.id)) continue;
-        if (this.postsService.isMoment(p) || isAdultPost(p)) continue;
-        if (this.viewedVideoIds.has(p.id)) continue;
-        if (!this.postsService.isSpark(p) && !this.isVideo(p)) continue;
-        seen.add(p.id);
-        out.push(p);
-        absorbed += 1;
-        if (out.length >= want) break;
-      }
-      if (page.nextCursor) {
-        cursor = page.nextCursor;
-        this.homeSparksSurfaceCursor = page.nextCursor;
-      } else {
-        // Exhausted — restart from newest on the next Home top-up pass.
-        this.homeSparksSurfaceCursor = null;
-        cursor = null;
-        if (!absorbed) break;
-      }
-      if (!page.items?.length) break;
-    }
-    return out;
+    if (!this.sparksRailSession) this.sparksRailSession = newIdempotencyKey();
+    const surface = await this.withTimeout(
+      this.surface.fetchSparksPages(want, {
+        startingCursor: this.homeSparksSurfaceCursor,
+        maxPages: 4,
+        excludeIds: [...excluding],
+        session: this.sparksRailSession,
+        skipIds: excluding,
+      }),
+      8000,
+      'sparkPagesHome'
+    ).catch(() => null);
+    if (!surface) return [];
+    if (surface.session) this.sparksRailSession = surface.session;
+    this.homeSparksSurfaceCursor = surface.nextCursor;
+    return (surface.items || []).filter((p) => {
+      if (!p?.id || excluding.has(p.id)) return false;
+      if (this.postsService.isMoment(p) || isAdultPost(p)) return false;
+      if (this.viewedVideoIds.has(p.id)) return false;
+      return this.postsService.isSpark(p) || this.isVideo(p);
+    });
   }
 
   /**
@@ -2136,15 +2363,18 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       const viewed = [...this.viewedVideoIds];
       let pool: CountryPost[] = [];
       if (network) {
-        // Fresh Home visit → new MIND session so strip ≠ sticky Sparks-player pool.
+        // Same /v1/sparks pager as Sparks player — advance past sticky page-1.
         if (!this.sparksRailSession) this.sparksRailSession = newIdempotencyKey();
+        const exclude = [...prevIds, ...viewed, ...this.sparksRail.map((p) => p.id)];
         const page = await this.withTimeout(
-          this.surface.fetchSparks(24, null, null, {
+          this.surface.fetchSparksPages(24, {
+            startingCursor: null,
+            maxPages: 3,
+            excludeIds: exclude,
             session: this.sparksRailSession,
-            excludeIds: [...prevIds, ...viewed, ...this.sparksRail.map((p) => p.id)],
-            idempotencyKey: newIdempotencyKey(),
+            skipIds: exclude,
           }),
-          5000,
+          7000,
           'sparksRail'
         ).catch(() => null);
         if (page?.session) this.sparksRailSession = page.session;
@@ -2566,7 +2796,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   }
 
   openCreate(): void {
-    // Prefer Post composer when a quote draft is waiting (Hubs Repost).
+    // Quote drafts still use the modal; otherwise expand the in-feed composer.
     try {
       const raw = sessionStorage.getItem('matterya.share.quote');
       if (raw) {
@@ -2576,22 +2806,172 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     } catch {
       // ignore
     }
-    // Same create sheet as bottom-tabs (Post | Hubs video) — iOS CreateMenuSheet.
+    this.expandComposer('post');
+  }
+
+  expandComposer(mode: 'post' | 'hub' = 'post'): void {
+    this.composerMode = mode;
+    this.composerExpanded = true;
+    this.composerError = '';
+    this.composerMediaError = '';
+    this.paint();
+    void this.ensureComposerProfile();
+  }
+
+  collapseComposer(): void {
+    if (this.composerBusy) return;
+    this.composerExpanded = false;
+    this.composerBody = '';
+    this.composerError = '';
+    this.clearComposerMedia();
+    this.paint();
+  }
+
+  private async ensureComposerProfile(): Promise<void> {
     try {
-      window.dispatchEvent(new CustomEvent('matterya:open-create'));
-      return;
-    } catch {
-      // fall through
+      if (!this.meId) {
+        const user = await this.auth.getUser();
+        this.meId = user?.id ?? null;
+      }
+      if (!this.meId) {
+        this.composerError = 'Sign in to post.';
+        this.paint();
+        return;
+      }
+      if (this.composerCountryCode) return;
+      const { meProfile } = await this.profiles.meProfile().catch(() => ({ meProfile: null as any }));
+      this.composerCountryCode = String(meProfile?.country_code || this.homeCountry || '')
+        .trim()
+        .toUpperCase();
+      this.composerCountryName = String(
+        meProfile?.country_name || this.composerCountryCode || ''
+      ).trim();
+      this.composerCityName = meProfile?.city_name ? String(meProfile.city_name) : null;
+      if (!this.composerCountryCode) {
+        this.composerError = 'Finish profile setup (home country) before posting.';
+      }
+      this.paint();
+    } catch (e: any) {
+      this.composerError = e?.message || 'Could not load profile.';
+      this.paint();
     }
-    const code =
-      this.homeCountry ||
-      this.location.getCachedLocation()?.countryCode?.trim().toUpperCase() ||
-      null;
-    if (code) {
-      void this.router.navigate(['/country', code], { queryParams: { compose: '1' } });
+  }
+
+  onComposerMediaPicked(ev: Event): void {
+    const input = ev.target as HTMLInputElement | null;
+    const file = input?.files?.[0] || null;
+    if (input) input.value = '';
+    if (!file) return;
+    const isImage = file.type.startsWith('image/');
+    const isVideo = file.type.startsWith('video/');
+    if (this.composerMode === 'hub') {
+      if (!isVideo) {
+        this.composerMediaError = 'Hubs uploads need a video file.';
+        this.paint();
+        return;
+      }
+    } else if (!isImage && !isVideo) {
+      this.composerMediaError = 'Only images or videos are allowed.';
+      this.paint();
       return;
     }
-    void this.router.navigate(['/search']);
+    const maxBytes = isVideo ? 40 * 1024 * 1024 : 12 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      this.composerMediaError = `File too large. Max ${isVideo ? '40MB' : '12MB'}.`;
+      this.paint();
+      return;
+    }
+    this.clearComposerMedia();
+    this.composerMediaFile = file;
+    this.composerMediaType = isVideo ? 'video' : 'image';
+    this.composerMediaPreview = URL.createObjectURL(file);
+    this.composerMediaError = '';
+    this.paint();
+  }
+
+  clearComposerMedia(): void {
+    if (this.composerMediaPreview) {
+      try {
+        URL.revokeObjectURL(this.composerMediaPreview);
+      } catch {
+        // ignore
+      }
+    }
+    this.composerMediaFile = null;
+    this.composerMediaPreview = '';
+    this.composerMediaType = null;
+    this.composerMediaError = '';
+  }
+
+  async submitComposer(): Promise<void> {
+    if (!this.canSubmitComposer || this.composerBusy || !this.meId) return;
+    await this.ensureComposerProfile();
+    const body = this.composerBody.trim();
+    if (this.composerMode === 'hub') {
+      if (!this.composerMediaFile || this.composerMediaType !== 'video') {
+        this.composerError = 'Choose a video to publish on Hubs.';
+        this.paint();
+        return;
+      }
+    } else if (!body && !this.composerMediaFile) {
+      this.composerError = 'Add text or media before posting.';
+      this.paint();
+      return;
+    }
+    if (!this.composerCountryCode || !this.composerCountryName) {
+      this.composerError = 'Home country missing. Finish profile setup.';
+      this.paint();
+      return;
+    }
+
+    this.composerBusy = true;
+    this.composerError = '';
+    this.paint();
+    try {
+      let mediaType: string | null = null;
+      let mediaUrl: string | null = null;
+      if (this.composerMediaFile) {
+        const upload = await this.media.uploadPostMedia(this.composerMediaFile);
+        mediaUrl = upload.publicUrl;
+        mediaType =
+          this.composerMediaType ||
+          (this.composerMediaFile.type.startsWith('video/') ? 'video' : 'image');
+      }
+      const isHub = this.composerMode === 'hub';
+      const created = await this.postsService.createPost({
+        authorId: this.meId,
+        title: isHub ? body.slice(0, 120) || null : null,
+        body: body || (mediaType === 'video' ? 'Video' : 'Photo'),
+        countryCode: this.composerCountryCode,
+        countryName: this.composerCountryName,
+        cityName: this.composerCityName,
+        mediaType: isHub ? 'video' : mediaType,
+        mediaUrl,
+        sharedPostId: null,
+        externalRefType: isHub ? 'hub' : null,
+        externalRefId: isHub ? 'uploads' : null,
+      });
+      this.collapseComposer();
+      if (isHub) {
+        void this.router.navigate(['/hubs', 'watch', created.id], {
+          state: { post: created, seedPost: created },
+        });
+      } else {
+        // Soft-insert onto Home without a full reshape.
+        this.posts = [created, ...this.posts.filter((p) => p.id !== created.id)];
+        this.persistHomeCache();
+        this.paint();
+        void this.router.navigate(['/post', created.id], {
+          state: { post: created, seedPost: created },
+        });
+      }
+    } catch (e: any) {
+      this.composerError =
+        e?.message || (this.composerMode === 'hub' ? 'Could not publish.' : 'Could not post.');
+    } finally {
+      this.composerBusy = false;
+      this.paint();
+    }
   }
 
   private formatMix(

@@ -1860,77 +1860,57 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     }, 12000);
 
     try {
-      // iOS ReelsVerticalFeed: thin /v1/sparks is the spine — never GraphQL country/discover
-      // on cold open (those diluted MIND and stampeded -1001).
-      // Player uses its own MIND session so the pool ≠ Home Sparks strip.
-      this.sparksPlayerSession = this.sparksPlayerSession || `sp-${Date.now().toString(36)}`;
-      const thin = await this.withTimeout(
-        this.surface.fetchSparks(24, null, null, {
-          session: this.sparksPlayerSession,
+      // iOS beginFreshSparksSession surface spine: multi-page /v1/sparks, skip viewed.
+      // Fresh MIND session every open so the player pool ≠ sticky Home strip / last open.
+      this.sparksPlayerSession = `sp-${Date.now().toString(36)}-${Math.random()
+        .toString(36)
+        .slice(2, 8)}`;
+      const surface = await this.withTimeout(
+        this.surface.fetchSparksPages(48, {
+          startingCursor: null,
+          maxPages: 4,
           excludeIds: [...this.viewedPostIds],
+          session: this.sparksPlayerSession,
+          skipIds: this.viewedPostIds,
         }),
-        7000,
-        'thinSparks'
+        9000,
+        'thinSparksPages'
       ).catch(() => null);
 
-      let pool: CountryPost[] = thin?.items || [];
-      this.sparksCursor = thin?.nextCursor ?? null;
-      if (thin?.session) this.sparksPlayerSession = thin.session;
-
-      // Page another /v1/sparks leaf when the first page is thin — still MIND, no GraphQL.
-      if (pool.length < 12 && this.sparksCursor) {
-        const more = await this.withTimeout(
-          this.surface.fetchSparks(24, this.sparksCursor, null, {
-            session: this.sparksPlayerSession,
-            excludeIds: [...pool.map((p) => p.id), ...this.viewedPostIds],
-          }),
-          7000,
-          'thinSparks2'
-        ).catch(() => null);
-        if (more?.items?.length) {
-          pool = this.mergeUnique(pool, more.items);
-          this.sparksCursor = more.nextCursor ?? this.sparksCursor;
-          if (more.session) this.sparksPlayerSession = more.session;
-        }
-      }
+      let pool: CountryPost[] = surface?.items || [];
+      this.sparksCursor = surface?.nextCursor ?? null;
+      if (surface?.session) this.sparksPlayerSession = surface.session;
 
       // GraphQL discoverSparks only when the Sparks surface is empty (last resort).
       if (!pool.length) {
         const discovered = await this.withTimeout(
-          this.postsService.discoverSparks(24, []),
+          this.postsService.discoverSparks(24, [...this.viewedPostIds]),
           8000,
           'discoverSparks'
         ).catch(() => [] as CountryPost[]);
-        pool = discovered || [];
+        pool = (discovered || []).filter((p) => p?.id && !this.viewedPostIds.has(p.id));
       }
 
-      pool = await this.playback.freshenPosts(pool, 12).catch(() => pool);
+      // Drop viewed immediately — never park them at the head of a fresh open.
+      pool = pool.filter((p) => p?.id && !this.viewedPostIds.has(p.id));
+
+      // Tip-only freshen — full-pool /v1/playback stampeded cold open (web felt frozen).
+      const tip = pool.slice(0, 4);
+      await this.playback.freshenPosts(tip, 4).catch(() => tip);
       for (const p of pool) {
         const src = this.playback.resolvedSrc(p) || this.rawVideoUrl(p);
         if (src) this.resolvedSrc.set(p.id, src);
       }
 
       this.posts = pool;
-      const playableFresh = pool.filter(
+      const playable = pool.filter(
         (p) =>
           !!this.reelMediaSrc(p) &&
           this.passesFeedback(p) &&
           !isAdultPost(p) &&
           !this.viewedPostIds.has(p.id)
       );
-      // Prefer unwatched; when the unwatched pool is thin, recycle viewed at the tail
-      // so Sparks never looks empty after a long session (API still has nextCursor).
-      let playable = playableFresh;
-      if (playable.length < 8) {
-        const recycle = pool.filter(
-          (p) =>
-            !!this.reelMediaSrc(p) &&
-            this.passesFeedback(p) &&
-            !isAdultPost(p) &&
-            this.viewedPostIds.has(p.id)
-        );
-        playable = this.mergeUnique(playable, recycle);
-      }
+      // Unwatched only on open — recycle only after the cursor is exhausted (loadMore).
       this.videoPosts = this.orderUnwatchedStable(playable);
       if (!this.countryName) {
         this.countryName =
@@ -1945,8 +1925,8 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       const first = this.videoPosts[0];
       if (first) this.mediaSession.claimSparks(first.id);
       this.warmPlaybackWindow(this.activeIndex);
-      // Keep paging while the deck is short.
-      if (this.videoPosts.length < 12 && this.sparksCursor) {
+      // Keep paging while the deck is short — deep pool, no viewed recycle yet.
+      if (this.videoPosts.length < 16 && this.sparksCursor) {
         void this.loadMoreReels();
       }
     } catch (e: any) {
@@ -1958,44 +1938,46 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     }
   }
 
-  /** iOS ReelsVerticalFeed.loadMoreReels — append next /v1/sparks page. */
+  /** iOS ReelsVerticalFeed.loadMoreReels — walk more /v1/sparks pages (big pool). */
   private async loadMoreReels(): Promise<void> {
     if (this.loadingMore || this.loading) return;
     this.loadingMore = true;
     try {
-      // Exclude only what's already on the deck — do not starve the API with the
-      // entire lifetime viewed set (that made Sparks look "limited").
       const excludeIds = [
         ...this.videoPosts.map((p) => p.id),
         ...this.viewedPostIds,
       ];
-      const page = await this.surface.fetchSparks(24, this.sparksCursor, null, {
-        session: this.sparksPlayerSession,
-        excludeIds,
-      });
-      if (!page?.items?.length) {
-        // iOS: memory catalog / soft-recycle — GraphQL discover only if surface has no cursor.
-        if (this.sparksCursor) {
-          // Cursor advanced empty page — keep paging chance on next scroll.
+      // Prefer multi-page walk from current cursor (same spine as open).
+      if (this.sparksCursor) {
+        const surface = await this.surface.fetchSparksPages(36, {
+          startingCursor: this.sparksCursor,
+          maxPages: 3,
+          excludeIds,
+          session: this.sparksPlayerSession,
+          skipIds: new Set(excludeIds),
+        });
+        this.sparksCursor = surface.nextCursor;
+        if (surface.session) this.sparksPlayerSession = surface.session;
+        if (surface.items.length) {
+          const tip = surface.items.slice(0, 4);
+          await this.playback.freshenPosts(tip, 4).catch(() => tip);
+          this.appendPlayable(surface.items, { allowViewed: false });
           return;
         }
-        const discovered = await this.postsService
-          .discoverSparks(
-            24,
-            this.videoPosts.map((p) => p.id)
-          )
-          .catch(() => [] as CountryPost[]);
-        if (!discovered.length) {
-          this.appendPlayable(this.posts, { allowViewed: true });
-          return;
-        }
-        const freshened = await this.playback.freshenPosts(discovered, 16).catch(() => discovered);
-        this.appendPlayable(freshened, { allowViewed: this.videoPosts.length < 8 });
+      }
+      // Cursor exhausted — GraphQL last resort, then soft-recycle viewed at the tail only.
+      const discovered = await this.postsService
+        .discoverSparks(24, this.videoPosts.map((p) => p.id))
+        .catch(() => [] as CountryPost[]);
+      if (discovered.length) {
+        const tip = discovered.slice(0, 4);
+        await this.playback.freshenPosts(tip, 4).catch(() => tip);
+        this.appendPlayable(discovered, { allowViewed: false });
         return;
       }
-      this.sparksCursor = page.nextCursor;
-      const freshened = await this.playback.freshenPosts(page.items, 16).catch(() => page.items);
-      this.appendPlayable(freshened, { allowViewed: this.videoPosts.length < 8 });
+      if (this.videoPosts.length < 6) {
+        this.appendPlayable(this.posts, { allowViewed: true });
+      }
     } finally {
       this.loadingMore = false;
       this.paint();
