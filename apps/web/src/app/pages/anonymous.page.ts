@@ -10,6 +10,7 @@ import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 
 import { BottomTabsComponent } from '../components/bottom-tabs.component';
+import { VideoPlayerComponent } from '../components/video-player.component';
 import { MatteryaCopy } from '../core/copy/matterya-copy';
 import {
   AnonymousComment,
@@ -33,6 +34,7 @@ import {
   sharePreviewLabel,
 } from '../core/utils/message-share.util';
 import { displayText } from '../core/utils/content-sanitize';
+import { postLooksLikeVideo, resolveMediaUrl } from '../core/utils/media-url.util';
 
 type Phase =
   | 'loading'
@@ -73,9 +75,51 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
 @Component({
   selector: 'app-anonymous-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, BottomTabsComponent],
+  imports: [CommonModule, FormsModule, BottomTabsComponent, VideoPlayerComponent],
   template: `
     <div class="anon-shell m-social-shell">
+      <ng-template #masqMedia let-p="post" let-detail="detail">
+        <div
+          class="post-media"
+          *ngIf="postMediaSrc(p) as src"
+          [class.is-detail]="detail"
+          (click)="$event.stopPropagation()"
+        >
+          <img
+            *ngIf="postHasImage(p)"
+            class="post-media-img"
+            [class.zoomable]="true"
+            [src]="src"
+            alt=""
+            loading="lazy"
+            decoding="async"
+            (error)="onPostMediaError(p, $event)"
+            (click)="openImageLightbox(src); $event.stopPropagation()"
+          />
+          <ng-container *ngIf="postHasVideo(p)">
+            <app-video-player
+              *ngIf="detail || playingMasqPostId === p.id"
+              [src]="src"
+              [poster]="postPosterSrc(p)"
+              [adPlacement]="'video'"
+              [adPostId]="p.id"
+              [tapBehavior]="'toggle'"
+              [showsControls]="!!detail"
+            ></app-video-player>
+            <button
+              *ngIf="!detail && playingMasqPostId !== p.id"
+              type="button"
+              class="masq-video-poster"
+              (click)="playMasqVideo(p); $event.stopPropagation()"
+              aria-label="Play video"
+            >
+              <img *ngIf="postPosterSrc(p) as poster" [src]="poster" alt="" loading="lazy" />
+              <span class="masq-video-play" aria-hidden="true">▶</span>
+            </button>
+          </ng-container>
+        </div>
+      </ng-template>
+
       <header class="anon-top">
         <div class="anon-top-row">
           <!-- Leading slot always reserved so brand stays centered and actions never overlay. -->
@@ -418,6 +462,9 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
           </div>
           <h2 class="post-title" *ngIf="displayBody(p.title)">{{ displayBody(p.title) }}</h2>
           <p class="post-body" *ngIf="displayBody(p.body)">{{ displayBody(p.body) }}</p>
+          <ng-container
+            *ngTemplateOutlet="masqMedia; context: { post: p, detail: false }"
+          ></ng-container>
           <div class="post-actions" (click)="$event.stopPropagation()">
             <button type="button" class="vote" [class.on]="p.my_vote === 1" (click)="votePost(p, 1)" aria-label="Like">
               <svg class="thumb" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 21h4V9H2v12zm20-11h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L15.17 3 8.59 9.58C8.22 9.95 8 10.45 8 11v8c0 1.1.9 2 2 2h7c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2c0-1.1-.9-2-2-2z"/></svg>
@@ -502,6 +549,9 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
             </div>
             <h2 class="post-title" *ngIf="displayBody(p.title)">{{ displayBody(p.title) }}</h2>
             <p class="post-body" *ngIf="displayBody(p.body)">{{ displayBody(p.body) }}</p>
+            <ng-container
+              *ngTemplateOutlet="masqMedia; context: { post: p, detail: false }"
+            ></ng-container>
           </article>
         </section>
       </main>
@@ -614,6 +664,9 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
             </div>
             <h2 *ngIf="displayBody(p.title)">{{ displayBody(p.title) }}</h2>
             <p *ngIf="displayBody(p.body)">{{ displayBody(p.body) }}</p>
+            <ng-container
+              *ngTemplateOutlet="masqMedia; context: { post: p, detail: false }"
+            ></ng-container>
             <div class="post-actions" (click)="$event.stopPropagation()">
               <button type="button" class="vote" [class.on]="p.my_vote === 1" (click)="votePost(p, 1)" aria-label="Like">
                 <svg class="thumb" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 21h4V9H2v12zm20-11h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L15.17 3 8.59 9.58C8.22 9.95 8 10.45 8 11v8c0 1.1.9 2 2 2h7c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2c0-1.1-.9-2-2-2z"/></svg>
@@ -761,6 +814,9 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
             </div>
             <h2 class="post-title" *ngIf="displayBody(p.title)">{{ displayBody(p.title) }}</h2>
             <p class="post-body" *ngIf="displayBody(p.body)">{{ displayBody(p.body) }}</p>
+            <ng-container
+              *ngTemplateOutlet="masqMedia; context: { post: p, detail: false }"
+            ></ng-container>
             <div class="post-actions" (click)="$event.stopPropagation()">
               <button type="button" class="vote" [class.on]="p.my_vote === 1" (click)="votePost(p, 1)" aria-label="Like">
                 <svg class="thumb" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 21h4V9H2v12zm20-11h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L15.17 3 8.59 9.58C8.22 9.95 8 10.45 8 11v8c0 1.1.9 2 2 2h7c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2c0-1.1-.9-2-2-2z"/></svg>
@@ -808,6 +864,9 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
             </div>
             <h1 class="post-title" *ngIf="displayBody(post.title)">{{ displayBody(post.title) }}</h1>
             <p class="post-body detail-body" *ngIf="displayBody(post.body)">{{ displayBody(post.body) }}</p>
+            <ng-container
+              *ngTemplateOutlet="masqMedia; context: { post: post, detail: true }"
+            ></ng-container>
             <div class="post-actions">
               <button type="button" class="vote" [class.on]="post.my_vote === 1" (click)="votePost(post, 1)" aria-label="Like">
                 <svg class="thumb" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 21h4V9H2v12zm20-11h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L15.17 3 8.59 9.58C8.22 9.95 8 10.45 8 11v8c0 1.1.9 2 2 2h7c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2c0-1.1-.9-2-2-2z"/></svg>
@@ -886,6 +945,20 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       </main>
 
       <app-bottom-tabs></app-bottom-tabs>
+
+      <div class="lightbox" *ngIf="lightboxUrl" (click)="closeImageLightbox()">
+        <div class="lightbox-frame" (click)="$event.stopPropagation()">
+          <img [src]="lightboxUrl" alt="Full size" />
+        </div>
+        <button
+          class="lightbox-close"
+          type="button"
+          aria-label="Close"
+          (click)="closeImageLightbox()"
+        >
+          ×
+        </button>
+      </div>
     </div>
   `,
   styles: [
@@ -1435,6 +1508,101 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         letter-spacing: 0.01em;
         white-space: pre-wrap;
       }
+      .post-media {
+        margin: 0.75rem 0 0;
+        width: calc(100% + (var(--masq-card-pad) * 2));
+        margin-left: calc(-1 * var(--masq-card-pad));
+        margin-right: calc(-1 * var(--masq-card-pad));
+        overflow: hidden;
+        background: #111;
+        position: relative;
+      }
+      .post-media.is-detail {
+        border-radius: 10px;
+        width: 100%;
+        margin-left: 0;
+        margin-right: 0;
+      }
+      .post-media-img {
+        display: block;
+        width: 100%;
+        height: auto;
+        max-height: min(72vh, 720px);
+        object-fit: contain;
+        background: #111;
+        cursor: zoom-in;
+      }
+      .post-media.is-detail .post-media-img {
+        max-height: min(82vh, 960px);
+      }
+      .masq-video-poster {
+        position: relative;
+        display: block;
+        width: 100%;
+        border: 0;
+        padding: 0;
+        margin: 0;
+        background: #111;
+        cursor: pointer;
+        min-height: 180px;
+      }
+      .masq-video-poster img {
+        display: block;
+        width: 100%;
+        max-height: 420px;
+        min-height: 180px;
+        object-fit: cover;
+        background: #111;
+      }
+      .masq-video-play {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        color: #fff;
+        font-size: 28px;
+        text-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
+        background: radial-gradient(circle at center, rgba(0, 0, 0, 0.28), transparent 62%);
+        pointer-events: none;
+      }
+      .lightbox {
+        position: fixed;
+        inset: 0;
+        z-index: 12000;
+        background: rgba(10, 10, 12, 0.92);
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        box-sizing: border-box;
+      }
+      .lightbox-frame {
+        max-width: min(96vw, 1200px);
+        max-height: 92vh;
+        display: grid;
+        place-items: center;
+      }
+      .lightbox-frame img {
+        max-width: 96vw;
+        max-height: 92vh;
+        width: auto;
+        height: auto;
+        object-fit: contain;
+        border-radius: 8px;
+      }
+      .lightbox-close {
+        position: fixed;
+        top: 16px;
+        right: 16px;
+        width: 44px;
+        height: 44px;
+        border-radius: 999px;
+        border: 0;
+        background: rgba(255, 255, 255, 0.14);
+        color: #fff;
+        font-size: 28px;
+        line-height: 1;
+        cursor: pointer;
+      }
       .space-meta,
       .post-meta {
         display: flex;
@@ -1819,6 +1987,11 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
   spacesError = '';
 
   feedPosts: AnonymousPost[] = [];
+  /** Single Masquerade feed/space video mount — posters elsewhere stay silent. */
+  playingMasqPostId: string | null = null;
+  lightboxUrl: string | null = null;
+  /** Hide broken media tiles after img error (expired signed URL, etc.). */
+  private mediaBrokenIds = new Set<string>();
   feedCursor: string | null = null;
   feedLoading = false;
   feedError = '';
@@ -2337,6 +2510,10 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
     if (this.feedLoading) return;
     this.feedLoading = true;
     const keepPainted = reset && this.feedPosts.length > 0;
+    if (reset) {
+      this.mediaBrokenIds.clear();
+      this.playingMasqPostId = null;
+    }
     if (reset && !keepPainted) {
       this.feedPosts = [];
       this.feedCursor = null;
@@ -2396,6 +2573,75 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
   get showManualLoadMore(): boolean {
     if (typeof document === 'undefined' || typeof window === 'undefined') return false;
     return document.documentElement.scrollHeight <= window.innerHeight + 240;
+  }
+
+  @HostListener('document:keydown.escape', ['$event'])
+  onEscape(event: Event): void {
+    if (this.lightboxUrl) {
+      event.preventDefault();
+      this.closeImageLightbox();
+    }
+  }
+
+  postMediaSrc(post: AnonymousPost | null | undefined): string | null {
+    if (!post?.id || this.mediaBrokenIds.has(post.id)) return null;
+    const media = resolveMediaUrl(post.media_url || '');
+    if (media) return media;
+    const thumb = resolveMediaUrl(post.thumb_url || '');
+    return thumb || null;
+  }
+
+  postPosterSrc(post: AnonymousPost | null | undefined): string | null {
+    if (!post) return null;
+    const thumb = resolveMediaUrl(post.thumb_url || '');
+    if (thumb) return thumb;
+    return null;
+  }
+
+  postHasImage(post: AnonymousPost | null | undefined): boolean {
+    if (!post || !this.postMediaSrc(post)) return false;
+    if (this.postHasVideo(post)) return false;
+    const t = String(post.media_type || '').toLowerCase();
+    if (t === 'image' || t === 'gif' || t === 'photo') return true;
+    if (!t || t === 'none') {
+      // URL present without type — treat as image when it does not look like video.
+      return !postLooksLikeVideo(post);
+    }
+    return false;
+  }
+
+  postHasVideo(post: AnonymousPost | null | undefined): boolean {
+    if (!post || !this.postMediaSrc(post)) return false;
+    const t = String(post.media_type || '').toLowerCase();
+    if (t === 'video' || t === 'reel' || t === 'gifv') return true;
+    return postLooksLikeVideo(post);
+  }
+
+  playMasqVideo(post: AnonymousPost): void {
+    if (!post?.id) return;
+    this.playingMasqPostId = post.id;
+    this.paint();
+  }
+
+  openImageLightbox(url: string | null | undefined): void {
+    const next = String(url || '').trim();
+    if (!next) return;
+    this.lightboxUrl = next;
+    this.paint();
+  }
+
+  closeImageLightbox(): void {
+    if (!this.lightboxUrl) return;
+    this.lightboxUrl = null;
+    this.paint();
+  }
+
+  onPostMediaError(post: AnonymousPost, event?: Event): void {
+    if (!post?.id) return;
+    this.mediaBrokenIds.add(post.id);
+    const img = event?.target as HTMLImageElement | null;
+    if (img?.style) img.style.display = 'none';
+    this.paint();
   }
 
   @HostListener('window:scroll')

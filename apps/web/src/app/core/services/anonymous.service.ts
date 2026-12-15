@@ -60,7 +60,43 @@ export type AnonymousPost = {
   created_at: string;
   edited_at: string | null;
   my_vote?: number;
+  /** image | gif | video — API returns these; web must render them. */
+  media_type?: string | null;
+  media_url?: string | null;
+  thumb_url?: string | null;
 };
+
+/** Keep snake_case media fields even if a layer camelCases the payload. */
+export function normalizeAnonymousPost(raw: any): AnonymousPost {
+  const p = raw && typeof raw === 'object' ? raw : {};
+  const mediaType =
+    p.media_type ?? p.mediaType ?? null;
+  const mediaUrl =
+    p.media_url ?? p.mediaUrl ?? null;
+  const thumbUrl =
+    p.thumb_url ?? p.thumbUrl ?? null;
+  return {
+    ...p,
+    media_type: mediaType == null || mediaType === '' ? null : String(mediaType),
+    media_url:
+      mediaUrl == null || mediaUrl === ''
+        ? null
+        : typeof mediaUrl === 'string'
+          ? mediaUrl
+          : String(mediaUrl),
+    thumb_url:
+      thumbUrl == null || thumbUrl === ''
+        ? null
+        : typeof thumbUrl === 'string'
+          ? thumbUrl
+          : String(thumbUrl),
+  } as AnonymousPost;
+}
+
+export function normalizeAnonymousPosts(raw: any): AnonymousPost[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(normalizeAnonymousPost);
+}
 
 export type AnonymousComment = {
   id: string;
@@ -250,33 +286,55 @@ export class AnonymousService {
       limit: String(Math.min(Math.max(opts?.limit ?? 20, 1), 48)),
     };
     if (opts?.cursor) q['cursor'] = opts.cursor;
-    return this.request(
+    const res = await this.request<any>(
       'GET',
       `/v1/anonymous/spaces/${encodeURIComponent(spaceId)}/posts`,
       undefined,
       q
     );
+    if ('ok' in res && res.ok === false) return res as AnonymousApiError;
+    const data = res?.data ?? res;
+    const posts = normalizeAnonymousPosts(
+      Array.isArray(data?.posts)
+        ? data.posts
+        : Array.isArray(data?.items)
+          ? data.items
+          : []
+    );
+    return {
+      ok: true,
+      posts,
+      next_cursor: data?.next_cursor ?? data?.nextCursor ?? null,
+    };
   }
 
   async createPost(
     spaceId: string,
     input: { title?: string; body: string }
   ): Promise<{ ok: true; post: AnonymousPost } | AnonymousApiError> {
-    return this.request(
+    const res = await this.request<any>(
       'POST',
       `/v1/anonymous/spaces/${encodeURIComponent(spaceId)}/posts`,
       input
     );
+    if ('ok' in res && res.ok === false) return res as AnonymousApiError;
+    const data = res?.data ?? res;
+    const postRaw = data?.post ?? data;
+    return { ok: true, post: normalizeAnonymousPost(postRaw) };
   }
 
   async getPost(postId: string): Promise<
     | { ok: true; post: AnonymousPost }
     | AnonymousApiError
   > {
-    return this.request(
+    const res = await this.request<any>(
       'GET',
       `/v1/anonymous/posts/${encodeURIComponent(postId)}`
     );
+    if ('ok' in res && res.ok === false) return res as AnonymousApiError;
+    const data = res?.data ?? res;
+    const postRaw = data?.post ?? data;
+    return { ok: true, post: normalizeAnonymousPost(postRaw) };
   }
 
   async listComments(postId: string): Promise<
@@ -338,11 +396,13 @@ export class AnonymousService {
     const res = await this.request<any>('GET', '/v1/anonymous/feed', undefined, q);
     if ('ok' in res && res.ok === false) return res as AnonymousApiError;
     const data = res?.data ?? res;
-    const posts: AnonymousPost[] = Array.isArray(data?.posts)
-      ? data.posts
-      : Array.isArray(data?.items)
-        ? data.items
-        : [];
+    const posts = normalizeAnonymousPosts(
+      Array.isArray(data?.posts)
+        ? data.posts
+        : Array.isArray(data?.items)
+          ? data.items
+          : []
+    );
     const mind = data?.mind && typeof data.mind === 'object' ? data.mind : null;
     const mixRaw = Array.isArray(mind?.candidateMix)
       ? mind.candidateMix
@@ -396,7 +456,7 @@ export class AnonymousService {
           ? data.profiles
           : [],
       spaces: Array.isArray(data?.spaces) ? data.spaces : [],
-      posts: Array.isArray(data?.posts) ? data.posts : [],
+      posts: normalizeAnonymousPosts(Array.isArray(data?.posts) ? data.posts : []),
     };
   }
 
@@ -460,11 +520,13 @@ export class AnonymousService {
     );
     if ('ok' in res && res.ok === false) return res as AnonymousApiError;
     const data = res?.data ?? res;
-    const posts: AnonymousPost[] = Array.isArray(data?.posts)
-      ? data.posts
-      : Array.isArray(data?.items)
-        ? data.items
-        : [];
+    const posts = normalizeAnonymousPosts(
+      Array.isArray(data?.posts)
+        ? data.posts
+        : Array.isArray(data?.items)
+          ? data.items
+          : []
+    );
     return {
       ok: true,
       posts,
