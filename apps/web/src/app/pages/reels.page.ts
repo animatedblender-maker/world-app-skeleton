@@ -30,6 +30,11 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
 const SPARKS_VIEWED_KEY = 'matterya.sparks.viewed.v1';
 import { CountryPost, PostComment } from '../core/models/post.model';
 import { displayText, isAdultPost } from '../core/utils/content-sanitize';
+import {
+  breakAdjacentSameMedia,
+  dedupeHomeFeedContent,
+  homeFeedContentKey,
+} from '../core/utils/home-feed-content-key';
 import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util';
 
 /** iOS FeedFeedbackStore — suppress Not interested / Hide across Sparks session. */
@@ -1893,6 +1898,8 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
 
       // Drop viewed immediately — never park them at the head of a fresh open.
       pool = pool.filter((p) => p?.id && !this.viewedPostIds.has(p.id));
+      // Same underlying clip once — never stack original + re-shares (iOS content key).
+      pool = breakAdjacentSameMedia(dedupeHomeFeedContent(pool));
 
       // Tip-only freshen — full-pool /v1/playback stampeded cold open (web felt frozen).
       const tip = pool.slice(0, 4);
@@ -1911,7 +1918,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
           !this.viewedPostIds.has(p.id)
       );
       // Unwatched only on open — recycle only after the cursor is exhausted (loadMore).
-      this.videoPosts = this.orderUnwatchedStable(playable);
+      this.videoPosts = breakAdjacentSameMedia(this.orderUnwatchedStable(playable));
       if (!this.countryName) {
         this.countryName =
           this.videoPosts.find((p) => p.country_name)?.country_name ||
@@ -1989,33 +1996,51 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     opts: { allowViewed?: boolean } = {}
   ): void {
     const seen = new Set(this.videoPosts.map((p) => p.id));
+    const seenKeys = new Set(
+      this.videoPosts.map((p) => homeFeedContentKey(p)).filter(Boolean)
+    );
     const keepHead = this.continuePostId;
     const allowViewed = !!opts.allowViewed || this.videoPosts.length < 8;
     const added: CountryPost[] = [];
+    let prevKey =
+      this.videoPosts.length > 0
+        ? homeFeedContentKey(this.videoPosts[this.videoPosts.length - 1])
+        : '';
+    const deferred: CountryPost[] = [];
     for (const post of batch) {
       if (!post?.id || seen.has(post.id)) continue;
+      const key = homeFeedContentKey(post);
+      if (key && seenKeys.has(key)) continue;
       if (this.viewedPostIds.has(post.id) && post.id !== keepHead && !allowViewed) continue;
       if (!this.passesFeedback(post) || isAdultPost(post)) continue;
       const src = this.playback.resolvedSrc(post) || this.rawVideoUrl(post);
       if (!src) continue;
       this.resolvedSrc.set(post.id, src);
+      // Defer same-media neighbor — never stack identical clips back-to-back.
+      if (key && prevKey && key === prevKey) {
+        deferred.push(post);
+        continue;
+      }
       seen.add(post.id);
+      if (key) seenKeys.add(key);
+      added.push(post);
+      prevKey = key || prevKey;
+    }
+    for (const post of deferred) {
+      if (!post?.id || seen.has(post.id)) continue;
+      const key = homeFeedContentKey(post);
+      if (key && seenKeys.has(key)) continue;
+      seen.add(post.id);
+      if (key) seenKeys.add(key);
       added.push(post);
     }
     if (!added.length) return;
-    this.videoPosts = [...this.videoPosts, ...added];
+    this.videoPosts = breakAdjacentSameMedia([...this.videoPosts, ...added]);
     this.posts = this.mergeUnique(this.posts, added);
   }
 
   private mergeUnique(primary: CountryPost[], extra: CountryPost[]): CountryPost[] {
-    const seen = new Set<string>();
-    const out: CountryPost[] = [];
-    for (const post of [...primary, ...extra]) {
-      if (!post?.id || seen.has(post.id)) continue;
-      seen.add(post.id);
-      out.push(post);
-    }
-    return out;
+    return breakAdjacentSameMedia(dedupeHomeFeedContent([...primary, ...extra]));
   }
 
   private async ensurePlayable(post: CountryPost, force = false): Promise<void> {

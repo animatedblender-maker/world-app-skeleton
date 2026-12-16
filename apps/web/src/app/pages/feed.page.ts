@@ -40,6 +40,11 @@ import { HubsCatalogService } from '../hubs/hubs-catalog.service';
 import type { CountryPost, ExternalNewsItem } from '../core/models/post.model';
 import { displayText, isAdultPost } from '../core/utils/content-sanitize';
 import {
+  breakAdjacentSameMedia,
+  dedupeHomeFeedContent,
+  homeFeedContentKey,
+} from '../core/utils/home-feed-content-key';
+import {
   postLooksLikeVideo,
   resolveAvatarUrl,
   resolveMediaUrl,
@@ -1174,11 +1179,14 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   /** iOS demoteRecentHead — last session's head goes to the tail; image cards hard-drop. */
   private demoteRecentHead(posts: CountryPost[]): CountryPost[] {
     const recent = this.readLastHeadIds();
-    if (!recent.size) return posts;
+    const recentKeys = this.readLastHeadKeys();
+    if (!recent.size && !recentKeys.size) return posts;
     const fresh: CountryPost[] = [];
     const stale: CountryPost[] = [];
     for (const post of posts) {
-      if (recent.has(post.id)) {
+      const key = homeFeedContentKey(post);
+      const wasHead = recent.has(post.id) || (!!key && recentKeys.has(key));
+      if (wasHead) {
         if (this.isImage(post) && !this.isVideo(post)) continue;
         stale.push(post);
       } else {
@@ -1186,14 +1194,17 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       }
     }
     if (!fresh.length) return posts;
-    return [...fresh, ...stale];
+    return breakAdjacentSameMedia([...fresh, ...stale]);
   }
 
   private rememberDisplayedHead(): void {
     try {
-      const ids = this.posts.slice(0, 24).map((p) => p.id).filter(Boolean);
+      const head = this.posts.slice(0, 24);
+      const ids = head.map((p) => p.id).filter(Boolean);
+      const keys = head.map((p) => homeFeedContentKey(p)).filter(Boolean);
       if (!ids.length) return;
       const prev = this.readLastHeadIds();
+      const prevKeys = this.readLastHeadKeys();
       const merged: string[] = [];
       const seen = new Set<string>();
       for (const id of [...ids, ...prev]) {
@@ -1202,9 +1213,33 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         merged.push(id);
         if (merged.length >= 120) break;
       }
+      const mergedKeys: string[] = [];
+      const seenKeys = new Set<string>();
+      for (const key of [...keys, ...prevKeys]) {
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        mergedKeys.push(key);
+        if (mergedKeys.length >= 120) break;
+      }
       sessionStorage.setItem(FeedPageComponent.HOME_LAST_HEAD_KEY, JSON.stringify(merged));
+      sessionStorage.setItem(
+        FeedPageComponent.HOME_LAST_HEAD_KEY + '.keys',
+        JSON.stringify(mergedKeys)
+      );
     } catch {
       // ignore
+    }
+  }
+
+  private readLastHeadKeys(): Set<string> {
+    try {
+      const raw = sessionStorage.getItem(FeedPageComponent.HOME_LAST_HEAD_KEY + '.keys');
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw) as unknown;
+      if (!Array.isArray(parsed)) return new Set();
+      return new Set(parsed.map((x) => String(x)).filter(Boolean));
+    } catch {
+      return new Set();
     }
   }
 
@@ -1944,6 +1979,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     }
 
     // Absolute ceiling: never leave Home on "Loading feed…" forever.
+    // Thin /v1/feed is fast; do not wait on Sparks/Hubs top-up before first paint.
     const hardStop = window.setTimeout(() => {
       if (!this.loading) return;
       this.loading = false;
@@ -1951,7 +1987,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         this.error = 'Feed is taking too long. Pull to refresh or try again.';
       }
       this.paint();
-    }, 10000);
+    }, 12000);
 
     try {
       const user = await this.withTimeout(this.auth.getUser(), 3000, 'auth').catch(() => null);
@@ -2057,24 +2093,26 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       feed = feed.filter(
         (p) => !(this.viewedVideoIds.has(p.id) && this.isVideo(p))
       );
-      // iOS: always soft-top-up Sparks + Hubs into the thin spine so weaveWrittenAmongMedia
-      // gets the same shortform/hub/tiktok/image/text inventory ratio (not sticky MIND-only).
+      // Collapse original + re-share of the same clip (iOS dedupeHomeFeedContent).
+      feed = breakAdjacentSameMedia(dedupeHomeFeedContent(feed));
+
+      // Critical path: paint thin spine ASAP. Sparks/Hubs top-up runs after paint
+      // (refillHomeFromPools) so Home never hits "taking too long" waiting on multi-page Sparks.
+      // Only block when thin is empty and we have nothing painted — short fallback budget.
       if (!feed.length && !hadCachedPaint) {
         feed = await this.mergeSparksHubsTopUp([], {
-          sparkLimit: 40,
-          hubLimit: 12,
+          sparkLimit: 24,
+          hubLimit: 8,
           forceSparkPagerReset: true,
+          maxSparkPages: 2,
+          timeoutMs: 4500,
         });
         if (feed.length) {
+          feed = breakAdjacentSameMedia(dedupeHomeFeedContent(feed));
           this.feedSurface = 'sparks_fallback';
           this.usingThinFeed = true;
           if (this.homeSparksSurfaceCursor) this.feedCursor = this.homeSparksSurfaceCursor;
         }
-      } else if (feed.length && !this.returningFromSparks) {
-        feed = await this.mergeSparksHubsTopUp(feed, {
-          sparkLimit: 28,
-          hubLimit: 12,
-        });
       }
 
       // Soft-merge ONLY when returning from Sparks (keep scroll place). Fresh Home visits
@@ -2113,9 +2151,9 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       // iOS WorldAppApp → unlockAutoplayAfterFirstPaint(100) after splash settle.
       this.scheduleAutoplayUnlock();
 
-      // After first paint: tip freshen first; defer rails so Home does not stampede.
+      // After first paint: top-up Sparks/Hubs ratio + tip freshen; defer rails.
       void this.freshenFeedHead();
-      void this.refillHomeFromPools(false);
+      void this.refillHomeFromPools(true);
       window.setTimeout(() => {
         void this.warmPostersAfterPaint();
         void this.refreshSparksRail(true);
@@ -2151,19 +2189,29 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       sparkLimit: number;
       hubLimit: number;
       forceSparkPagerReset?: boolean;
+      maxSparkPages?: number;
+      timeoutMs?: number;
     }
   ): Promise<CountryPost[]> {
     const exclude = new Set<string>([
       ...feed.map((p) => p.id).filter(Boolean),
       ...this.viewedVideoIds,
     ]);
+    const excludeKeys = new Set(
+      feed.map((p) => homeFeedContentKey(p)).filter(Boolean)
+    );
     if (opts.forceSparkPagerReset) this.homeSparksSurfaceCursor = null;
     const hubSession = this.hubsRailSession || newIdempotencyKey();
+    const sparkTimeout = opts.timeoutMs ?? 8000;
+    const hubTimeout = Math.min(5000, sparkTimeout);
     const [sparks, hubPage] = await Promise.all([
-      this.fetchSparksPagesForHome(opts.sparkLimit, exclude),
+      this.fetchSparksPagesForHome(opts.sparkLimit, exclude, {
+        maxPages: opts.maxSparkPages ?? 4,
+        timeoutMs: sparkTimeout,
+      }),
       this.withTimeout(
         this.surface.fetchHubsForYou(opts.hubLimit, null, { session: hubSession }),
-        5000,
+        hubTimeout,
         'hubTopUpMerge'
       ).catch(() => null),
     ]);
@@ -2172,21 +2220,27 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     const extra: CountryPost[] = [];
     for (const p of sparks) {
       if (!p?.id || exclude.has(p.id)) continue;
+      const key = homeFeedContentKey(p);
+      if (key && excludeKeys.has(key)) continue;
       if (this.postsService.isMoment(p) || isAdultPost(p)) continue;
       if (!this.postsService.isSpark(p) && !this.isVideo(p)) continue;
       exclude.add(p.id);
+      if (key) excludeKeys.add(key);
       extra.push(p);
     }
     for (const p of hubPage?.items || []) {
       if (!p?.id || exclude.has(p.id)) continue;
+      const key = homeFeedContentKey(p);
+      if (key && excludeKeys.has(key)) continue;
       if (isAdultPost(p) || this.postsService.isSpark(p)) continue;
       if (!this.isHubsShelfVideo(p) && !this.isVideo(p)) continue;
       if (this.viewedVideoIds.has(p.id)) continue;
       exclude.add(p.id);
+      if (key) excludeKeys.add(key);
       extra.push(p);
     }
     if (!extra.length) return feed;
-    return [...feed, ...extra];
+    return breakAdjacentSameMedia(dedupeHomeFeedContent([...feed, ...extra]));
   }
 
   /**
@@ -2194,18 +2248,19 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
    */
   private async fetchSparksPagesForHome(
     want: number,
-    excluding: Set<string>
+    excluding: Set<string>,
+    opts?: { maxPages?: number; timeoutMs?: number }
   ): Promise<CountryPost[]> {
     if (!this.sparksRailSession) this.sparksRailSession = newIdempotencyKey();
     const surface = await this.withTimeout(
       this.surface.fetchSparksPages(want, {
         startingCursor: this.homeSparksSurfaceCursor,
-        maxPages: 4,
+        maxPages: opts?.maxPages ?? 4,
         excludeIds: [...excluding],
         session: this.sparksRailSession,
         skipIds: excluding,
       }),
-      8000,
+      opts?.timeoutMs ?? 8000,
       'sparkPagesHome'
     ).catch(() => null);
     if (!surface) return [];
@@ -2537,12 +2592,14 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   /** Variety weave — iOS weaveWrittenAmongMedia (5 families); cap photos in first 12. */
   private weaveHomeMix(posts: CountryPost[]): CountryPost[] {
     if (posts.length <= 1) return posts;
+    // One card per underlying clip before weave (iOS dedupeHomeFeedContent).
+    const unique = dedupeHomeFeedContent(posts);
     const shortform: CountryPost[] = [];
     const tiktok: CountryPost[] = [];
     const hub: CountryPost[] = [];
     const image: CountryPost[] = [];
     const text: CountryPost[] = [];
-    for (const p of posts) {
+    for (const p of unique) {
       switch (this.homeKind(p)) {
         case 'shortform':
           shortform.push(p);
@@ -2578,35 +2635,39 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     let imagesInHead = 0;
     let guard = 0;
     let prev = '';
-    const take = (kind: string): CountryPost | null => {
+    let prevKey = '';
+    const take = (kind: string, avoidKey: string): CountryPost | null => {
       const q = queues[kind];
       if (!q?.length) return null;
-      return q.shift() || null;
+      if (!avoidKey) return q.shift() || null;
+      const idx = q.findIndex((p) => homeFeedContentKey(p) !== avoidKey);
+      if (idx < 0) return null;
+      return q.splice(idx, 1)[0] || null;
     };
     const canImage = (): boolean => {
       if (out.length < 12 && hasNonImage && imagesInHead >= 2) return false;
       if (prev === 'image' && hasNonImage) return false;
       return true;
     };
-    while (out.length < posts.length && guard < posts.length * 10) {
+    while (out.length < unique.length && guard < unique.length * 12) {
       guard += 1;
       const prefer = rotation[rot % rotation.length];
       rot += 1;
       let picked: CountryPost | null = null;
       if (prefer !== prev && (prefer !== 'image' || canImage())) {
-        picked = take(prefer);
+        picked = take(prefer, prevKey);
       }
       if (!picked) {
         for (const kind of ['shortform', 'hub', 'tiktok', 'text', 'image']) {
           if (kind === prev) continue;
           if (kind === 'image' && !canImage()) continue;
-          picked = take(kind);
+          picked = take(kind, prevKey);
           if (picked) break;
         }
       }
       if (!picked) {
         for (const kind of ['shortform', 'hub', 'tiktok', 'text', 'image']) {
-          picked = take(kind);
+          picked = take(kind, '');
           if (picked) break;
         }
       }
@@ -2614,9 +2675,10 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       const kind = this.homeKind(picked);
       if (kind === 'image' && out.length < 12) imagesInHead += 1;
       prev = kind;
+      prevKey = homeFeedContentKey(picked);
       out.push(picked);
     }
-    return out.length ? out : posts;
+    return out.length ? breakAdjacentSameMedia(out) : unique;
   }
 
   private async loadSecondary(
@@ -2722,12 +2784,18 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         if (page.modelVersion) this.feedModelVersion = page.modelVersion;
         if (page.candidateMix?.length) this.feedMixLabel = this.formatMix(page.candidateMix);
 
+        const seenKeys = new Set(
+          this.posts.map((p) => homeFeedContentKey(p)).filter(Boolean)
+        );
         for (const post of page.items || []) {
           if (!post?.id || seen.has(post.id)) continue;
+          const key = homeFeedContentKey(post);
+          if (key && seenKeys.has(key)) continue;
           if (this.postsService.isMoment(post) || isAdultPost(post)) continue;
           // FILO: watched videos stay out of the upcoming queue.
           if (this.viewedVideoIds.has(post.id) && this.isVideo(post)) continue;
           seen.add(post.id);
+          if (key) seenKeys.add(key);
           appended.push(post);
         }
         if (!appended.length && page.nextCursor && this.loadMoreWalks < 5) {

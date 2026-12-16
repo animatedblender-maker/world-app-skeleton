@@ -1,10 +1,13 @@
 import { CommonModule } from '@angular/common';
 import {
+  AfterViewChecked,
   ChangeDetectorRef,
   Component,
+  ElementRef,
   HostListener,
   OnDestroy,
   OnInit,
+  ViewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
@@ -477,14 +480,21 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
           </div>
         </article>
 
+        <!-- Endless sentinel — IntersectionObserver (body scroll can miss window:scroll). -->
+        <div
+          class="feed-endless-sentinel"
+          #feedEndlessSentinel
+          aria-hidden="true"
+          *ngIf="feedPosts.length"
+        ></div>
         <div class="feed-state soft" *ngIf="feedLoading && feedPosts.length">Loading more…</div>
         <button
           type="button"
           class="btn ghost load-more"
-          *ngIf="feedCursor && !feedLoading && showManualLoadMore"
+          *ngIf="feedHasMore && !feedLoading && feedPosts.length"
           (click)="loadMoreFeed()"
         >
-          Load more
+          {{ showManualLoadMore ? 'Load more' : 'See more posts' }}
         </button>
       </main>
 
@@ -1375,6 +1385,17 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       .btn.load-more {
         margin-top: 12px;
       }
+      .feed-endless-sentinel {
+        height: 1px;
+        width: 100%;
+        pointer-events: none;
+      }
+      .feed-state.soft {
+        margin: 10px 0 4px;
+        text-align: center;
+        color: var(--m-ink-muted, #948b82);
+        font-size: 13px;
+      }
       .skeleton {
         height: 96px;
         border-radius: 14px;
@@ -1958,7 +1979,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
     `,
   ],
 })
-export class AnonymousPageComponent implements OnInit, OnDestroy {
+export class AnonymousPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   readonly copy = MatteryaCopy;
   phase: Phase = 'loading';
   session: AnonymousSession | null = null;
@@ -1993,12 +2014,23 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
   /** Hide broken media tiles after img error (expired signed URL, etc.). */
   private mediaBrokenIds = new Set<string>();
   feedCursor: string | null = null;
+  /** Always true for soft-recycle endless (iOS AnonymousStore.feedHasMore). */
+  feedHasMore = true;
   feedLoading = false;
   feedError = '';
   feedSurface: string | null = null;
   feedModelVersion: string | null = null;
   feedMixLabel: string | null = null;
   masqueradeCreateOpen = false;
+
+  @ViewChild('feedEndlessSentinel') feedEndlessSentinel?: ElementRef<HTMLElement>;
+  private endlessObserver: IntersectionObserver | null = null;
+  private bodyScrollListener: (() => void) | null = null;
+  /** Session-seen ids — cleared to recent suffix on soft-recycle (iOS parity). */
+  private sessionSeenFeedIds = new Set<string>();
+  /** Avoid IO/scroll busy-loop when soft-recycle returns only on-screen dupes. */
+  private feedMoreCooldownUntil = 0;
+  private static readonly FEED_SOFT_CAP = 120;
 
   currentSpace: AnonymousSpace | null = null;
   spaceLoading = false;
@@ -2166,6 +2198,10 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     // Soft re-entry: paint last ready shell instantly, then quiet refresh (iOS keep-shell).
+    if (typeof document !== 'undefined') {
+      this.bodyScrollListener = () => this.maybeLoadMoreFromScroll();
+      document.body.addEventListener('scroll', this.bodyScrollListener, { passive: true });
+    }
     if (this.tryRestoreShell()) {
       void this.quietRefreshAfterSoftEntry();
       return;
@@ -2173,10 +2209,20 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
     void this.bootstrap();
   }
 
+  ngAfterViewChecked(): void {
+    this.ensureEndlessObserver();
+  }
+
   ngOnDestroy(): void {
     this.persistShellSnapshot();
     this.destroyed = true;
     if (this.searchTimer) clearTimeout(this.searchTimer);
+    this.endlessObserver?.disconnect();
+    this.endlessObserver = null;
+    if (this.bodyScrollListener && typeof document !== 'undefined') {
+      document.body.removeEventListener('scroll', this.bodyScrollListener);
+      this.bodyScrollListener = null;
+    }
   }
 
   /** Restore ready Masquerade shell from in-memory snapshot — no loading gate flash. */
@@ -2190,6 +2236,10 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
     this.shellTab = snap.shellTab || 'feed';
     this.feedPosts = snap.feedPosts?.slice() || [];
     this.feedCursor = snap.feedCursor;
+    this.feedHasMore = true;
+    for (const p of this.feedPosts) {
+      if (p?.id) this.sessionSeenFeedIds.add(p.id);
+    }
     this.feedSurface = snap.feedSurface;
     this.feedModelVersion = snap.feedModelVersion;
     this.feedMixLabel = snap.feedMixLabel;
@@ -2459,6 +2509,10 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
     this.shellTab = tab;
     this.view = { kind: 'shell' };
     this.viewStack = [];
+    if (tab !== 'feed') {
+      this.endlessObserver?.disconnect();
+      this.endlessObserver = null;
+    }
     if (tab === 'feed' && !this.feedPosts.length) void this.loadFeed(true);
     if (tab === 'spaces' && !this.spaces.length) void this.loadSpaces(true);
     if (tab === 'inbox') {
@@ -2517,6 +2571,7 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
     if (reset && !keepPainted) {
       this.feedPosts = [];
       this.feedCursor = null;
+      this.sessionSeenFeedIds.clear();
       this.feedError = '';
       this.feedSurface = null;
       this.feedModelVersion = null;
@@ -2531,6 +2586,7 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
     this.feedLoading = false;
     if ((res as AnonymousApiError).ok === false) {
       this.feedError = this.anon.errorMessage(res as AnonymousApiError, 'Couldn’t load feed.');
+      this.feedHasMore = true;
       this.paint();
       return;
     }
@@ -2543,14 +2599,24 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
     };
     // Preserve MIND masquerade_for_you order — append only, never reshuffle.
     // Soft reset: merge newcomers under painted head (tab hop / quiet refresh).
+    // Do NOT slice(0, N) after append — that drops newcomers when the head is already full.
     if (reset && keepPainted && ok.posts?.length) {
       const seen = new Set(this.feedPosts.map((p) => p.id));
       const newcomers = ok.posts.filter((p) => p?.id && !seen.has(p.id));
-      this.feedPosts = [...this.feedPosts, ...newcomers].slice(0, 120);
+      this.feedPosts = [...this.feedPosts, ...newcomers];
+    } else if (reset) {
+      this.feedPosts = ok.posts || [];
     } else {
-      this.feedPosts = reset ? ok.posts : [...this.feedPosts, ...ok.posts];
+      const seen = new Set(this.feedPosts.map((p) => p.id));
+      const newcomers = (ok.posts || []).filter((p) => p?.id && !seen.has(p.id));
+      this.feedPosts = [...this.feedPosts, ...newcomers];
     }
+    for (const p of ok.posts || []) {
+      if (p?.id) this.sessionSeenFeedIds.add(p.id);
+    }
+    this.trimFeedSoftCap();
     this.feedCursor = ok.next_cursor;
+    this.feedHasMore = true;
     if (ok.surface) this.feedSurface = ok.surface;
     if (ok.modelVersion) this.feedModelVersion = ok.modelVersion;
     if (ok.candidateMix?.length) {
@@ -2562,17 +2628,138 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
     }
     this.persistShellSnapshot();
     this.paint();
+    requestAnimationFrame(() => this.maybeLoadMoreFromScroll());
   }
 
-  loadMoreFeed(): void {
-    if (!this.feedCursor || this.feedLoading) return;
-    void this.loadFeed(false);
+  /**
+   * Endless append — multi-hop dedupe + soft-recycle when cursor/ledger thin
+   * (iOS AnonymousStore.loadMoreFeed).
+   */
+  async loadMoreFeed(): Promise<void> {
+    if (this.feedLoading) return;
+    if (Date.now() < this.feedMoreCooldownUntil) return;
+    if (this.phase !== 'ready' || this.view.kind !== 'shell' || this.shellTab !== 'feed') {
+      return;
+    }
+    this.trimFeedSoftCap();
+    this.feedLoading = true;
+    this.paint();
+    let didAppend = false;
+    try {
+      let hops = 0;
+      while (hops < 4 && !this.destroyed) {
+        hops += 1;
+        const cursor = this.feedCursor;
+        const res = await this.anon.feed({
+          sort: 'for_you',
+          cursor: cursor || null,
+          limit: 24,
+        });
+        if ((res as AnonymousApiError).ok === false) {
+          this.feedHasMore = true;
+          this.feedMoreCooldownUntil = Date.now() + 2000;
+          return;
+        }
+        const ok = res as {
+          posts: AnonymousPost[];
+          next_cursor: string | null;
+        };
+        const seen = new Set(this.feedPosts.map((p) => p.id));
+        const appended: AnonymousPost[] = [];
+        for (const item of ok.posts || []) {
+          if (!item?.id || seen.has(item.id)) continue;
+          seen.add(item.id);
+          this.sessionSeenFeedIds.add(item.id);
+          appended.push(item);
+        }
+        this.feedCursor = ok.next_cursor;
+        if (appended.length) {
+          this.feedPosts = [...this.feedPosts, ...appended];
+          this.trimFeedSoftCap();
+          this.feedHasMore = true;
+          this.persistShellSnapshot();
+          didAppend = true;
+          return;
+        }
+        // All duplicates — advance cursor, or soft-recycle from a fresh ranked page.
+        if (ok.next_cursor && ok.next_cursor !== cursor) {
+          this.feedCursor = ok.next_cursor;
+          this.feedHasMore = true;
+          continue;
+        }
+        // Cursor exhausted — clear suppress so soft-recycle can refill endlessly.
+        if (hops >= 2) {
+          this.sessionSeenFeedIds = new Set(
+            this.feedPosts.slice(-24).map((p) => p.id).filter(Boolean)
+          );
+          this.feedCursor = null;
+        }
+        this.feedHasMore = true;
+      }
+      // Soft-recycle spun with only on-screen dupes — brief cooldown, stay endless.
+      this.feedHasMore = true;
+      this.feedMoreCooldownUntil = Date.now() + 2500;
+    } finally {
+      this.feedLoading = false;
+      this.paint();
+      if (didAppend) {
+        requestAnimationFrame(() => this.maybeLoadMoreFromScroll());
+      }
+    }
+  }
+
+  /** Trim oldest painted cards so RAM stays light while scroll stays endless. */
+  private trimFeedSoftCap(): void {
+    const cap = AnonymousPageComponent.FEED_SOFT_CAP;
+    if (this.feedPosts.length <= cap) return;
+    this.feedPosts = this.feedPosts.slice(-90);
   }
 
   /** Only when the page is shorter than the viewport (scroll never fires). */
   get showManualLoadMore(): boolean {
     if (typeof document === 'undefined' || typeof window === 'undefined') return false;
     return document.documentElement.scrollHeight <= window.innerHeight + 240;
+  }
+
+  private ensureEndlessObserver(): void {
+    if (this.shellTab !== 'feed' || this.view.kind !== 'shell') return;
+    const el = this.feedEndlessSentinel?.nativeElement;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    if (!this.endlessObserver) {
+      this.endlessObserver = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) {
+              void this.loadMoreFeed();
+              break;
+            }
+          }
+        },
+        { root: null, rootMargin: '1200px 0px', threshold: 0 }
+      );
+    }
+    this.endlessObserver.observe(el);
+  }
+
+  private maybeLoadMoreFromScroll(): void {
+    if (
+      this.destroyed ||
+      this.phase !== 'ready' ||
+      this.view.kind !== 'shell' ||
+      this.shellTab !== 'feed' ||
+      this.feedLoading ||
+      !this.feedHasMore ||
+      !this.feedPosts.length
+    ) {
+      return;
+    }
+    const doc = document.documentElement;
+    const body = document.body;
+    const scrollY = window.scrollY || doc.scrollTop || body.scrollTop || 0;
+    const height = Math.max(doc.scrollHeight, body.scrollHeight);
+    const view = window.innerHeight || doc.clientHeight;
+    const remaining = height - (scrollY + view);
+    if (remaining < 1600) void this.loadMoreFeed();
   }
 
   @HostListener('document:keydown.escape', ['$event'])
@@ -2646,18 +2833,7 @@ export class AnonymousPageComponent implements OnInit, OnDestroy {
 
   @HostListener('window:scroll')
   onWindowScroll(): void {
-    if (
-      this.phase !== 'ready' ||
-      this.view.kind !== 'shell' ||
-      this.shellTab !== 'feed' ||
-      this.feedLoading ||
-      !this.feedCursor
-    ) {
-      return;
-    }
-    const doc = document.documentElement;
-    const remaining = doc.scrollHeight - (window.scrollY + window.innerHeight);
-    if (remaining < 1600) this.loadMoreFeed();
+    this.maybeLoadMoreFromScroll();
   }
 
   get inboxUnreadTotal(): number {
