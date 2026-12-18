@@ -1983,7 +1983,6 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     }
 
     // Absolute ceiling: never leave Home on "Loading feed…" forever.
-    // Thin /v1/feed is fast; do not wait on Sparks/Hubs top-up before first paint.
     const hardStop = window.setTimeout(() => {
       if (!this.loading) return;
       this.loading = false;
@@ -1991,10 +1990,10 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         this.error = 'Feed is taking too long. Pull to refresh or try again.';
       }
       this.paint();
-    }, 12000);
+    }, 10000);
 
     try {
-      const user = await this.withTimeout(this.auth.getUser(), 3000, 'auth').catch(() => null);
+      const user = await this.withTimeout(this.auth.getUser(), 2500, 'auth').catch(() => null);
       this.meId = user?.id ?? null;
       let countryCode = this.location.getCachedLocation()?.countryCode?.trim().toUpperCase() || null;
       let authorId = this.meId;
@@ -2021,8 +2020,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       this.homeCountry = countryCode;
       this.paint();
 
-      // iOS path: thin /v1/feed only. Never GraphQL listRecent as the Home spine.
-      // On empty/fail: Sparks + Hubs top-up (same family as iOS), Moments/adult excluded.
+      // iOS: paint thin /v1/feed immediately; Sparks+Hubs top-up runs AFTER paint.
       // Fresh Home visits rotate session so MIND + rails are not sticky forever.
       if (!this.returningFromSparks && !this.pendingRestoreFocusId) {
         this.feedCursor = null;
@@ -2033,7 +2031,6 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         this.feedSession = newIdempotencyKey();
         this.hubsRailSession = null;
         this.sparksRailSession = null;
-        // Restart Sparks pager so Home drains the big pool from the head again.
         this.homeSparksSurfaceCursor = null;
       } else if (!hadCachedPaint) {
         this.feedCursor = null;
@@ -2043,7 +2040,19 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         this.usingThinFeed = false;
         this.feedSession = null;
       }
-      // Exclude viewed + (on soft path) already-painted ids so MIND / Sparks advance.
+
+      // Kick Sparks+Hubs in parallel with thin (iOS async let sparkTop / hubTop).
+      const earlyTopPromise =
+        this.returningFromSparks
+          ? Promise.resolve([] as CountryPost[])
+          : this.mergeSparksHubsTopUp([], {
+              sparkLimit: 28,
+              hubLimit: 10,
+              forceSparkPagerReset: true,
+              maxSparkPages: 1,
+              timeoutMs: 3500,
+            });
+
       const excludeForThin = [
         ...this.viewedVideoIds,
         ...(hadCachedPaint && !this.returningFromSparks
@@ -2051,12 +2060,12 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
           : []),
       ];
       const thin = await this.withTimeout(
-        this.surface.fetchHomeFeed(36, null, {
+        this.surface.fetchHomeFeed(24, null, {
           session: this.feedSession,
           idempotencyKey: newIdempotencyKey(),
           excludeIds: excludeForThin.length ? excludeForThin : undefined,
         }),
-        6000,
+        5000,
         'thinFeed'
       ).catch(() => null);
 
@@ -2072,58 +2081,43 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         this.feedMixLabel = this.formatMix(thin.candidateMix) || this.feedMixLabel;
         if (thin.session) this.feedSession = thin.session;
       }
-      // iOS expandFreshHead: walk empty pages with nextCursor before Sparks/Hubs top-up.
-      let walkCursor = thin?.nextCursor ?? null;
-      let walks = 0;
-      while (!feed.length && walkCursor && walks < 3) {
-        walks += 1;
+      // Empty thin only: one short cursor walk, then Sparks fallback — never 3×5s stalls.
+      if (!feed.length && thin?.nextCursor) {
         const more = await this.withTimeout(
-          this.surface.fetchHomeFeed(36, walkCursor, {
+          this.surface.fetchHomeFeed(24, thin.nextCursor, {
             session: this.feedSession,
             idempotencyKey: newIdempotencyKey(),
           }),
-          5000,
-          `thinFeedWalk${walks}`
+          3500,
+          'thinFeedWalk1'
         ).catch(() => null);
-        if (!more) break;
-        walkCursor = more.nextCursor;
-        this.feedCursor = more.nextCursor;
-        if (more.session) this.feedSession = more.session;
-        feed = (more.items || []).filter(
-          (p) => !this.postsService.isMoment(p) && !isAdultPost(p)
-        );
+        if (more) {
+          this.feedCursor = more.nextCursor;
+          if (more.session) this.feedSession = more.session;
+          feed = (more.items || []).filter(
+            (p) => !this.postsService.isMoment(p) && !isAdultPost(p)
+          );
+        }
       }
       // Drop already-viewed videos from the thin spine (iOS liveOnlyPosts / skipViewed).
       feed = feed.filter(
         (p) => !(this.viewedVideoIds.has(p.id) && this.isVideo(p))
       );
-      // Collapse original + re-share of the same clip — keep MIND order (no date reshuffle).
       feed = breakAdjacentSameMedia(dedupeHomeFeedContent(feed));
 
-      // Auth home_for_you can be image-only (home_image lane). iOS always spark+hub
-      // top-ups before weave — without this Home paints a photo wall again.
-      // Keep the budget short so we do not re-hit "taking too long".
-      const videoCount = feed.filter((p) => this.isVideo(p)).length;
-      const needsVideoTopUp =
-        !this.returningFromSparks &&
-        (videoCount < FeedPageComponent.MIN_HOME_SHORTFORM || !feed.length);
-      if (needsVideoTopUp) {
-        const topped = await this.mergeSparksHubsTopUp(feed, {
-          sparkLimit: feed.length ? 28 : 24,
-          hubLimit: feed.length ? 10 : 8,
-          forceSparkPagerReset: !feed.length,
-          maxSparkPages: 2,
-          timeoutMs: 4000,
-        });
+      // Empty spine only: wait briefly for the parallel Sparks/Hubs pack (iOS sparks_fallback).
+      if (!feed.length && !hadCachedPaint && !this.returningFromSparks) {
+        const topped = await Promise.race([
+          earlyTopPromise,
+          new Promise<CountryPost[]>((resolve) =>
+            window.setTimeout(() => resolve([]), 2800)
+          ),
+        ]);
         if (topped.length) {
           feed = breakAdjacentSameMedia(dedupeHomeFeedContent(topped));
-          if (!videoCount && feed.some((p) => this.isVideo(p))) {
-            this.feedSurface = this.feedSurface || 'sparks_fallback';
-            this.usingThinFeed = true;
-            if (this.homeSparksSurfaceCursor && !this.feedCursor) {
-              this.feedCursor = this.homeSparksSurfaceCursor;
-            }
-          }
+          this.feedSurface = 'sparks_fallback';
+          this.usingThinFeed = true;
+          if (this.homeSparksSurfaceCursor) this.feedCursor = this.homeSparksSurfaceCursor;
         }
       }
 
@@ -2141,7 +2135,6 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       } else if (feed.length) {
         this.posts = this.weaveHomeMix(this.demoteRecentHead(feed));
         this.focusPostId = null;
-        // Keep autoplayUnlocked — flipping false here raced paint and left a photo wall.
         this.ratios.clear();
         this.stickyRatios.clear();
         this.zeroStreak.clear();
@@ -2154,22 +2147,20 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       this.loading = false;
       this.paint();
       this.persistHomeCache();
-      // MIND ledger: ranked_served for the Home page head (skip noisy soft-merge re-fires).
       if (feed.length && !hadCachedPaint) {
         this.engagement.rankedServed(this.feedSurface || 'home_for_you', this.posts, {
           modelVersion: this.feedModelVersion || '',
         });
       }
-      // iOS WorldAppApp → unlockAutoplayAfterFirstPaint(100) after splash settle.
       this.scheduleAutoplayUnlock();
 
-      // After first paint: top-up Sparks/Hubs ratio + tip freshen; defer rails.
-      void this.freshenFeedHead();
-      void this.refillHomeFromPools(true);
+      // iOS: Sparks+Hubs AFTER first paint — re-weave when thin was image-heavy.
+      void this.applyVideoTopUpAfterPaint(earlyTopPromise);
       window.setTimeout(() => {
+        void this.freshenFeedHead();
         void this.warmPostersAfterPaint();
         void this.refreshSparksRail(true);
-      }, 350);
+      }, 200);
       window.setTimeout(() => {
         void this.loadNewOnHubs(true);
         void this.loadContinueWatching();
@@ -2188,6 +2179,63 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       window.clearTimeout(hardStop);
       this.loading = false;
       this.paint();
+    }
+  }
+
+  /**
+   * iOS HomeFeedStore post-paint spark+hub top-up. Thin /v1/feed can be image-lane
+   * only for auth — never leave that photo wall pinned. Re-weave when shortform is
+   * scarce; soft-merge under the live pin when the mix is already healthy.
+   */
+  private async applyVideoTopUpAfterPaint(
+    earlyTop: Promise<CountryPost[]>
+  ): Promise<void> {
+    try {
+      if (this.returningFromSparks) {
+        void this.refillHomeFromPools(false);
+        return;
+      }
+      const extra = await earlyTop;
+      const shortCount = this.posts.filter((p) => {
+        const k = this.homeKind(p);
+        return k === 'shortform' || k === 'tiktok';
+      }).length;
+      const imageHeavy =
+        shortCount < Math.floor(FeedPageComponent.MIN_HOME_SHORTFORM / 2);
+      if (extra.length) {
+        if (imageHeavy || !this.posts.length) {
+          const combined = breakAdjacentSameMedia(
+            dedupeHomeFeedContent([...extra, ...this.posts])
+          );
+          this.posts = this.weaveHomeMix(this.demoteRecentHead(combined));
+          this.focusPostId = null;
+          this.ratios.clear();
+          this.stickyRatios.clear();
+          this.zeroStreak.clear();
+          this.observedIds.clear();
+          this.focusObserver?.disconnect();
+          this.focusObserver = null;
+        } else {
+          const pin = Math.min(this.posts.length, 4);
+          const merged = this.contentCache.softMergePreservingHead(
+            this.posts,
+            extra,
+            pin
+          );
+          const head = merged.slice(0, pin);
+          const wovenTail = this.weaveHomeMix(merged.slice(pin));
+          this.posts = [...head, ...wovenTail];
+        }
+        this.persistHomeCache();
+        this.paint();
+        this.scheduleAutoplayUnlock();
+      }
+      // Keep draining the big Sparks pool when still short on shortform.
+      void this.refillHomeFromPools(
+        imageHeavy || shortCount < FeedPageComponent.MIN_HOME_SHORTFORM
+      );
+    } catch {
+      void this.refillHomeFromPools(true);
     }
   }
 
@@ -2324,7 +2372,11 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       }
       const focus = this.focusPostId;
       // Image-poor Home: re-weave the full mix so Sparks/Hubs are not stuck under a photo head.
-      if (force && shortCount < Math.floor(FeedPageComponent.MIN_HOME_SHORTFORM / 2)) {
+      // Use MIN_HOME_SHORTFORM (not half) so a mostly-photo spine still gets a full reshuffle.
+      if (
+        force &&
+        shortCount < FeedPageComponent.MIN_HOME_SHORTFORM
+      ) {
         const combined = breakAdjacentSameMedia(
           dedupeHomeFeedContent([...extra, ...this.posts])
         );
