@@ -32,14 +32,12 @@
     })();
   </script>
 
-  <script src="https://unpkg.com/globe.gl"></script>
-  <script src="https://unpkg.com/livekit-client/dist/livekit-client.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-
-  <script>
-    window.SUPABASE_URL = "https://YOUR_PROJECT_REF.supabase.co";
-    window.SUPABASE_ANON_KEY = "YOUR_ANON_KEY";
-  </script>
+  <!--
+    Do NOT load globe.gl / LiveKit / Supabase from CDN in <head>.
+    They were parser-blocking every route: LiveKit unpkg .umd.min.js 404s on
+    latest, and globe.gl is a large download unused at cold open. Supabase and
+    LiveKit are bundled / lazy-loaded from the app; globe mounts on demand.
+  -->
 </head>
 <body>
   <app-root></app-root>

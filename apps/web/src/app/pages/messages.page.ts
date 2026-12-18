@@ -5083,7 +5083,9 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
         }
 
         const script = document.createElement('script');
-        script.src = 'https://unpkg.com/livekit-client@2.17.1/dist/livekit-client.umd.min.js';
+        // Latest unpkg `.umd.min.js` 404s — use jsDelivr UMD (known-good).
+        script.src =
+          'https://cdn.jsdelivr.net/npm/livekit-client/dist/livekit-client.umd.min.js';
         script.async = true;
         script.defer = true;
         script.dataset['livekit'] = '1';
@@ -5099,7 +5101,7 @@ export class MessagesPageComponent implements OnInit, OnDestroy {
         script.onerror = () => {
           const fallback = document.createElement('script');
           fallback.src =
-            'https://cdn.jsdelivr.net/npm/livekit-client@2.17.1/dist/livekit-client.umd.min.js';
+            'https://cdn.jsdelivr.net/npm/livekit-client/dist/livekit-client.umd.js';
           fallback.async = true;
           fallback.defer = true;
           fallback.dataset['livekit'] = '1-fallback';
