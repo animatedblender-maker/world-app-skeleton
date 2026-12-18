@@ -110,6 +110,8 @@ body::before{
   --m-content-max: 100%;
   --m-content-max-wide: 100%;
   --m-content-max-xl: 100%;
+  /* Hubs home shelves — wider than Feed; fewer cols = bigger 16:9 cards */
+  --m-hubs-max: 100%;
   --m-feed-col: 100%;
   /* Fixed social columns (px) — used by Feed / Profile / Search shells */
   --m-feed-col-px: 100%;
@@ -163,6 +165,7 @@ body::before{
     --m-content-max: 760px;
     --m-content-max-wide: 1080px;
     --m-content-max-xl: 1280px;
+    --m-hubs-max: 1240px;
     --m-messages-list-w: 360px;
     --m-hubs-cols: 3;
     --m-text-base: 17px;
@@ -271,9 +274,11 @@ body::before{
     --m-feed-col: 800px;
     --m-feed-col-px: 800px;
     --m-content-max: 800px;
-    --m-hubs-cols: 4;
+    /* 3 wide cards beat 4 cramped ones on Hubs home */
+    --m-hubs-cols: 3;
     --m-page-padding: 24px;
     --m-content-max-wide: 1180px;
+    --m-hubs-max: 1400px;
     --spark-stage-h: min(calc(100dvh - 16px), 97dvh);
     --spark-stage-w: 700px;
   }
@@ -283,13 +288,14 @@ body::before{
   :root {
     --m-sidebar-w: 275px;
     --m-right-rail-w: 320px;
-    --m-hubs-cols: 5;
+    --m-hubs-cols: 4;
     --m-page-padding: 28px;
     --m-feed-col: 860px;
     --m-feed-col-px: 860px;
     --m-content-max: 860px;
     --m-content-max-wide: 1280px;
     --m-content-max-xl: 1440px;
+    --m-hubs-max: 1560px;
     --spark-stage-h: min(calc(100dvh - 12px), 98dvh);
     --spark-stage-w: 760px;
   }
@@ -297,7 +303,8 @@ body::before{
 
 @media (min-width: 1920px) {
   :root {
-    --m-hubs-cols: 6;
+    --m-hubs-cols: 4;
+    --m-hubs-max: 1720px;
     --m-feed-col: 900px;
     --m-feed-col-px: 900px;
     --m-content-max: 900px;

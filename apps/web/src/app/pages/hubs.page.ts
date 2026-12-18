@@ -468,7 +468,7 @@ type HubsRail = {
       .hero-media {
         position: relative;
         width: 100%;
-        height: min(320px, max(220px, 56vw));
+        height: min(380px, max(240px, 62vw));
         border-radius: 22px;
         overflow: hidden;
         background: var(--m-ink, #2c2825);
@@ -552,7 +552,7 @@ type HubsRail = {
       .rail,
       .channel-rail {
         display: flex;
-        gap: 10px;
+        gap: 14px;
         overflow-x: auto;
         padding: 0 var(--m-page-padding, 16px);
         scrollbar-width: thin;
@@ -573,10 +573,10 @@ type HubsRail = {
         display: none;
       }
       .rail-card {
-        flex: 0 0 62vw;
-        max-width: 280px;
-        min-width: 168px;
-        width: min(280px, 62vw);
+        flex: 0 0 78vw;
+        max-width: 360px;
+        min-width: 220px;
+        width: min(360px, 78vw);
         border: 0;
         background: transparent;
         padding: 0;
@@ -586,15 +586,15 @@ type HubsRail = {
         scroll-snap-align: start;
       }
       .rail-card.wide {
-        flex-basis: 68vw;
-        max-width: 300px;
-        width: min(300px, 68vw);
+        flex-basis: 86vw;
+        max-width: 400px;
+        width: min(400px, 86vw);
       }
       .rail-thumb {
         width: 100%;
         aspect-ratio: 16 / 9;
         background: var(--m-ink, #2c2825);
-        border-radius: 12px;
+        border-radius: 14px;
         overflow: hidden;
       }
       .rail-thumb img,
@@ -605,10 +605,10 @@ type HubsRail = {
         display: block;
       }
       .rail-title {
-        margin-top: 7px;
-        font-size: 13px;
+        margin-top: 9px;
+        font-size: 14px;
         font-weight: 650;
-        line-height: 1.25;
+        line-height: 1.28;
         display: -webkit-box;
         -webkit-line-clamp: 2;
         -webkit-box-orient: vertical;
@@ -771,7 +771,7 @@ type HubsRail = {
         font-size: 12px;
       }
 
-      /* Desktop: multi-column shelves via --m-hubs-cols (YT / IG Explore density) */
+      /* Desktop: wider Hubs shell + fewer cols = bigger 16:9 cards */
       @media (min-width: 900px) {
         .hubs-shell {
           padding-bottom: 28px;
@@ -779,15 +779,15 @@ type HubsRail = {
         }
         .hubs-body,
         .library-screen {
-          max-width: var(--m-content-max-xl, 1180px);
+          max-width: var(--m-hubs-max, var(--m-content-max-xl, 1240px));
           margin: 0 auto;
-          padding: 4px 0 24px;
+          padding: 6px 0 28px;
           width: 100%;
           box-sizing: border-box;
         }
         .home-bar,
         .library-tabs {
-          max-width: var(--m-content-max-xl, 1180px);
+          max-width: var(--m-hubs-max, var(--m-content-max-xl, 1240px));
           margin: 0 auto;
           padding-left: var(--m-page-padding, 16px);
           padding-right: var(--m-page-padding, 16px);
@@ -797,33 +797,33 @@ type HubsRail = {
           background: transparent;
         }
         .hero {
-          padding: 0 var(--m-page-padding, 16px) 12px;
+          padding: 0 var(--m-page-padding, 16px) 14px;
         }
         .hero-media {
-          height: min(360px, 30vw);
-          border-radius: 14px;
+          height: min(420px, 32vw);
+          border-radius: 16px;
         }
         .hero-title {
-          font-size: clamp(22px, 2.2vw, 28px);
+          font-size: clamp(24px, 2.4vw, 32px);
         }
         .section-title {
-          padding: 0 var(--m-page-padding, 16px) 8px;
-          font-size: 18px;
+          padding: 0 var(--m-page-padding, 16px) 10px;
+          font-size: 20px;
         }
         .shelf {
-          padding-bottom: 14px;
+          padding-bottom: 18px;
         }
         .rail,
         .channel-rail {
           display: grid;
           grid-template-columns: repeat(var(--m-hubs-cols, 3), minmax(0, 1fr));
-          gap: 12px;
+          gap: 16px 18px;
           overflow: visible;
           padding: 0 var(--m-page-padding, 16px);
           scroll-snap-type: none;
         }
         .channel-rail {
-          grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+          grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
           margin-bottom: 8px;
         }
         .rail-card,
@@ -834,21 +834,21 @@ type HubsRail = {
           min-width: 0;
         }
         .rail-thumb {
-          border-radius: 14px;
+          border-radius: 16px;
         }
         .rail-title {
-          margin-top: 6px;
-          font-size: 14px;
-          line-height: 1.3;
+          margin-top: 8px;
+          font-size: 15px;
+          line-height: 1.32;
         }
         .hubs-video-grid {
           grid-template-columns: repeat(var(--m-hubs-cols, 3), minmax(0, 1fr));
-          gap: 12px;
+          gap: 16px 18px;
           padding: 0 var(--m-page-padding, 16px);
         }
         .sparks-grid {
           grid-template-columns: repeat(var(--m-hubs-cols, 3), minmax(0, 1fr));
-          gap: 10px;
+          gap: 12px 14px;
           padding: 4px var(--m-page-padding, 16px) 16px;
         }
         .search-panel {
@@ -865,22 +865,28 @@ type HubsRail = {
       }
       @media (min-width: 1280px) {
         .hero-media {
-          height: min(400px, 28vw);
+          height: min(460px, 30vw);
         }
         .section-title {
-          font-size: 20px;
+          font-size: 22px;
         }
         .rail,
         .hubs-video-grid {
-          gap: 14px;
+          gap: 18px 20px;
+        }
+        .rail-title {
+          font-size: 16px;
         }
       }
       @media (min-width: 1600px) {
+        .hero-media {
+          height: min(500px, 28vw);
+        }
         .rail-title {
-          font-size: 15px;
+          font-size: 16px;
         }
         .hubs-video-grid {
-          gap: 14px 12px;
+          gap: 18px 20px;
         }
       }
     `,
