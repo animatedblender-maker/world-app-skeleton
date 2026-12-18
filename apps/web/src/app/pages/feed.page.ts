@@ -1625,11 +1625,15 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   isImage(post: CountryPost): boolean {
     if (this.isVideo(post)) return false;
     const t = String(post.media_type || '').toLowerCase();
+    if (t === 'image' || t === 'photo' || t === 'gif') return true;
     if (t === 'story' || t === 'moment') {
       const url = this.mediaUrl(post).toLowerCase();
       return !/\.(mp4|webm|mov|m4v)(\?|#|$)/.test(url);
     }
-    return t === 'image' || t === 'photo' || !!post.media_url;
+    // Do not treat every media_url as an image — that classified ShortForm as photos
+    // when media_type was missing and left Home looking like an image-only wall.
+    const url = String(post.media_url || post.thumb_url || '').toLowerCase();
+    return /\.(jpe?g|png|webp|gif)(\?|#|"|$)/i.test(url);
   }
 
   isVideo(post: CountryPost): boolean {
@@ -2093,25 +2097,33 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       feed = feed.filter(
         (p) => !(this.viewedVideoIds.has(p.id) && this.isVideo(p))
       );
-      // Collapse original + re-share of the same clip (iOS dedupeHomeFeedContent).
+      // Collapse original + re-share of the same clip — keep MIND order (no date reshuffle).
       feed = breakAdjacentSameMedia(dedupeHomeFeedContent(feed));
 
-      // Critical path: paint thin spine ASAP. Sparks/Hubs top-up runs after paint
-      // (refillHomeFromPools) so Home never hits "taking too long" waiting on multi-page Sparks.
-      // Only block when thin is empty and we have nothing painted — short fallback budget.
-      if (!feed.length && !hadCachedPaint) {
-        feed = await this.mergeSparksHubsTopUp([], {
-          sparkLimit: 24,
-          hubLimit: 8,
-          forceSparkPagerReset: true,
+      // Auth home_for_you can be image-only (home_image lane). iOS always spark+hub
+      // top-ups before weave — without this Home paints a photo wall again.
+      // Keep the budget short so we do not re-hit "taking too long".
+      const videoCount = feed.filter((p) => this.isVideo(p)).length;
+      const needsVideoTopUp =
+        !this.returningFromSparks &&
+        (videoCount < FeedPageComponent.MIN_HOME_SHORTFORM || !feed.length);
+      if (needsVideoTopUp) {
+        const topped = await this.mergeSparksHubsTopUp(feed, {
+          sparkLimit: feed.length ? 28 : 24,
+          hubLimit: feed.length ? 10 : 8,
+          forceSparkPagerReset: !feed.length,
           maxSparkPages: 2,
-          timeoutMs: 4500,
+          timeoutMs: 4000,
         });
-        if (feed.length) {
-          feed = breakAdjacentSameMedia(dedupeHomeFeedContent(feed));
-          this.feedSurface = 'sparks_fallback';
-          this.usingThinFeed = true;
-          if (this.homeSparksSurfaceCursor) this.feedCursor = this.homeSparksSurfaceCursor;
+        if (topped.length) {
+          feed = breakAdjacentSameMedia(dedupeHomeFeedContent(topped));
+          if (!videoCount && feed.some((p) => this.isVideo(p))) {
+            this.feedSurface = this.feedSurface || 'sparks_fallback';
+            this.usingThinFeed = true;
+            if (this.homeSparksSurfaceCursor && !this.feedCursor) {
+              this.feedCursor = this.homeSparksSurfaceCursor;
+            }
+          }
         }
       }
 
@@ -2301,6 +2313,8 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       const extra = await this.mergeSparksHubsTopUp([], {
         sparkLimit: needSparks,
         hubLimit: force ? 10 : 6,
+        maxSparkPages: force ? 3 : 2,
+        timeoutMs: force ? 5000 : 8000,
       });
       if (!extra.length) {
         if (this.feedCursor && this.posts.length < FeedPageComponent.MIN_HOME_BUFFER) {
@@ -2309,17 +2323,31 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         return;
       }
       const focus = this.focusPostId;
-      const pin = Math.min(
-        this.posts.length,
-        Math.max(2, this.posts.findIndex((p) => p.id === focus) + 1 || 3)
-      );
-      // Soft-merge under the live pin (iOS softMergePreservingHead) then weave newcomers.
-      const merged = this.contentCache.softMergePreservingHead(this.posts, extra, pin);
-      // Re-weave only the tail so on-screen order does not jump.
-      const head = merged.slice(0, pin);
-      const wovenTail = this.weaveHomeMix(merged.slice(pin));
-      this.posts = [...head, ...wovenTail];
-      if (focus && this.posts.some((p) => p.id === focus)) this.focusPostId = focus;
+      // Image-poor Home: re-weave the full mix so Sparks/Hubs are not stuck under a photo head.
+      if (force && shortCount < Math.floor(FeedPageComponent.MIN_HOME_SHORTFORM / 2)) {
+        const combined = breakAdjacentSameMedia(
+          dedupeHomeFeedContent([...extra, ...this.posts])
+        );
+        this.posts = this.weaveHomeMix(this.demoteRecentHead(combined));
+        this.focusPostId = null;
+        this.ratios.clear();
+        this.stickyRatios.clear();
+        this.zeroStreak.clear();
+        this.observedIds.clear();
+        this.focusObserver?.disconnect();
+        this.focusObserver = null;
+      } else {
+        const pin = Math.min(
+          this.posts.length,
+          Math.max(2, this.posts.findIndex((p) => p.id === focus) + 1 || 3)
+        );
+        // Soft-merge under the live pin (iOS softMergePreservingHead) then weave newcomers.
+        const merged = this.contentCache.softMergePreservingHead(this.posts, extra, pin);
+        const head = merged.slice(0, pin);
+        const wovenTail = this.weaveHomeMix(merged.slice(pin));
+        this.posts = [...head, ...wovenTail];
+        if (focus && this.posts.some((p) => p.id === focus)) this.focusPostId = focus;
+      }
       this.persistHomeCache();
       this.paint();
       void this.freshenFeedHead();

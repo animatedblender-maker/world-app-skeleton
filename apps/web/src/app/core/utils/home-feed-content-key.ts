@@ -57,27 +57,61 @@ export function homeFeedContentKey(post: CountryPost | null | undefined): string
   return `id:${id}`;
 }
 
-/** Prefer feed shares over bare originals; one card per content key (iOS dedupeHomeFeedContent). */
-export function dedupeHomeFeedContent(posts: CountryPost[]): CountryPost[] {
+/**
+ * One card per content key (iOS dedupeHomeFeedContent).
+ * Default preserves input order (MIND / thin spine). Pass `byRecency` only for
+ * unordered pools where share-over-original + newest-first matter more than rank.
+ */
+export function dedupeHomeFeedContent(
+  posts: CountryPost[],
+  opts?: { byRecency?: boolean }
+): CountryPost[] {
   if (!posts?.length) return [];
-  const ranked = posts.slice().sort((a, b) => {
-    const aShare = isFeedShare(a) ? 1 : 0;
-    const bShare = isFeedShare(b) ? 1 : 0;
-    if (aShare !== bShare) return bShare - aShare;
-    return postTime(b) - postTime(a);
-  });
+  if (opts?.byRecency) {
+    const ranked = posts.slice().sort((a, b) => {
+      const aShare = isFeedShare(a) ? 1 : 0;
+      const bShare = isFeedShare(b) ? 1 : 0;
+      if (aShare !== bShare) return bShare - aShare;
+      return postTime(b) - postTime(a);
+    });
+    const seenIds = new Set<string>();
+    const seenKeys = new Set<string>();
+    const unique: CountryPost[] = [];
+    for (const post of ranked) {
+      if (!post?.id || seenIds.has(post.id)) continue;
+      seenIds.add(post.id);
+      const key = homeFeedContentKey(post);
+      if (!key || seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      unique.push(post);
+    }
+    return unique.sort((a, b) => postTime(b) - postTime(a));
+  }
+
+  // Preserve order: first wins; upgrade slot to a feed-share of the same key.
+  const out: CountryPost[] = [];
+  const indexByKey = new Map<string, number>();
   const seenIds = new Set<string>();
-  const seenKeys = new Set<string>();
-  const unique: CountryPost[] = [];
-  for (const post of ranked) {
+  for (const post of posts) {
     if (!post?.id || seenIds.has(post.id)) continue;
     seenIds.add(post.id);
     const key = homeFeedContentKey(post);
-    if (!key || seenKeys.has(key)) continue;
-    seenKeys.add(key);
-    unique.push(post);
+    if (!key) {
+      out.push(post);
+      continue;
+    }
+    const prevIdx = indexByKey.get(key);
+    if (prevIdx == null) {
+      indexByKey.set(key, out.length);
+      out.push(post);
+      continue;
+    }
+    const prev = out[prevIdx];
+    if (isFeedShare(post) && !isFeedShare(prev)) {
+      out[prevIdx] = post;
+    }
   }
-  return unique.sort((a, b) => postTime(b) - postTime(a));
+  return out;
 }
 
 /**
