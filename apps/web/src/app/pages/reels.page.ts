@@ -83,6 +83,9 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
           <section
             class="reel"
             *ngFor="let post of videoPosts; let i = index; trackBy: trackPostById"
+            [class.is-active]="i === activeIndex"
+            [style.--reel-scale]="reelScaleAt(i)"
+            [style.--reel-fade]="reelFadeAt(i)"
             [attr.data-post-id]="post.id"
             [attr.data-index]="i"
           >
@@ -117,116 +120,7 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
 
               <div class="reel-gradient" aria-hidden="true"></div>
 
-              <!-- Instagram right rail: Like / Chat / Keep / Send / ⋯ -->
-              <div
-                class="spark-rail"
-                *ngIf="i === activeIndex"
-                (click)="$event.stopPropagation()"
-              >
-                <button
-                  type="button"
-                  class="rail-btn"
-                  [class.liked]="post.liked_by_me"
-                  [disabled]="likeBusy[post.id]"
-                  (click)="togglePostLike(post)"
-                  aria-label="Like"
-                >
-                  <svg class="rail-icon" viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-                      [attr.fill]="post.liked_by_me ? 'currentColor' : 'none'"
-                      stroke="currentColor"
-                      stroke-width="1.8"
-                      d="M12 21s-6.7-4.4-9.2-7.4C.9 11.4 1.5 7.6 4.6 6 6.6 5 9 5.6 10.5 7.4L12 9l1.5-1.6C15 5.6 17.4 5 19.4 6c3.1 1.6 3.7 5.4 1.8 7.6C18.7 16.6 12 21 12 21z"
-                    ></path>
-                  </svg>
-                  <span class="rail-count">{{ post.like_count ? compactCount(post.like_count) : '' }}</span>
-                </button>
-
-                <button
-                  type="button"
-                  class="rail-btn"
-                  [class.active]="commentOpenPostId === post.id"
-                  (click)="toggleComments(post)"
-                  aria-label="Chat"
-                >
-                  <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                    <path d="M4 5h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-5 4v-4H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"></path>
-                  </svg>
-                  <span class="rail-count">{{ post.comment_count ? compactCount(post.comment_count) : '' }}</span>
-                </button>
-
-                <button
-                  type="button"
-                  class="rail-btn"
-                  [class.kept]="isKept(post)"
-                  (click)="toggleKeep(post)"
-                  [attr.aria-label]="isKept(post) ? 'Kept' : 'Keep'"
-                >
-                  <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                    <path
-                      [attr.fill]="isKept(post) ? 'currentColor' : 'none'"
-                      d="M6 4h12a1 1 0 0 1 1 1v16l-7-4-7 4V5a1 1 0 0 1 1-1z"
-                    />
-                  </svg>
-                  <span class="rail-label">{{ isKept(post) ? 'Kept' : 'Keep' }}</span>
-                </button>
-
-                <button type="button" class="rail-btn" (click)="sharePost(post)" aria-label="Send">
-                  <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                    <path d="M7 12c0-4 2.5-7 8-7" stroke-linecap="round" />
-                    <path d="M12 2l4 3-4 3" stroke-linecap="round" stroke-linejoin="round" />
-                    <path d="M15 5c-6.5 0-10 3.2-10 9v5" stroke-linecap="round" />
-                  </svg>
-                  <span class="rail-label">Send</span>
-                </button>
-
-                <div class="overflow-wrap rail-more">
-                  <button
-                    type="button"
-                    class="rail-btn"
-                    (click)="toggleOverflow($event)"
-                    [attr.aria-expanded]="overflowOpen"
-                    aria-label="More options"
-                  >
-                    <svg class="rail-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                      <circle cx="12" cy="5" r="1.7" />
-                      <circle cx="12" cy="12" r="1.7" />
-                      <circle cx="12" cy="19" r="1.7" />
-                    </svg>
-                  </button>
-                  <div class="overflow-menu" *ngIf="overflowOpen" (click)="$event.stopPropagation()">
-                    <button
-                      type="button"
-                      class="overflow-item"
-                      *ngIf="!isOwnPost(post)"
-                      (click)="notInterested(post)"
-                    >
-                      Not interested
-                    </button>
-                    <button
-                      type="button"
-                      class="overflow-item"
-                      *ngIf="!isOwnPost(post)"
-                      (click)="hideSpark(post)"
-                    >
-                      Hide {{ copy.spark.toLowerCase() }}
-                    </button>
-                    <button
-                      type="button"
-                      class="overflow-item"
-                      *ngIf="!isOwnPost(post)"
-                      (click)="blockAuthor(post)"
-                    >
-                      Block {{ displayName(post) }}
-                    </button>
-                    <button type="button" class="overflow-item danger" (click)="reportSpark(post)">
-                      Report
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Bottom dock: author + caption + scrub (actions live on the right rail). -->
+              <!-- Bottom dock: author + caption + scrub + action icons (Instagram chrome). -->
               <div class="reel-bottom">
                 <div class="spark-dock" (click)="$event.stopPropagation()">
                   <div class="reel-author-row">
@@ -292,6 +186,110 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
                       (input)="onDockScrub($event)"
                       aria-label="Spark timeline"
                     />
+                  </div>
+
+                  <div class="reel-actions" *ngIf="i === activeIndex">
+                    <button
+                      type="button"
+                      class="action-chip"
+                      [class.liked]="post.liked_by_me"
+                      [disabled]="likeBusy[post.id]"
+                      (click)="togglePostLike(post)"
+                      aria-label="Like"
+                    >
+                      <svg class="chip-icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path
+                          [attr.fill]="post.liked_by_me ? 'currentColor' : 'none'"
+                          stroke="currentColor"
+                          stroke-width="1.8"
+                          d="M12 21s-6.7-4.4-9.2-7.4C.9 11.4 1.5 7.6 4.6 6 6.6 5 9 5.6 10.5 7.4L12 9l1.5-1.6C15 5.6 17.4 5 19.4 6c3.1 1.6 3.7 5.4 1.8 7.6C18.7 16.6 12 21 12 21z"
+                        ></path>
+                      </svg>
+                      <span>{{ post.like_count ? compactCount(post.like_count) : 'Like' }}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      class="action-chip"
+                      [class.active]="commentOpenPostId === post.id"
+                      (click)="toggleComments(post)"
+                      aria-label="Chat"
+                    >
+                      <svg class="chip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                        <path d="M4 5h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-5 4v-4H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"></path>
+                      </svg>
+                      <span>{{ post.comment_count ? compactCount(post.comment_count) : 'Chat' }}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      class="action-chip"
+                      [class.kept]="isKept(post)"
+                      (click)="toggleKeep(post)"
+                      [attr.aria-label]="isKept(post) ? 'Kept' : 'Keep'"
+                    >
+                      <svg class="chip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                        <path
+                          [attr.fill]="isKept(post) ? 'currentColor' : 'none'"
+                          d="M6 4h12a1 1 0 0 1 1 1v16l-7-4-7 4V5a1 1 0 0 1 1-1z"
+                        />
+                      </svg>
+                      <span>{{ isKept(post) ? 'Kept' : 'Keep' }}</span>
+                    </button>
+
+                    <button type="button" class="action-chip" (click)="sharePost(post)" aria-label="Send">
+                      <svg class="chip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                        <path d="M7 12c0-4 2.5-7 8-7" stroke-linecap="round" />
+                        <path d="M12 2l4 3-4 3" stroke-linecap="round" stroke-linejoin="round" />
+                        <path d="M15 5c-6.5 0-10 3.2-10 9v5" stroke-linecap="round" />
+                      </svg>
+                      <span>Send</span>
+                    </button>
+
+                    <div class="overflow-wrap dock-more">
+                      <button
+                        type="button"
+                        class="action-chip more-chip"
+                        (click)="toggleOverflow($event)"
+                        [attr.aria-expanded]="overflowOpen"
+                        aria-label="More options"
+                      >
+                        <svg class="chip-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                          <circle cx="5" cy="12" r="1.6" />
+                          <circle cx="12" cy="12" r="1.6" />
+                          <circle cx="19" cy="12" r="1.6" />
+                        </svg>
+                      </button>
+                      <div class="overflow-menu" *ngIf="overflowOpen" (click)="$event.stopPropagation()">
+                        <button
+                          type="button"
+                          class="overflow-item"
+                          *ngIf="!isOwnPost(post)"
+                          (click)="notInterested(post)"
+                        >
+                          Not interested
+                        </button>
+                        <button
+                          type="button"
+                          class="overflow-item"
+                          *ngIf="!isOwnPost(post)"
+                          (click)="hideSpark(post)"
+                        >
+                          Hide {{ copy.spark.toLowerCase() }}
+                        </button>
+                        <button
+                          type="button"
+                          class="overflow-item"
+                          *ngIf="!isOwnPost(post)"
+                          (click)="blockAuthor(post)"
+                        >
+                          Block {{ displayName(post) }}
+                        </button>
+                        <button type="button" class="overflow-item danger" (click)="reportSpark(post)">
+                          Report
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -516,13 +514,28 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         min-height: 100%;
         scroll-snap-align: start;
         scroll-snap-stop: always;
+        display: grid;
+        place-items: center;
       }
+      /*
+       * Instagram-style size breath: active card is full; neighbors ease smaller
+       * against the white (desktop) / black (mobile) theater while scrolling.
+       */
       .reel-frame {
         position: relative;
         width: 100%;
         height: 100%;
         overflow: hidden;
         background: #000;
+        border-radius: 0;
+        transform: scale(var(--reel-scale, 1));
+        opacity: var(--reel-fade, 1);
+        transform-origin: center center;
+        will-change: transform, opacity;
+        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+      }
+      .reel.is-active .reel-frame {
+        box-shadow: 0 22px 56px rgba(0, 0, 0, 0.34);
       }
       .reel-player {
         width: 100%;
@@ -533,14 +546,14 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         inset: 0;
         width: 100%;
         height: 100%;
-        /* Match Sparks film: contain, not cover (was zoomed/cropped). */
-        object-fit: contain !important;
+        /* Instagram fill — film occupies the phone frame. */
+        object-fit: cover !important;
         object-position: center center;
         background: #000;
         pointer-events: none;
       }
       :host ::ng-deep app-video-player.reel-player video {
-        object-fit: contain !important;
+        object-fit: cover !important;
         object-position: center center;
       }
       :host ::ng-deep app-video-player.reel-player .mute-toggle {
@@ -552,7 +565,6 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         right: 0;
         bottom: 0;
         height: 38%;
-        /* iOS light vignette — film stays readable under frosted dock */
         background: linear-gradient(
           180deg,
           transparent,
@@ -560,59 +572,6 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
           rgba(20, 18, 16, 0.42)
         );
         pointer-events: none;
-      }
-      /* Instagram-style vertical action rail on the right of the film. */
-      .spark-rail {
-        position: absolute;
-        right: 10px;
-        bottom: calc(118px + env(safe-area-inset-bottom));
-        z-index: 9;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 14px;
-        pointer-events: auto;
-      }
-      .rail-btn {
-        width: 48px;
-        min-height: 48px;
-        border: 0;
-        padding: 0;
-        background: transparent;
-        color: #fff;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 2px;
-        cursor: pointer;
-        filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.55));
-      }
-      .rail-btn:disabled {
-        opacity: 0.55;
-        cursor: not-allowed;
-      }
-      .rail-btn.liked {
-        color: var(--m-like, #ea000b);
-      }
-      .rail-btn.kept,
-      .rail-btn.active {
-        color: var(--m-reels-accent, #f6f3ef);
-      }
-      .rail-icon {
-        width: 28px;
-        height: 28px;
-      }
-      .rail-count,
-      .rail-label {
-        font-size: 12px;
-        font-weight: 650;
-        line-height: 1.1;
-        color: inherit;
-        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
-      }
-      .rail-more {
-        position: relative;
       }
       .reel-bottom {
         position: absolute;
@@ -623,9 +582,7 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         display: flex;
         align-items: flex-end;
         justify-content: center;
-        /* Leave room for the Instagram right rail. */
-        padding: 0 64px 0 16px;
-        padding-bottom: calc(14px + env(safe-area-inset-bottom));
+        padding: 0 16px calc(14px + env(safe-area-inset-bottom));
         pointer-events: none;
       }
       /* iOS sparkDock — frosted meta + chips over film */
@@ -891,10 +848,19 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
       .overflow-wrap {
         position: relative;
       }
+      .dock-more {
+        flex: 0 0 auto;
+      }
+      .more-chip {
+        flex: 0 0 auto;
+        min-width: 40px;
+        padding-left: 10px;
+        padding-right: 10px;
+      }
       .overflow-menu {
         position: absolute;
-        bottom: 0;
-        right: calc(100% + 10px);
+        bottom: calc(100% + 8px);
+        right: 0;
         min-width: 180px;
         padding: 6px;
         border-radius: 14px;
@@ -1157,18 +1123,20 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
           max-width: var(--_cap-w);
           flex: 0 0 auto;
           border-radius: 22px;
-          overflow: hidden;
+          /* Visible so neighbor cards can scale-breathe against white chrome. */
+          overflow: visible;
           cursor: default;
-          background: #000;
-          box-shadow:
-            0 0 0 1px rgba(0, 0, 0, 0.08),
-            0 24px 64px rgba(0, 0, 0, 0.18);
+          background: transparent;
+          box-shadow: none;
           z-index: 1;
         }
         .reels-chrome {
           padding-top: 14px;
           padding-left: 12px;
           padding-right: 12px;
+          /* Chrome sits over the active card. */
+          width: 100%;
+          pointer-events: none;
         }
         .keep-toast {
           top: 56px;
@@ -1177,10 +1145,19 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
           width: 100%;
           height: 100%;
           border-radius: 0;
+          overflow-x: visible;
         }
-        .reel,
+        .reel {
+          background: transparent;
+        }
         .reel-frame {
-          border-radius: 0;
+          border-radius: 22px;
+          width: 100%;
+          height: 100%;
+          background: #000;
+          box-shadow:
+            0 0 0 1px rgba(0, 0, 0, 0.08),
+            0 24px 64px rgba(0, 0, 0, 0.18);
         }
         .action-chip {
           min-height: 36px;
@@ -1285,6 +1262,9 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
   posts: CountryPost[] = [];
   videoPosts: CountryPost[] = [];
   activeIndex = 0;
+  /** Fractional scroll index for Instagram-style scale breath between snaps. */
+  private scrollProgress = 0;
+  private scrollPaintRaf = 0;
   /** Dock scrub progress 0–100 (iOS SparksTimelineBar). */
   sparkProgressPct = 0;
   reelMuted = false;
@@ -1465,9 +1445,19 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     const el = event.target as HTMLElement | null;
     if (!el || !this.videoPosts.length) return;
     const h = el.clientHeight || 1;
-    const idx = Math.max(0, Math.min(this.videoPosts.length - 1, Math.round(el.scrollTop / h)));
+    const progress = el.scrollTop / h;
+    this.scrollProgress = progress;
+    const idx = Math.max(0, Math.min(this.videoPosts.length - 1, Math.round(progress)));
+    // Continuous scale breath while swiping (Instagram card size change).
+    if (!this.scrollPaintRaf) {
+      this.scrollPaintRaf = requestAnimationFrame(() => {
+        this.scrollPaintRaf = 0;
+        this.paint();
+      });
+    }
     if (idx !== this.activeIndex) {
       this.activeIndex = idx;
+      this.scrollProgress = idx;
       this.sparkProgressPct = 0;
       this.sparkScrubbing = false;
       this.overflowOpen = false;
@@ -1491,6 +1481,19 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     if (idx >= this.videoPosts.length - 8) {
       void this.loadMoreReels();
     }
+  }
+
+  /** Active ~1.0; neighbors ease down to ~0.88 while scrolling (Instagram breath). */
+  reelScaleAt(index: number): number {
+    const dist = Math.abs(index - this.scrollProgress);
+    const t = Math.min(1, dist);
+    return 1 - t * 0.12;
+  }
+
+  reelFadeAt(index: number): number {
+    const dist = Math.abs(index - this.scrollProgress);
+    const t = Math.min(1, dist);
+    return 1 - t * 0.28;
   }
 
   /** Mount AV only for behind + warm ahead (iOS maxSlots band). */
