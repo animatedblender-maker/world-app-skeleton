@@ -192,7 +192,7 @@ export class AppComponent {
   private syncRootBackground(url: string): void {
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
-    root.classList.remove('app-bg-globe', 'app-bg-feed', 'app-bg-light');
+    root.classList.remove('app-bg-globe', 'app-bg-feed', 'app-bg-light', 'app-bg-sparks');
     const themeMeta = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement | null;
     const setTheme = (color: string) => {
       if (themeMeta) themeMeta.setAttribute('content', color);
@@ -233,9 +233,9 @@ export class AppComponent {
       return;
     }
     if (isReels) {
-      // Instagram-class Sparks theater — solid black, never Feed paper gutters.
-      root.classList.add('app-bg-globe');
-      setTheme('#000000');
+      // Instagram web Sparks — white page chrome; film stage stays black in-component.
+      root.classList.add('app-bg-sparks');
+      setTheme('#ffffff');
       return;
     }
     root.classList.add('app-bg-light');

@@ -390,22 +390,37 @@ body::before{
   max-width: var(--m-content-max-xl);
 }
 
-/* Globe / reels: full-bleed, keep bottom tabs mobile-style on top of map when needed */
+/* Globe: dark full-bleed map surfaces */
 html.app-bg-globe,
 html.app-bg-globe body {
-  background: #000 !important;
+  background: var(--app-bg-dark) !important;
 }
 html.app-bg-globe app-root {
   max-width: none !important;
   margin: 0 !important;
   padding-left: 0 !important;
   box-shadow: none !important;
-  background: #000 !important;
+  background: transparent !important;
 }
-/* Sparks theater: hide desktop side rail so cream chrome never peeks past the stage. */
-@media (min-width: 900px) {
-  html.app-bg-globe app-bottom-tabs {
-    display: none !important;
+
+/* Instagram web Sparks: white surroundings (desktop) around the black film stage */
+html.app-bg-sparks,
+html.app-bg-sparks body {
+  background: #ffffff !important;
+}
+html.app-bg-sparks app-root {
+  max-width: none !important;
+  margin: 0 !important;
+  padding-left: 0 !important;
+  box-shadow: none !important;
+  background: #ffffff !important;
+}
+/* Mobile Sparks stays full-bleed black film (phone immersion). */
+@media (max-width: 899px) {
+  html.app-bg-sparks,
+  html.app-bg-sparks body,
+  html.app-bg-sparks app-root {
+    background: #000 !important;
   }
 }
 
@@ -415,6 +430,9 @@ html.app-bg-feed{
 }
 html.app-bg-globe{
   --app-bg: var(--app-bg-dark);
+}
+html.app-bg-sparks{
+  --app-bg: #ffffff;
 }
 html.app-bg-feed{
   --app-bg: var(--m-paper);

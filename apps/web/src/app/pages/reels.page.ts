@@ -1097,13 +1097,13 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
       }
 
       /*
-       * Desktop Sparks: Instagram-class solid black theater.
-       * Frosted glass over reused Feed painted cream gutters — use opaque void.
+       * Desktop Sparks: Instagram web white theater.
+       * White page chrome around a black 9:16 film stage (Instagram Reels desktop).
        * Click outside the stage (and comments pane) returns to Feed.
        */
       @media (min-width: 900px) {
         :host {
-          background: #000;
+          background: #ffffff;
         }
         .reels-root {
           position: fixed;
@@ -1116,8 +1116,8 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
           padding: 12px 24px;
           box-sizing: border-box;
           cursor: pointer;
-          /* Solid black — never let Feed paper/canvas show through. */
-          background: #000;
+          /* Instagram white surroundings — film stage stays black. */
+          background: #ffffff;
           backdrop-filter: none;
           -webkit-backdrop-filter: none;
         }
@@ -1134,8 +1134,8 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
           cursor: default;
           background: #000;
           box-shadow:
-            0 0 0 1px rgba(255, 255, 255, 0.08),
-            0 32px 80px rgba(0, 0, 0, 0.75);
+            0 0 0 1px rgba(0, 0, 0, 0.08),
+            0 24px 64px rgba(0, 0, 0, 0.18);
           z-index: 1;
         }
         .reels-chrome {
@@ -1191,12 +1191,45 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
           max-height: none;
           height: 100%;
           border-radius: 18px;
-          border: 1px solid rgba(255, 255, 255, 0.1);
-          box-shadow: 0 28px 72px rgba(0, 0, 0, 0.65);
-          /* Opaque dark — no cream Feed bleed through frosted glass. */
-          background: #141210;
+          border: 1px solid rgba(0, 0, 0, 0.1);
+          box-shadow: 0 16px 48px rgba(0, 0, 0, 0.1);
+          /* Instagram white comments column beside the reel. */
+          background: #ffffff;
+          color: #262626;
           backdrop-filter: none;
           -webkit-backdrop-filter: none;
+        }
+        .comments-panel .comments-title,
+        .comments-panel .comment-name,
+        .comments-panel .comment-text {
+          color: #262626;
+        }
+        .comments-panel .comments-meta,
+        .comments-panel .comments-meta-sub,
+        .comments-panel .comment-status,
+        .comments-panel .comment-empty,
+        .comments-panel .comment-meta {
+          color: #8e8e8e;
+        }
+        .comments-panel .comments-close {
+          background: rgba(0, 0, 0, 0.06);
+          color: #262626;
+        }
+        .comments-panel .comment-avatar {
+          background: rgba(0, 0, 0, 0.06);
+          color: #262626;
+          border-color: rgba(0, 0, 0, 0.08);
+        }
+        .comments-panel .comment-input,
+        .comments-panel textarea {
+          background: #fafafa;
+          color: #262626;
+          border: 1px solid rgba(0, 0, 0, 0.12);
+        }
+        .comments-panel .composer button,
+        .comments-panel button.primary {
+          background: #262626;
+          color: #fff;
         }
       }
       @media (min-width: 1280px) {
