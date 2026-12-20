@@ -34,6 +34,7 @@ import {
 } from '../core/services/surface-page.service';
 import { ContentCacheService } from '../core/services/content-cache.service';
 import { EngagementBatchService } from '../core/services/engagement-batch.service';
+import { PostDetailWarmService } from '../core/services/post-detail-warm.service';
 import { RemoteConfigService } from '../core/services/remote-config.service';
 import { HubsPlaybackService } from '../hubs/hubs-playback.service';
 import { HubsCatalogService } from '../hubs/hubs-catalog.service';
@@ -954,7 +955,8 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     private engagement: EngagementBatchService,
     private remoteConfig: RemoteConfigService,
     private contentCache: ContentCacheService,
-    private media: MediaService
+    private media: MediaService,
+    private postWarm: PostDetailWarmService
   ) {}
 
   get canSubmitComposer(): boolean {
@@ -1551,6 +1553,9 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     // Do NOT mark viewed here — that made noteClipWatched strip the live card.
     // Do NOT replace the post object via freshen — remount kills mid-play AV.
     // Playback resolves URLs in-place on the player; FILO viewed is onClipViewed.
+    // Warm /post (and Hubs watch for hub videos) while the user dwells.
+    const focused = this.posts.find((p) => p.id === postId);
+    if (focused && this.isVideoPost(focused)) this.postWarm.onFeedDwell(focused);
     this.paint();
   }
 
@@ -1617,7 +1622,10 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   }
 
   openPost(post: CountryPost): void {
-    void this.router.navigate(['/post', post.id]);
+    this.postWarm.warmNow(post);
+    void this.router.navigate(['/post', post.id], {
+      state: this.postWarm.navigateState(post),
+    });
   }
 
   openCountry(post: CountryPost): void {

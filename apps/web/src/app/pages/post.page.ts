@@ -5,6 +5,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { BottomTabsComponent } from '../components/bottom-tabs.component';
 import { MatteryaPostCardComponent } from '../components/matterya-post-card.component';
 import type { CountryPost } from '../core/models/post.model';
+import { PostDetailWarmService } from '../core/services/post-detail-warm.service';
 import { PostsService } from '../core/services/posts.service';
 
 /**
@@ -165,6 +166,7 @@ export class PostPageComponent implements OnInit, OnDestroy {
     private route: ActivatedRoute,
     private router: Router,
     private posts: PostsService,
+    private postWarm: PostDetailWarmService,
     private cdr: ChangeDetectorRef
   ) {}
 
@@ -237,15 +239,17 @@ export class PostPageComponent implements OnInit, OnDestroy {
     this.error = '';
     this.paint();
 
-    // Instant paint from router state when navigating from feed/share.
+    // Instant paint from router state, dwell warm cache, or history.
     const nav = this.router.getCurrentNavigation();
     const statePost =
       (nav?.extras?.state?.['post'] as CountryPost | undefined) ||
       (nav?.extras?.state?.['seedPost'] as CountryPost | undefined) ||
       ((window.history.state || {}) as any)?.post ||
-      ((window.history.state || {}) as any)?.seedPost;
+      ((window.history.state || {}) as any)?.seedPost ||
+      this.postWarm.peek(id);
     if (statePost?.id && String(statePost.id) === id) {
       this.post = statePost;
+      this.postWarm.remember(statePost);
       this.loading = false;
       this.paint();
     }
@@ -258,6 +262,7 @@ export class PostPageComponent implements OnInit, OnDestroy {
       if (this.cancelled) return;
       if (fetched) {
         this.post = fetched;
+        this.postWarm.remember(fetched);
         this.error = '';
       } else if (!this.post) {
         this.error = 'Post not found or couldn’t be loaded.';

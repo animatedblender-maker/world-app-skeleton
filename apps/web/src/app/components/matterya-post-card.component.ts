@@ -19,6 +19,7 @@ import { Router } from '@angular/router';
 import type { CountryPost } from '../core/models/post.model';
 import { AuthService } from '../core/services/auth.service';
 import { Frame0PosterService } from '../core/services/frame0-poster.service';
+import { PostDetailWarmService } from '../core/services/post-detail-warm.service';
 import { PostsService } from '../core/services/posts.service';
 import {
   postLooksLikeVideo,
@@ -853,7 +854,8 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
     private cdr: ChangeDetectorRef,
     private router: Router,
     private sanitizer: DomSanitizer,
-    private auth: AuthService
+    private auth: AuthService,
+    private postWarm: PostDetailWarmService
   ) {}
 
   ngOnInit(): void {
@@ -1127,7 +1129,10 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
       this.emitOpenSpark();
       return;
     }
-    void this.router.navigate(['/post', this.post.id]);
+    this.postWarm.warmNow(this.post);
+    void this.router.navigate(['/post', this.post.id], {
+      state: this.postWarm.navigateState(this.post),
+    });
   }
 
   private emitOpenSpark(): void {

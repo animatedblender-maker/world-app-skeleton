@@ -24,6 +24,7 @@ import { R2PlaybackService } from '../core/services/r2-playback.service';
 import { SurfacePageService } from '../core/services/surface-page.service';
 import { ContentCacheService } from '../core/services/content-cache.service';
 import { EngagementBatchService } from '../core/services/engagement-batch.service';
+import { PostDetailWarmService } from '../core/services/post-detail-warm.service';
 import { HubsCatalogService } from '../hubs/hubs-catalog.service';
 import { HubsPlaybackService } from '../hubs/hubs-playback.service';
 
@@ -1284,7 +1285,8 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     private follows: FollowService,
     private cdr: ChangeDetectorRef,
     private engagement: EngagementBatchService,
-    private contentCache: ContentCacheService
+    private contentCache: ContentCacheService,
+    private postWarm: PostDetailWarmService
   ) {
     for (const id of this.contentCache.getViewedIds(SPARKS_VIEWED_KEY)) {
       this.viewedPostIds.add(id);
@@ -1342,6 +1344,8 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       } else {
         this.tryScrollToPending();
         this.warmPlaybackWindow(this.activeIndex);
+        const settled = this.videoPosts[this.activeIndex];
+        if (settled) this.postWarm.onSparksDwell(settled);
       }
     });
     this.querySub = this.route.queryParamMap.subscribe((params) => {
@@ -1398,6 +1402,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         this.mediaSession.claimSparks(post.id);
         this.recordView(post);
         this.warmPlaybackWindow(idx);
+        this.postWarm.onSparksDwell(post);
       }
       this.paint();
       // Kick the newly active reel — warm neighbors must not leave it paused.
@@ -1635,7 +1640,10 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
 
   openPost(post: CountryPost): void {
     if (!this.showsOpenPostAction) return;
-    void this.router.navigate(['/post', post.id]);
+    this.postWarm.warmNow(post);
+    void this.router.navigate(['/post', post.id], {
+      state: this.postWarm.navigateState(post),
+    });
   }
 
   openCountrySparks(post: CountryPost): void {
@@ -2132,6 +2140,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       const first = this.videoPosts[0];
       if (first) this.mediaSession.claimSparks(first.id);
       this.warmPlaybackWindow(this.activeIndex);
+      if (first) this.postWarm.onSparksDwell(first);
       requestAnimationFrame(() => this.resumeActiveReelVideo());
       window.setTimeout(() => this.resumeActiveReelVideo(), 180);
       // Keep paging while the deck is short — deep pool, no viewed recycle yet.

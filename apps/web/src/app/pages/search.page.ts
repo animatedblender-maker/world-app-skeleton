@@ -23,6 +23,7 @@ import { SUPABASE_URL } from '../config/supabase.config';
 import type { CountryPost, PostComment, PostLike } from '../core/models/post.model';
 import { displayText, isAdultPost } from '../core/utils/content-sanitize';
 import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util';
+import { PostDetailWarmService } from '../core/services/post-detail-warm.service';
 import { HubsPlaybackService } from '../hubs/hubs-playback.service';
 
 type SearchScope = 'top' | 'people' | 'content';
@@ -1471,7 +1472,8 @@ export class SearchPageComponent implements OnInit, OnDestroy {
     private followService: FollowService,
     private messages: MessagesService,
     private fakeData: FakeDataService,
-    private hubsPlayback: HubsPlaybackService
+    private hubsPlayback: HubsPlaybackService,
+    private postWarm: PostDetailWarmService
   ) {}
 
   @HostListener('document:click')
@@ -1711,7 +1713,10 @@ export class SearchPageComponent implements OnInit, OnDestroy {
     if (target && (target.closest('button') || target.closest('input') || target.closest('textarea'))) {
       return;
     }
-    void this.router.navigate(['/post', post.id]);
+    this.postWarm.warmNow(post);
+    void this.router.navigate(['/post', post.id], {
+      state: this.postWarm.navigateState(post),
+    });
   }
 
   togglePostOverflow(postId: string, event: Event): void {
