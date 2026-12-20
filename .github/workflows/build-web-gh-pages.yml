@@ -1,0 +1,75 @@
+name: Build Web to gh-pages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ios-native]
+    paths:
+      - 'apps/web/**'
+      - '.github/workflows/build-web-gh-pages.yml'
+
+concurrency:
+  group: build-web-gh-pages
+  cancel-in-progress: true
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out ios-native
+        uses: actions/checkout@v4
+        with:
+          ref: ios-native
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install
+        working-directory: apps/web
+        run: npm ci
+
+      - name: Production build
+        working-directory: apps/web
+        run: npx ng build --configuration production
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+
+      - name: Stamp and publish to gh-pages
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          STAMP=$(date -u +%Y%m%d%H%M%S)
+          DIST=$(find apps/web/dist -type d -name browser | head -1)
+          if [ -z "$DIST" ]; then
+            DIST=$(find apps/web/dist -mindepth 1 -maxdepth 3 -type d | head -1)
+          fi
+          test -n "$DIST"
+          test -f "$DIST/index.html"
+          echo "{\"version\":\"$STAMP\",\"source\":\"${GITHUB_SHA}\"}" > "$DIST/version.json"
+          cp "$DIST/index.html" "$DIST/404.html"
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          WORK=$(mktemp -d)
+          if git ls-remote --heads "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages | grep -q gh-pages; then
+            git clone --depth 1 --branch gh-pages "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$WORK"
+          else
+            mkdir -p "$WORK"
+            git -C "$WORK" init
+            git -C "$WORK" checkout -b gh-pages
+          fi
+          rsync -a --delete --exclude .git "$DIST"/ "$WORK"/
+          cd "$WORK"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to publish"
+            exit 0
+          fi
+          git commit -m "deploy web ${STAMP} from ${GITHUB_SHA}"
+          git push "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:gh-pages
