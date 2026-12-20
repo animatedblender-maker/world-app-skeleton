@@ -36,6 +36,9 @@ final class FeedMediaPlane {
     private var lastFeedIDs: [String] = []
     private var generation: UInt64 = 0
 
+    /// Cellular / hotspot — BunnyFilmBudget serializes concurrent warms.
+    var isExpensiveNetwork: Bool { expensive || constrained }
+
     enum Direction {
         case forward
         case backward
@@ -43,6 +46,8 @@ final class FeedMediaPlane {
 
     private init() {
         monitor.pathUpdateHandler = { [weak self] path in
+            let expensivePath = path.isExpensive || path.isConstrained || path.status != .satisfied
+            BunnyFilmBudget.networkExpensive = expensivePath
             Task { @MainActor in
                 self?.constrained = path.isConstrained || path.status != .satisfied
                 self?.expensive = path.isExpensive
@@ -64,14 +69,14 @@ final class FeedMediaPlane {
         lastDirection = .forward
         Task { await FeedImageScheduler.shared.bumpGeneration() }
         runWindow(around: 0, feed: feed, fling: false)
-        // Hard-prime tip + next so open is never cold under the finger.
+        // Hard-prime tip + budget ahead only (not MediaBudget 8–15 — that flooded Bunny).
         warmVideoBand(
             feed: feed,
             tipIndex: 0,
             fling: false,
             destinationFeedIndex: min(
                 feed.count - 1,
-                SparkWarmPool.MediaBudget.playerAheadFeed
+                BunnyFilmBudget.ahead(for: .feed)
             )
         )
     }
@@ -219,6 +224,7 @@ final class FeedMediaPlane {
 
         // Video window — ONE continuous keep-set from tip → destination.
         // A second prepareFeedWindow used to EVICTthe tip pool (black until scroll-back).
+        // Sparks overlay owns Bunny radio — never compete with tip warm.
         guard FeedVideoFocus.shared.allowsFeedAVWarm else { return }
         warmVideoBand(feed: feed, tipIndex: idx, fling: fling, tight: tight)
     }
@@ -247,14 +253,16 @@ final class FeedMediaPlane {
             ) ?? 0
         let isTight = tight ?? (constrained || expensive)
         let dirForward = lastDirection == .forward
-        // Rolling next-15 band (tight/constrained still keeps a wide light window).
+        // AV warm band must match BunnyFilmBudget — MediaBudget.playerAheadFeed (8–15)
+        // used to queue dozens of soft warms, saturate cellular, and starve tip play
+        // (device: warmSoft storm + coldSkip=warming + /v1/feed|/v1/sparks -1001).
+        let budgetAhead = BunnyFilmBudget.ahead(for: .feed)
+        let budgetDeep = BunnyFilmBudget.deepTip(for: .feed)
         let videoAhead = fling
-            ? SparkWarmPool.MediaBudget.flingAhead
-            : (isTight
-                ? max(SparkWarmPool.MediaBudget.deepPrerollFeed, min(10, SparkWarmPool.MediaBudget.playerAheadFeed))
-                : SparkWarmPool.MediaBudget.playerAheadFeed)
-        let videoBehind = SparkWarmPool.MediaBudget.playerBehind
-        let tipDeep = SparkWarmPool.MediaBudget.deepPrerollFeed
+            ? min(SparkWarmPool.MediaBudget.flingAhead, budgetAhead)
+            : (isTight ? min(budgetAhead, max(1, budgetDeep + 1)) : budgetAhead)
+        let videoBehind = BunnyFilmBudget.behind
+        let tipDeep = budgetDeep
 
         // Map optional feed-index destination → video-queue index.
         var destWarm = warmIdx
@@ -319,11 +327,11 @@ final class FeedMediaPlane {
             let distance = abs(vi - warmIdx)
             let deep = distance <= tipDeep
             let boost = tipBoost < tipDeep
-            // Tip/focus: warm LongForm anyway (fail-fast AV). Far-ahead LongForm waits
-            // for probe-OK so missing Bunny 404s do not starve the tip queue.
+            // Tip/boost: fail-fast AV. Far-ahead LongForm waits for probe-OK so 404s
+            // do not starve Sparks first-frame warm (device logs: many longform misses).
             if BunnyHotPathGate.shared.shouldDeferWarm(url: url) {
                 BunnyHotPathGate.shared.probeURL(url, postID: post.id)
-                if distance > 0, !boost {
+                if !boost {
                     continue
                 }
             }

@@ -15,6 +15,9 @@ struct BunnyFilmPlayer: View {
     var onProgress: ((Double, Double) -> Void)? = nil
     var onVideoSize: ((CGSize) -> Void)? = nil
     var isPausedByUser: Bool = false
+    /// Sparks timeline scrub — seek once, then clear via `onSeekConsumed`.
+    var seekToSeconds: Double? = nil
+    var onSeekConsumed: (() -> Void)? = nil
 
     @State private var player: AVPlayer?
     @State private var claimedID: String?
@@ -39,6 +42,9 @@ struct BunnyFilmPlayer: View {
         .background(Color.black)
         .task(id: postID) {
             await bootstrap()
+        }
+        .onChange(of: seekToSeconds) { _, target in
+            handleSeekToSeconds(target)
         }
         .onChange(of: isActive) { _, active in
             if active {
@@ -73,10 +79,17 @@ struct BunnyFilmPlayer: View {
     @MainActor
     private func ensureClaimed(coldAfterMs: Int = 800) async {
         if player != nil { return }
+        // Bunny CDN miss / hard deny — do not spin warm every 40ms (console storm).
+        if BunnyFilmEngine.shared.isWarmBlocked(postID: postID, url: url) {
+            return
+        }
         let deadline = Date().addingTimeInterval(Double(coldAfterMs) / 1000.0)
         let continuing = SparkWarmPool.shared.shouldContinueFromCurrentTime(postID: postID)
         for _ in 0..<600 {
             if Task.isCancelled { return }
+            if BunnyFilmEngine.shared.isWarmBlocked(postID: postID, url: url) {
+                return
+            }
             if let claimed = BunnyFilmEngine.shared.claim(postID) {
                 attach(claimed, preferLiveHead: continuing)
                 return
@@ -93,16 +106,47 @@ struct BunnyFilmPlayer: View {
                     }
                     return
                 }
+                if BunnyFilmEngine.shared.isWarmBlocked(postID: postID, url: url) {
+                    return
+                }
+                // In-flight warm: coldClaim refuses twins — keep waiting for frame 0
+                // instead of coldSkip+bail (left focused cards black under warmSoft storm).
+                if BunnyFilmEngine.shared.isWarming(postID)
+                    || BunnyFilmEngine.shared.hasPlayer(postID) {
+                    await BunnyFilmEngine.shared.awaitReady(postIDs: [postID], timeout: 2.0)
+                    if let claimed = BunnyFilmEngine.shared.claim(postID) {
+                        attach(claimed, preferLiveHead: continuing)
+                        return
+                    }
+                    if BunnyFilmEngine.shared.isWarming(postID) {
+                        try? await Task.sleep(nanoseconds: 40_000_000)
+                        continue
+                    }
+                }
                 if let cold = BunnyFilmEngine.shared.coldClaim(postID: postID, url: url) {
                     attach(cold, preferLiveHead: false)
+                    return
+                }
+                // coldClaim nil while still warming — keep polling.
+                if BunnyFilmEngine.shared.isWarming(postID) {
+                    try? await Task.sleep(nanoseconds: 40_000_000)
+                    continue
                 }
                 return
             }
             try? await Task.sleep(nanoseconds: 40_000_000)
         }
-        if player == nil, !continuing,
-           let cold = BunnyFilmEngine.shared.coldClaim(postID: postID, url: url) {
-            attach(cold, preferLiveHead: false)
+        if player == nil, !continuing {
+            if BunnyFilmEngine.shared.isWarming(postID) {
+                await BunnyFilmEngine.shared.awaitReady(postIDs: [postID], timeout: 2.5)
+                if let claimed = BunnyFilmEngine.shared.claim(postID) {
+                    attach(claimed, preferLiveHead: false)
+                    return
+                }
+            }
+            if let cold = BunnyFilmEngine.shared.coldClaim(postID: postID, url: url) {
+                attach(cold, preferLiveHead: false)
+            }
         }
     }
 
@@ -127,6 +171,26 @@ struct BunnyFilmPlayer: View {
     }
 
     @MainActor
+    private func handleSeekToSeconds(_ target: Double?) {
+        guard let target, target.isFinite, target >= 0 else { return }
+        guard let player else {
+            onSeekConsumed?()
+            return
+        }
+        var seconds = max(0, target)
+        let duration = player.currentItem?.duration.seconds ?? .nan
+        if duration.isFinite, duration > 0.35 {
+            seconds = min(seconds, max(0, duration - 0.05))
+        }
+        let time = CMTime(seconds: seconds, preferredTimescale: 600)
+        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [onSeekConsumed] _ in
+            DispatchQueue.main.async {
+                onSeekConsumed?()
+            }
+        }
+    }
+
+    @MainActor
     private func installObservers(_ claimed: AVPlayer) {
         clearObservers()
         let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
@@ -140,6 +204,10 @@ struct BunnyFilmPlayer: View {
             let size = item.presentationSize
             guard size.width > 2, size.height > 2 else { return }
             DispatchQueue.main.async { onVideoSize?(size) }
+        }
+        // Apply a pending scrub that arrived before claim attached.
+        if let seekToSeconds {
+            handleSeekToSeconds(seekToSeconds)
         }
     }
 

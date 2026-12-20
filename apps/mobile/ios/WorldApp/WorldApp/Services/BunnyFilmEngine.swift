@@ -20,6 +20,10 @@ final class BunnyFilmEngine {
     private var slots: [String: Slot] = [:]
     private var claimed: [String: AVPlayer] = [:]
     private var warming = Set<String>()
+    /// Known Bunny misses / hard-deny — never re-warm (prepare loops used to spam).
+    private var warmDeniedIDs = Set<String>()
+    /// Log longformProbe / gate once per id (DEBUG).
+    private var warmSkipLogged = Set<String>()
     private var keepIDs = Set<String>()
     private var priorityIDs = Set<String>()
     private var activeWarms = 0
@@ -27,6 +31,22 @@ final class BunnyFilmEngine {
     private var activeSurface: BunnyFilmBudget.Surface = .feed
 
     private init() {}
+
+    /// True when warm will no-op (CDN miss). Callers must stop retry loops.
+    func isWarmBlocked(postID: String, url: URL? = nil) -> Bool {
+        if warmDeniedIDs.contains(postID) { return true }
+        if BunnyHotPathGate.shared.isMissing(postID: postID) { return true }
+        if let url {
+            let play = MediaURLResolver.bunnyCDNURL(rewriting: url) ?? url
+            if BunnyHotPathGate.shared.isMissing(url: play) { return true }
+        }
+        return false
+    }
+
+    func noteWarmDenied(postID: String) {
+        guard !postID.isEmpty else { return }
+        warmDeniedIDs.insert(postID)
+    }
 
     // MARK: - Window
 
@@ -78,6 +98,7 @@ final class BunnyFilmEngine {
     func warm(postID: String, url: URL, deep: Bool = true, prioritize: Bool = false) {
         guard BunnyFilmBudget.engineEnabled else { return }
         guard !postID.isEmpty else { return }
+        if warmDeniedIDs.contains(postID) { return }
         if prioritize { priorityIDs.insert(postID) }
         if slots[postID] != nil || claimed[postID] != nil || warming.contains(postID) {
             return
@@ -85,7 +106,12 @@ final class BunnyFilmEngine {
         let play = MediaURLResolver.bunnyCDNURL(rewriting: url) ?? url
         if BunnyHotPathGate.shared.isMissing(postID: postID)
             || BunnyHotPathGate.shared.isMissing(url: play) {
-            print("[BunnyFilm] warmSkip=\(postID.prefix(8)) reason=gate")
+            warmDeniedIDs.insert(postID)
+            #if DEBUG
+            if warmSkipLogged.insert(postID).inserted {
+                print("[BunnyFilm] warmSkip=\(postID.prefix(8)) reason=gate")
+            }
+            #endif
             return
         }
         // LongForm Bunny 404s stole splash/scroll slots. Only tip focus may fail-fast AV.
@@ -93,7 +119,11 @@ final class BunnyFilmEngine {
             BunnyHotPathGate.shared.probeURL(play, postID: postID)
             let isTip = FeedVideoFocus.shared.matchesPostID(postID)
             if !isTip {
-                print("[BunnyFilm] warmSkip=\(postID.prefix(8)) reason=longformProbe")
+                #if DEBUG
+                if warmSkipLogged.insert("probe:\(postID)").inserted {
+                    print("[BunnyFilm] warmSkip=\(postID.prefix(8)) reason=longformProbe")
+                }
+                #endif
                 return
             }
         }
@@ -104,7 +134,12 @@ final class BunnyFilmEngine {
             || host.contains("b-cdn.net")
             || play.scheme?.hasPrefix("http") == true
         guard okHost else {
-            print("[BunnyFilm] warmSkip=\(postID.prefix(8)) reason=notBunny host=\(play.host ?? "?")")
+            warmDeniedIDs.insert(postID)
+            #if DEBUG
+            if warmSkipLogged.insert(postID).inserted {
+                print("[BunnyFilm] warmSkip=\(postID.prefix(8)) reason=notBunny host=\(play.host ?? "?")")
+            }
+            #endif
             return
         }
         warming.insert(postID)
@@ -187,9 +222,10 @@ final class BunnyFilmEngine {
     /// Never create a second AVPlayer while a soft/claimed/warming instance exists.
     func coldClaim(postID: String, url: URL) -> AVPlayer? {
         let play = MediaURLResolver.bunnyCDNURL(rewriting: url) ?? url
-        if BunnyHotPathGate.shared.isMissing(postID: postID)
+        if warmDeniedIDs.contains(postID)
+            || BunnyHotPathGate.shared.isMissing(postID: postID)
             || BunnyHotPathGate.shared.isMissing(url: play) {
-            print("[BunnyFilm] coldSkip=\(postID.prefix(8)) reason=gate")
+            warmDeniedIDs.insert(postID)
             return nil
         }
         if let existing = claimed[postID], existing.currentItem != nil {
@@ -202,7 +238,11 @@ final class BunnyFilmEngine {
         }
         // In-flight warm: wait path should awaitReady — do not spawn a twin player.
         if warming.contains(postID) {
-            print("[BunnyFilm] coldSkip=\(postID.prefix(8)) reason=warming")
+            #if DEBUG
+            if warmSkipLogged.insert("coldSkip:\(postID)").inserted {
+                print("[BunnyFilm] coldSkip=\(postID.prefix(8)) reason=warming")
+            }
+            #endif
             return nil
         }
         let asset = AVURLAsset(url: play)
@@ -461,12 +501,17 @@ final class BunnyFilmEngine {
             print("[BunnyFilm] warmOK=\(postID.prefix(8)) ready=\(itemReady(player)) deep=\(deep)")
         } else if player.status == .failed || item.status == .failed {
             BunnyHotPathGate.shared.markMissing(url: playURL, postID: postID)
+            warmDeniedIDs.insert(postID)
             evict(postID)
             print("[BunnyFilm] warmFail=\(postID.prefix(8))")
         } else {
             // Soft timeout: keep slot for late readyToPlay — do not evict (that caused
             // warmOK→warmSoft→coldClaim churn). Re-paint when item becomes ready.
-            print("[BunnyFilm] warmSoft=\(postID.prefix(8)) ready=\(itemReady(player))")
+            #if DEBUG
+            if warmSkipLogged.insert("soft:\(postID)").inserted {
+                print("[BunnyFilm] warmSoft=\(postID.prefix(8)) ready=\(itemReady(player))")
+            }
+            #endif
             Task { @MainActor in
                 for _ in 0..<40 {
                     // Sparks overlay owns Bunny — stop Feed late-paint storms that freeze swipe.
@@ -487,6 +532,14 @@ final class BunnyFilmEngine {
                     }
                     try? await Task.sleep(nanoseconds: 50_000_000)
                 }
+                // Still soft after ~2s — free the slot so tip warms are not starved by
+                // a pile of never-ready soft players (cellular warmSoft storms).
+                guard self.owns(postID, player: player), !self.itemReady(player) else { return }
+                if self.priorityIDs.contains(postID)
+                    || FeedVideoFocus.shared.matchesPostID(postID) {
+                    return
+                }
+                self.evict(postID)
             }
         }
     }

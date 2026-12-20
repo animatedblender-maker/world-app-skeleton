@@ -73,19 +73,24 @@ enum BunnyFilmBudget {
         }
     }
 
+    /// Updated from FeedMediaPlane NWPathMonitor (cellular / constrained).
+    nonisolated(unsafe) static var networkExpensive = false
+
     static func maxConcurrentWarms(for surface: Surface) -> Int {
+        // Cellular / expensive: serialize warms so tip frame-0 wins over soft pile.
+        let expensive = networkExpensive
         if splashPreload {
             switch surface {
-            case .feed: return isConstrained ? 2 : 4
-            case .sparks: return isConstrained ? 2 : 3
-            case .hubs: return isConstrained ? 1 : 2
+            case .feed: return expensive ? 1 : (isConstrained ? 2 : 4)
+            case .sparks: return expensive ? 1 : (isConstrained ? 2 : 3)
+            case .hubs: return 1
             }
         }
         switch surface {
         case .sparks:
-            return isConstrained ? 2 : 3
+            return expensive ? 1 : (isConstrained ? 2 : 3)
         case .feed, .hubs:
-            return isConstrained ? 1 : 2
+            return expensive || isConstrained ? 1 : 2
         }
     }
 
