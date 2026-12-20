@@ -931,6 +931,9 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   private loadMoreWalks = 0;
   /** Brand tap / Try again — allow a full spine replace. Quiet network refresh must not. */
   private hardRefreshRequested = false;
+  /** Scroll Y when focus was claimed — steal only after the user actually scrolls. */
+  private focusLockedScrollY: number | null = null;
+  private static readonly FOCUS_LOCK_SCROLL_PX = 120;
   /** Min short videos (Sparks/TikTok family) we want woven into Home. */
   private static readonly MIN_HOME_SHORTFORM = 14;
   /** Deep buffer target — iOS minBufferedPool spirit. */
@@ -1132,14 +1135,8 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       // ignore
     }
     this.noteClipWatched(post.id);
-    // iOS: watched leaves the queue → soft-refill under the live pin (never reshuffle
-    // the card the user is watching).
-    const unwatchedVideos = this.posts.filter(
-      (p) => this.isVideo(p) && !this.viewedVideoIds.has(p.id)
-    ).length;
-    if (unwatchedVideos < FeedPageComponent.MIN_HOME_BUFFER) {
-      void this.refillHomeFromPools(false);
-    }
+    // Soft-refill only after the user leaves this card — doing it mid-play was
+    // still shifting layout and stealing focus to other videos.
   }
 
   /** Matterya wordmark / Feed tab while already on Home — scroll top + FILO refresh. */
@@ -1162,12 +1159,27 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   /** Drop watched clips from below the visible pin (iOS noteClipWatched). */
   private noteClipWatched(postId: string): void {
     if (!this.posts.length) return;
-    const pin = Math.min(3, Math.max(1, this.posts.findIndex((p) => p.id === this.focusPostId) + 1 || 2));
+    const focusIdx = this.focusPostId
+      ? this.posts.findIndex((p) => p.id === this.focusPostId)
+      : -1;
+    // Pin MUST cover the focused card. Capping at 3 removed scrolled-to videos
+    // the moment they hit "viewed" and jumped the feed to other clips.
+    const pin = Math.min(
+      this.posts.length,
+      Math.max(1, focusIdx >= 0 ? focusIdx + 1 : 2)
+    );
     const head = this.posts.slice(0, pin);
     const headIds = new Set(head.map((p) => p.id));
+    const keepId = postId || this.focusPostId;
     const rest: CountryPost[] = [];
     for (const p of this.posts.slice(pin)) {
-      if (headIds.has(p.id)) continue;
+      if (!p?.id || headIds.has(p.id)) continue;
+      // Never strip the clip the user is on / just watched from the live list.
+      if (keepId && p.id === keepId) {
+        headIds.add(p.id);
+        rest.push(p);
+        continue;
+      }
       if (this.viewedVideoIds.has(p.id) && this.isVideo(p)) continue;
       headIds.add(p.id);
       rest.push(p);
@@ -1490,10 +1502,20 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     const current = this.focusPostId;
     const currentRatio = current ? this.ratios.get(current) ?? 0 : 0;
 
-    // Sticky winner holds while still ≥ keep band; yield only to a clearly more-visible challenger.
+    // Sticky winner holds while still ≥ keep band; yield only after real user scroll
+    // and a clearly more-visible challenger — layout shifts from top-up must not steal.
     if (current && currentRatio >= keepMin) {
+      const scrollY =
+        typeof window !== 'undefined'
+          ? window.scrollY || document.documentElement.scrollTop || 0
+          : 0;
+      const lockedY = this.focusLockedScrollY;
+      const scrolledAway =
+        lockedY == null ||
+        Math.abs(scrollY - lockedY) >= FeedPageComponent.FOCUS_LOCK_SCROLL_PX;
       const challenger = this.bestCandidate(playMin);
       if (
+        scrolledAway &&
         challenger &&
         challenger.id !== current &&
         challenger.ratio >= currentRatio + steal
@@ -1566,6 +1588,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     if (!this.focusPostId) return;
     this.mediaSession.releaseFeed(this.focusPostId);
     this.focusPostId = null;
+    this.focusLockedScrollY = null;
     this.paint();
   }
 
@@ -1590,18 +1613,16 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     }
     if (!this.mediaSession.claimFeed(postId, score)) return;
     this.focusPostId = postId;
-    this.viewedVideoIds.add(postId);
-    // Freshen play URL for the winner only (not the whole feed).
-    const post = this.posts.find((p) => p.id === postId);
-    if (post) {
-      void this.playback.freshenPosts([post], 1).then((rows) => {
-        const fresh = rows[0];
-        if (!fresh) return;
-        const i = this.posts.findIndex((p) => p.id === fresh.id);
-        if (i >= 0) this.posts[i] = fresh;
-        this.paint();
-      });
+    // Lock steal until the user scrolls — top-up layout shifts must not jump focus.
+    try {
+      this.focusLockedScrollY =
+        window.scrollY || document.documentElement.scrollTop || 0;
+    } catch {
+      this.focusLockedScrollY = 0;
     }
+    // Do NOT mark viewed here — that made noteClipWatched strip the live card.
+    // Do NOT replace the post object via freshen — remount kills mid-play AV.
+    // Playback resolves URLs in-place on the player; FILO viewed is onClipViewed.
     this.paint();
   }
 
@@ -2220,8 +2241,9 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   }
 
   /**
-   * Merge Sparks/Hubs under the live watch pin. Never reshuffles cards above /
-   * including the focused video — that yanked AV mid-play.
+   * Merge Sparks/Hubs under the live watch pin. While a card is focused, only
+   * APPEND newcomers at the tail — never re-weave existing rows (layout shift
+   * was jumping the playing video to another clip).
    */
   private mergeTopUpUnderWatchPin(extra: CountryPost[]): void {
     if (!extra.length) return;
@@ -2233,18 +2255,35 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       return;
     }
     const focus = this.focusPostId;
-    const focusIdx = focus ? this.posts.findIndex((p) => p.id === focus) : -1;
-    // Pin through the focused card (and a couple above) so the playing clip stays put.
-    const pin = Math.min(
-      this.posts.length,
-      Math.max(focusIdx >= 0 ? focusIdx + 1 : 3, 3)
+    const seen = new Set(this.posts.map((p) => p.id));
+    const seenKeys = new Set(
+      this.posts.map((p) => homeFeedContentKey(p)).filter(Boolean)
     );
-    const merged = this.contentCache.softMergePreservingHead(this.posts, extra, pin);
-    const head = merged.slice(0, pin);
-    const wovenTail = this.weaveHomeMix(merged.slice(pin));
-    this.posts = [...head, ...wovenTail];
-    if (focus && this.posts.some((p) => p.id === focus)) {
-      this.focusPostId = focus;
+    const newcomers: CountryPost[] = [];
+    for (const p of extra) {
+      if (!p?.id || seen.has(p.id)) continue;
+      const key = homeFeedContentKey(p);
+      if (key && seenKeys.has(key)) continue;
+      if (this.postsService.isMoment(p) || isAdultPost(p)) continue;
+      seen.add(p.id);
+      if (key) seenKeys.add(key);
+      newcomers.push(p);
+    }
+    if (!newcomers.length) return;
+    if (focus) {
+      // Append only — keep every existing card in place, including the player.
+      this.posts = [...this.posts, ...this.weaveHomeMix(newcomers)];
+      if (this.posts.some((p) => p.id === focus)) this.focusPostId = focus;
+    } else {
+      const pin = Math.min(this.posts.length, 3);
+      const merged = this.contentCache.softMergePreservingHead(
+        this.posts,
+        newcomers,
+        pin
+      );
+      const head = merged.slice(0, pin);
+      const wovenTail = this.weaveHomeMix(merged.slice(pin));
+      this.posts = [...head, ...wovenTail];
     }
     this.persistHomeCache();
     this.paint();
