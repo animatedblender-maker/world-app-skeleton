@@ -34,11 +34,10 @@ import {
 } from '../core/services/surface-page.service';
 import { ContentCacheService } from '../core/services/content-cache.service';
 import { EngagementBatchService } from '../core/services/engagement-batch.service';
-import { NewsService } from '../core/services/news.service';
 import { RemoteConfigService } from '../core/services/remote-config.service';
 import { HubsPlaybackService } from '../hubs/hubs-playback.service';
 import { HubsCatalogService } from '../hubs/hubs-catalog.service';
-import type { CountryPost, ExternalNewsItem } from '../core/models/post.model';
+import type { CountryPost } from '../core/models/post.model';
 import { displayText, isAdultPost } from '../core/utils/content-sanitize';
 import {
   breakAdjacentSameMedia,
@@ -305,29 +304,8 @@ import {
           </div>
         </main>
 
-        <!-- Desktop right rail (≥1280px) — News + People (Sparks live in the top strip) -->
+        <!-- Desktop right rail (≥1280px) — People (Sparks live in the top strip) -->
         <aside class="feed-rail m-social-aside" aria-label="Suggestions">
-          <section class="rail-card" *ngIf="railNews.length">
-            <div class="rail-head">
-              <span class="rail-title">World news</span>
-              <button type="button" class="rail-link" (click)="openNewsHome()">More</button>
-            </div>
-            <button
-              type="button"
-              class="rail-news"
-              *ngFor="let item of railNews; trackBy: trackNewsId"
-              (click)="openNews(item)"
-            >
-              <span class="rail-news-copy">
-                <span class="rail-news-src">{{ item.source_name || 'News' }}</span>
-                <span class="rail-news-title">{{ item.title }}</span>
-                <span class="rail-news-place" *ngIf="item.country_names?.length">
-                  {{ item.country_names.slice(0, 2).join(' · ') }}
-                </span>
-              </span>
-            </button>
-          </section>
-
           <section class="rail-card" *ngIf="railPeople.length">
             <div class="rail-head">
               <span class="rail-title">People</span>
@@ -699,53 +677,20 @@ import {
         color: inherit;
         font: inherit;
       }
-      .rail-news {
-        display: block;
-        width: 100%;
-        border: 0;
-        background: transparent;
-        cursor: pointer;
-        text-align: left;
-        padding: 8px 0;
-        min-height: var(--m-control-h, 44px);
-        color: inherit;
-        font: inherit;
-        border-bottom: 1px solid var(--m-divider, #e2ded8);
-      }
-      .rail-news:last-child {
-        border-bottom: 0;
-      }
-      .rail-news-copy,
       .rail-person-copy {
         display: grid;
         gap: 2px;
         min-width: 0;
       }
-      .rail-news-src {
-        font-size: var(--m-text-xs, 11px);
-        font-weight: 650;
-        letter-spacing: 0.02em;
-        text-transform: uppercase;
-        color: var(--m-ink-muted, #948b82);
-      }
-      .rail-news-title,
       .rail-person-name {
         font-weight: 650;
         font-size: var(--m-text-sm, 13px);
         line-height: 1.3;
-        display: -webkit-box;
-        -webkit-line-clamp: 3;
-        -webkit-box-orient: vertical;
-        overflow: hidden;
-      }
-      .rail-person-name {
         display: block;
-        -webkit-line-clamp: unset;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
       }
-      .rail-news-place,
       .rail-person-meta {
         color: var(--m-ink-muted, #948b82);
         font-size: var(--m-text-xs, 11px);
@@ -895,7 +840,6 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   continueWatching: CountryPost[] = [];
   /** Fresh Hubs long-form shelf — rotates every Home visit. */
   newOnHubs: CountryPost[] = [];
-  railNews: ExternalNewsItem[] = [];
   railPeople: Array<{
     id: string;
     name: string;
@@ -1005,7 +949,6 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     private profiles: ProfileService,
     private location: LocationService,
     private notificationsUi: NotificationsUiService,
-    private news: NewsService,
     private router: Router,
     private cdr: ChangeDetectorRef,
     private engagement: EngagementBatchService,
@@ -1357,21 +1300,6 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
 
   trackById(_: number, post: CountryPost): string {
     return post.id;
-  }
-
-  trackNewsId(_: number, item: ExternalNewsItem): string {
-    return item.id;
-  }
-
-  openNews(item: ExternalNewsItem): void {
-    if (!item?.id) return;
-    void this.router.navigate(['/news', item.id], { state: { newsItem: item } });
-  }
-
-  openNewsHome(): void {
-    // World news lives on the first article for now (no /news index route).
-    const first = this.railNews[0];
-    if (first) this.openNews(first);
   }
 
   isVideoPost(post: CountryPost): boolean {
@@ -1858,7 +1786,6 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     void this.refillHomeFromPools(false);
     void this.refreshSparksRail(true);
     void this.loadNewOnHubs(true);
-    void this.loadRailNews();
   }
 
   private persistHomeCache(): void {
@@ -2222,7 +2149,6 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       window.setTimeout(() => {
         void this.loadNewOnHubs(true);
         void this.loadContinueWatching();
-        void this.loadRailNews();
         void this.loadSecondary(authorId, countryCode, followingIds);
       }, 900);
     } catch (e: any) {
@@ -2695,20 +2621,6 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       this.paint();
     } catch {
       // strip is optional
-    }
-  }
-
-  private async loadRailNews(): Promise<void> {
-    try {
-      const items = await this.withTimeout(
-        this.news.globalConflictUpdates(8, 0),
-        5000,
-        'railNews'
-      ).catch(() => [] as ExternalNewsItem[]);
-      this.railNews = (items || []).filter((n) => !!n?.id && !!n?.title).slice(0, 5);
-      this.paint();
-    } catch {
-      this.railNews = [];
     }
   }
 
