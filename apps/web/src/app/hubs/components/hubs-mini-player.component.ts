@@ -34,7 +34,7 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
       role="region"
       aria-label="Hubs mini player"
     >
-      <div class="mini">
+      <div class="mini" [class.in-browser-pip]="inBrowserPip">
         <button type="button" class="thumb-btn" (click)="expand()" aria-label="Expand video">
           <video
             #film
@@ -45,10 +45,13 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
             (timeupdate)="onTime()"
             (play)="onNativePlay()"
             (pause)="onNativePause()"
+            (enterpictureinpicture)="onEnterBrowserPip()"
+            (leavepictureinpicture)="onLeaveBrowserPip()"
             (click)="$event.stopPropagation(); expand()"
           ></video>
           <img *ngIf="thumb && !filmReady" class="poster-floor" [src]="thumb" alt="" />
-          <span class="expand-badge" aria-hidden="true">⤢</span>
+          <span class="pip-badge" *ngIf="inBrowserPip" aria-hidden="true">PiP</span>
+          <span class="expand-badge" *ngIf="!inBrowserPip" aria-hidden="true">⤢</span>
         </button>
         <div class="side">
           <button type="button" class="meta" (click)="expand()">
@@ -181,6 +184,23 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
       }
       .mini-wrap.dock-in-chat .expand-badge {
         display: none;
+      }
+      .mini.in-browser-pip .film {
+        opacity: 0.35;
+      }
+      .pip-badge {
+        position: absolute;
+        left: 8px;
+        top: 8px;
+        z-index: 2;
+        padding: 3px 7px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        color: #141210;
+        background: rgba(246, 243, 239, 0.92);
+        pointer-events: none;
       }
       .mini-wrap.mini-hidden {
         visibility: hidden;
@@ -433,6 +453,10 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
   private startApplied = false;
   private syncing = false;
   filmReady = false;
+  /** True while the mini <video> is in the OS/browser Picture-in-Picture window. */
+  inBrowserPip = false;
+  private visibilityHandler?: () => void;
+  private pipActionRegistered = false;
 
   @ViewChild('film') filmRef?: ElementRef<HTMLVideoElement>;
 
@@ -461,12 +485,14 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
       }
       // Defer DOM sync until *ngIf has created the <video>.
       this.queueFilmSync();
+      this.syncBrowserPipEligibility();
     });
     // Pause docked film when Feed/Sparks (or idle) steal the media session.
     this.mediaSub = this.mediaSession.changes$.subscribe((session) => {
       if (!this.state.post || !this.state.playing) return;
       if (session.mode === 'hubs') return;
       this.playback.setPlaying(false);
+      void this.exitBrowserPip();
     });
     this.routeSub = this.router.events
       .pipe(filter((e): e is NavigationEnd => e instanceof NavigationEnd))
@@ -481,7 +507,12 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
         this.dockInChat = this.playback.dockInChat || this.isMessagesThreadUrl(url);
         this.syncDockHostClass();
         this.queueFilmSync();
+        this.syncBrowserPipEligibility();
       });
+    if (typeof document !== 'undefined') {
+      this.visibilityHandler = () => this.onDocumentVisibility();
+      document.addEventListener('visibilitychange', this.visibilityHandler);
+    }
   }
 
   private filmSyncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -501,6 +532,12 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
       clearTimeout(this.filmSyncTimer);
       this.filmSyncTimer = null;
     }
+    if (this.visibilityHandler) {
+      document.removeEventListener('visibilitychange', this.visibilityHandler);
+      this.visibilityHandler = undefined;
+    }
+    this.clearPipActionHandler();
+    void this.exitBrowserPip();
     this.persistPosition(true);
     this.sub?.unsubscribe();
     this.routeSub?.unsubscribe();
@@ -602,6 +639,7 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
   expand(): void {
     if (!this.state.post) return;
     this.persistPosition(true);
+    void this.exitBrowserPip();
     this.catalog.rememberPost(this.state.post);
     this.playback.expand();
     void this.router.navigate(['/hubs', 'watch', this.state.post.id], {
@@ -626,6 +664,7 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
 
   stop(): void {
     this.persistPosition(true);
+    void this.exitBrowserPip();
     this.teardownFilm();
     this.playback.stop();
   }
@@ -637,13 +676,173 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
   onNativePlay(): void {
     if (this.syncing) return;
     if (!this.state.playing) this.playback.setPlaying(true);
+    this.syncBrowserPipEligibility();
   }
 
   onNativePause(): void {
     if (this.syncing) return;
     // Ignore pause while tearing down / navigating to watch.
     if (!this.show) return;
+    // Browser PiP may pause briefly while transferring — keep hubs playing intent.
+    if (this.inBrowserPip || document.pictureInPictureElement) return;
     if (this.state.playing) this.playback.setPlaying(false);
+  }
+
+  onEnterBrowserPip(): void {
+    this.inBrowserPip = true;
+  }
+
+  onLeaveBrowserPip(): void {
+    this.inBrowserPip = false;
+    // Back on Matterya — keep playing in the docked mini if still active.
+    if (this.show && this.state.playing) {
+      this.queueFilmSync();
+    }
+  }
+
+  private onDocumentVisibility(): void {
+    if (typeof document === 'undefined') return;
+    if (document.hidden) {
+      // Leave Matterya tab/app while mini is playing → float OS PiP when allowed.
+      if (this.show && this.state.playing) {
+        void this.enterBrowserPip();
+      }
+      return;
+    }
+    // Returned to Matterya — pull film back into the in-page mini.
+    if (document.pictureInPictureElement) {
+      void this.exitBrowserPip();
+    }
+  }
+
+  /**
+   * Safari: autoPictureInPicture on the element.
+   * Chrome: mediaSession "enterpictureinpicture" so the browser can open PiP
+   * when the tab loses focus (Chrome 120+/142+ when eligible).
+   */
+  private syncBrowserPipEligibility(): void {
+    const video = this.filmRef?.nativeElement;
+    if (!video) return;
+    const eligible = this.show && !!this.state.playing && !!this.state.post;
+    try {
+      if ('autoPictureInPicture' in video) {
+        (video as HTMLVideoElement & { autoPictureInPicture: boolean }).autoPictureInPicture =
+          eligible;
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      video.disablePictureInPicture = false;
+    } catch {
+      // ignore
+    }
+    if (eligible) {
+      this.registerPipActionHandler();
+      this.publishMediaSessionMetadata(video);
+    } else {
+      this.clearPipActionHandler();
+    }
+  }
+
+  private registerPipActionHandler(): void {
+    if (typeof navigator === 'undefined' || !navigator.mediaSession) return;
+    if (this.pipActionRegistered) return;
+    try {
+      // Not yet in all TS MediaSessionAction unions; Chrome/Safari support it.
+      navigator.mediaSession.setActionHandler(
+        'enterpictureinpicture' as MediaSessionAction,
+        () => {
+          void this.enterBrowserPip();
+        }
+      );
+      this.pipActionRegistered = true;
+    } catch {
+      // Action unsupported in this browser.
+    }
+  }
+
+  private clearPipActionHandler(): void {
+    if (!this.pipActionRegistered) return;
+    if (typeof navigator === 'undefined' || !navigator.mediaSession) return;
+    try {
+      navigator.mediaSession.setActionHandler(
+        'enterpictureinpicture' as MediaSessionAction,
+        null
+      );
+    } catch {
+      // ignore
+    }
+    this.pipActionRegistered = false;
+  }
+
+  private publishMediaSessionMetadata(video: HTMLVideoElement): void {
+    if (typeof navigator === 'undefined' || !navigator.mediaSession) return;
+    try {
+      const artwork = this.thumb
+        ? [{ src: this.thumb, sizes: '512x512', type: 'image/jpeg' }]
+        : [];
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: this.title || 'Hubs',
+        artist: this.author || 'Matterya',
+        artwork,
+      });
+      navigator.mediaSession.playbackState = video.paused ? 'paused' : 'playing';
+    } catch {
+      // ignore
+    }
+  }
+
+  private async enterBrowserPip(): Promise<void> {
+    const video = this.filmRef?.nativeElement;
+    if (!video || !this.show || !this.state.playing) return;
+    if (typeof document === 'undefined') return;
+    if (!document.pictureInPictureEnabled) return;
+    if (document.pictureInPictureElement === video) return;
+    if (document.pictureInPictureElement) {
+      try {
+        await document.exitPictureInPicture();
+      } catch {
+        // ignore
+      }
+    }
+    try {
+      if (video.readyState < 2) {
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            video.removeEventListener('loadeddata', done);
+            resolve();
+          };
+          video.addEventListener('loadeddata', done);
+          window.setTimeout(resolve, 800);
+        });
+      }
+      if (video.paused) {
+        try {
+          await video.play();
+        } catch {
+          // need playing media for PiP
+          return;
+        }
+      }
+      await video.requestPictureInPicture();
+    } catch {
+      // Gesture / policy / unsupported — keep in-page mini only.
+    }
+  }
+
+  private async exitBrowserPip(): Promise<void> {
+    if (typeof document === 'undefined') return;
+    if (!document.pictureInPictureElement) {
+      this.inBrowserPip = false;
+      return;
+    }
+    try {
+      await document.exitPictureInPicture();
+    } catch {
+      // ignore
+    }
+    this.inBrowserPip = false;
   }
 
   private syncFilm(): void {
@@ -675,6 +874,7 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
 
     video.muted = !!this.state.muted;
     this.applyStartTime(video);
+    this.syncBrowserPipEligibility();
 
     this.syncing = true;
     try {
@@ -682,12 +882,13 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
         void video.play().then(
           () => {
             this.filmReady = true;
+            this.syncBrowserPipEligibility();
           },
           () => {
             // Autoplay may require muted — keep poster floor visible.
           }
         );
-      } else if (!video.paused) {
+      } else if (!video.paused && document.pictureInPictureElement !== video) {
         video.pause();
       }
     } finally {
@@ -738,9 +939,15 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
   }
 
   private teardownFilm(): void {
+    void this.exitBrowserPip();
+    this.clearPipActionHandler();
     const video = this.filmRef?.nativeElement;
     if (video) {
       try {
+        if ('autoPictureInPicture' in video) {
+          (video as HTMLVideoElement & { autoPictureInPicture: boolean }).autoPictureInPicture =
+            false;
+        }
         video.pause();
         video.removeAttribute('src');
         video.load();
@@ -752,5 +959,6 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
     this.boundSrc = '';
     this.startApplied = false;
     this.filmReady = false;
+    this.inBrowserPip = false;
   }
 }
