@@ -38,6 +38,12 @@ import {
   homeFeedContentKey,
 } from '../core/utils/home-feed-content-key';
 import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util';
+import {
+  bunnyPlayUrl,
+  canPlayViaBunnySlug,
+  looksLikeBunnyCDNUrl,
+  warmBunnyWindow,
+} from '../core/utils/bunny-media.util';
 
 /** iOS FeedFeedbackStore — suppress Not interested / Hide across Sparks session. */
 const SPARKS_FEEDBACK_KEY = 'matterya.sparks.feedback.v1';
@@ -1249,8 +1255,11 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
   /** iOS GlobalSparksViewer: showsOpenPostAction = false */
   readonly showsOpenPostAction = false;
 
-  /** iOS SparkWarmPool.MediaBudget — keep band tight for web decode budget. */
-  private static readonly WARM_AHEAD = 2;
+  /**
+   * Instagram-class warm band: mount tip + next 3, deep-preload next 2.
+   * Bytes come from Bunny slug Range warm — no /v1/playback wait between swipes.
+   */
+  private static readonly WARM_AHEAD = 3;
   private static readonly DEEP_AHEAD = 2;
   private static readonly WARM_BEHIND = 1;
 
@@ -1454,17 +1463,18 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
   private warmPlaybackWindow(index: number): void {
     const lo = Math.max(0, index - ReelsPageComponent.WARM_BEHIND);
     const hi = Math.min(this.videoPosts.length, index + ReelsPageComponent.WARM_AHEAD + 1);
-    const ids: string[] = [];
+    const band: CountryPost[] = [];
     for (let i = lo; i < hi; i++) {
       const post = this.videoPosts[i];
-      if (post) {
-        void this.ensurePlayable(post);
-        if (post.id) ids.push(post.id);
-      }
+      if (!post) continue;
+      band.push(post);
+      // Sync Bunny slug stamp — never await /v1/playback on the swipe hot path.
+      void this.ensurePlayable(post);
     }
-    if (ids.length) {
-      void this.frame0.prefetch(ids).then(() => this.paint()).catch(() => undefined);
-    }
+    // Instagram-class: Range-warm tip+ahead on media.matterya.com by pack slug.
+    this.playback.warmSlugs(band, 512 * 1024);
+    warmBunnyWindow(band, { bytes: 384 * 1024 });
+    // Frame0 Bunny paths 404 until synced — skip poster API storms (void until first frame).
     this.paint();
   }
 
@@ -1915,13 +1925,41 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
 
   posterFor(post: CountryPost): string | null {
     if (!post?.id) return null;
+    // LongForm: YouTube hqdefault is instant and public (Instagram-class card chrome).
+    const yt = this.longFormYouTubePoster(post);
+    if (yt) return yt;
     const frame0 = this.frame0.url(post.id);
-    if (frame0) return frame0;
-    const thumb = resolveMediaUrl(post.thumb_url || '');
+    // Cached /v1/poster often returns media.matterya.com/…/frame0_512.webp which 404s
+    // until Frame0 is synced to Bunny — never paint a broken poster over film.
+    if (frame0 && !this.isDeadBunnyFrame0(frame0)) return frame0;
+    const thumb = String(post.thumb_url || '').trim();
     // Private R2 account host 403s → broken-image glyph over the film.
     if (!thumb || /r2\.cloudflarestorage\.com/i.test(thumb)) return null;
-    if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(thumb)) return null;
-    return thumb;
+    if (looksLikeBunnyCDNUrl(thumb) && /frame0_/i.test(thumb)) return null;
+    const resolved = resolveMediaUrl(thumb);
+    if (!resolved || /r2\.cloudflarestorage\.com/i.test(resolved)) return null;
+    if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(resolved)) return null;
+    if (this.isDeadBunnyFrame0(resolved)) return null;
+    return resolved;
+  }
+
+  /** LongForm/<Country>/<youtube11>/… → i.ytimg.com hqdefault (instant). */
+  private longFormYouTubePoster(post: CountryPost): string | null {
+    const blob =
+      typeof post.media_url === 'object' && post.media_url
+        ? JSON.stringify(post.media_url)
+        : String(post.media_url || post.thumb_url || '');
+    const m =
+      blob.match(/LongForm\/[^/"'\s]+\/([a-zA-Z0-9_-]{11})\//i) ||
+      blob.match(/\/([a-zA-Z0-9_-]{11})\/video\.mp4/i);
+    const id = m?.[1];
+    if (!id || !/LongForm\//i.test(blob)) return null;
+    return `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+  }
+
+  private isDeadBunnyFrame0(url: string): boolean {
+    const u = String(url || '');
+    return looksLikeBunnyCDNUrl(u) && /frame0_/i.test(u);
   }
 
   openAuthorProfile(
@@ -2135,13 +2173,13 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       // Same underlying clip once — never stack original + re-shares (iOS content key).
       pool = breakAdjacentSameMedia(dedupeHomeFeedContent(pool));
 
-      // Tip-only freshen — full-pool /v1/playback stampeded cold open (web felt frozen).
-      const tip = pool.slice(0, 4);
-      await this.playback.freshenPosts(tip, 4).catch(() => tip);
+      // Instant Bunny slug stamp (sync) — no await /v1/playback (Instagram-class open).
+      void this.playback.freshenPosts(pool.slice(0, 12), 12).catch(() => pool);
       for (const p of pool) {
-        const src = this.playback.resolvedSrc(p) || this.rawVideoUrl(p);
+        const src = this.playback.resolvedSrc(p) || bunnyPlayUrl(p.media_url) || this.rawVideoUrl(p);
         if (src) this.resolvedSrc.set(p.id, src);
       }
+      this.playback.warmSlugs(pool.slice(0, 6), 512 * 1024);
 
       this.posts = pool;
       const playableAll = pool.filter(
@@ -2202,12 +2240,13 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         this.sparksCursor = surface.nextCursor;
         if (surface.session) this.sparksPlayerSession = surface.session;
         if (surface.items.length) {
-          const tip = surface.items.slice(0, 4);
-          await this.playback.freshenPosts(tip, 4).catch(() => tip);
+          // Sync slug stamp — never block loadMore on /v1/playback.
+          void this.playback.freshenPosts(surface.items.slice(0, 8), 8).catch(() => undefined);
           // Prefer unwatched append; allow viewed only when cold set is thin.
           this.appendPlayable(surface.items, {
             allowViewed: this.videoPosts.length < before + 6,
           });
+          this.playback.warmSlugs(surface.items.slice(0, 4), 384 * 1024);
           for (const p of surface.items) {
             if (p?.id) excludeIds.push(p.id);
           }
@@ -2221,9 +2260,9 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         .discoverSparks(48, this.videoPosts.map((p) => p.id).slice(0, 48))
         .catch(() => [] as CountryPost[]);
       if (discovered.length) {
-        const tip = discovered.slice(0, 4);
-        await this.playback.freshenPosts(tip, 4).catch(() => tip);
+        void this.playback.freshenPosts(discovered.slice(0, 8), 8).catch(() => undefined);
         this.appendPlayable(discovered, { allowViewed: false });
+        this.playback.warmSlugs(discovered.slice(0, 4), 384 * 1024);
         if (this.videoPosts.length > before) return;
       }
       // Soft-recycle only when the deck is truly starved — never as the normal path.
@@ -2295,7 +2334,14 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       this.resolvedSrc.delete(post.id);
       this.playback.invalidate(post.id);
     }
-    const fallback = this.rawVideoUrl(post);
+    // Bunny slug first — sync, Instagram-speed. No API unless hard miss + force.
+    const bunny = bunnyPlayUrl(post.media_url) || this.playback.resolvedSrc(post);
+    if (bunny && (!force || canPlayViaBunnySlug(post))) {
+      this.resolvedSrc.set(post.id, bunny);
+      this.paint();
+      return;
+    }
+    const fallback = this.rawVideoUrl(post) || bunny;
     const url = await this.playback.playURL(post.id, fallback);
     if (url) {
       this.resolvedSrc.set(post.id, url);
@@ -2352,7 +2398,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     this.loading = false;
     this.error = '';
     this.paint();
-    // Background: freshen seed URLs + pull discovery neighbors (iOS warm window).
+    // Background: slug-stamp seed + pull discovery neighbors (no /v1/playback wait).
     // Preserve order — never reshuffle after first paint.
     void (async () => {
       const order = this.videoPosts.map((p) => p.id);
@@ -2440,10 +2486,17 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
   reelMediaSrc(post: CountryPost): string {
     const cached = this.resolvedSrc.get(post.id) || this.playback.resolvedSrc(post);
     if (cached && /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(cached)) return cached;
+    const bunny = bunnyPlayUrl(post.media_url);
+    if (bunny) {
+      this.resolvedSrc.set(post.id, bunny);
+      return bunny;
+    }
     return this.rawVideoUrl(post);
   }
 
   private rawVideoUrl(post: CountryPost): string {
+    const bunny = bunnyPlayUrl(post.media_url);
+    if (bunny) return bunny;
     const urls = this.postMediaUrls(post).map((u) => resolveMediaUrl(u)).filter(Boolean);
     if (!urls.length) return '';
     const types = this.postMediaTypes(post);

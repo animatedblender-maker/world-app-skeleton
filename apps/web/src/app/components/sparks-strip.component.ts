@@ -15,6 +15,10 @@ import { MatteryaCopy } from '../core/copy/matterya-copy';
 import type { CountryPost } from '../core/models/post.model';
 import { Frame0PosterService } from '../core/services/frame0-poster.service';
 import { resolveMediaUrl } from '../core/utils/media-url.util';
+import {
+  extractMediaObjectKey,
+  looksLikeBunnyCDNUrl,
+} from '../core/utils/bunny-media.util';
 
 /** Ports iOS SparksHorizontalStrip — same chrome on Feed and Hubs. */
 @Component({
@@ -241,7 +245,11 @@ export class SparksStripComponent implements OnChanges {
       for (const id of [...this.brokenThumbs]) {
         if (!live.has(id)) this.brokenThumbs.delete(id);
       }
-      void this.frame0.prefetch(this.posts.map((p) => p.id)).then(() => {
+      // Skip pack-key Sparks — Bunny frame0 404 until synced (no /v1/poster storm).
+      const needPoster = this.posts
+        .filter((p) => p?.id && !extractMediaObjectKey(p.media_url))
+        .map((p) => p.id);
+      void this.frame0.prefetch(needPoster).then(() => {
         try {
           this.cdr.detectChanges();
         } catch {
@@ -264,33 +272,47 @@ export class SparksStripComponent implements OnChanges {
   }
 
   /**
-   * Prefer fresh /v1/poster Frame0. API `thumb_url` is often an expired R2 signed
-   * URL (HTTP 400) — never paint those; wait for Frame0 or recover on error.
+   * Strip thumbs: reject private R2 + dead Bunny frame0 (404 until sync).
+   * Pack-key Sparks stay Theme void until Frame0 lands on CDN — no /v1/poster storm.
    */
   thumb(p: CountryPost): string | null {
     const id = p?.id;
     if (!id) return null;
 
     const fresh = this.frame0.url(id);
-    if (fresh) return fresh;
+    if (fresh && !this.isDeadBunnyFrame0(fresh)) return fresh;
 
-    if (this.brokenThumbs.has(id)) {
-      void this.ensureFrame0(id);
-      return null;
-    }
+    if (this.brokenThumbs.has(id)) return null;
 
     const raw = String(p.thumb_url || '').trim();
     if (raw && !raw.startsWith('{') && !raw.startsWith('[')) {
+      if (/r2\.cloudflarestorage\.com/i.test(raw)) {
+        this.brokenThumbs.add(id);
+        return null;
+      }
+      if (this.isDeadBunnyFrame0(raw)) {
+        this.brokenThumbs.add(id);
+        return null;
+      }
       const url = resolveMediaUrl(raw) || raw;
-      if (url && !/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(url) && !isExpiredSignedUrl(url)) {
+      if (
+        url &&
+        !/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(url) &&
+        !/r2\.cloudflarestorage\.com/i.test(url) &&
+        !this.isDeadBunnyFrame0(url) &&
+        !isExpiredSignedUrl(url)
+      ) {
         return url;
       }
-      // Expired / unusable signed R2 — fetch Frame0 instead of painting a broken img.
       this.brokenThumbs.add(id);
-      void this.ensureFrame0(id);
       return null;
     }
 
+    // Matterya pack key → skip Frame0 API (Bunny frame0 404). Void tile is fine.
+    if (extractMediaObjectKey(p.media_url)) {
+      this.brokenThumbs.add(id);
+      return null;
+    }
     void this.ensureFrame0(id);
     return null;
   }
@@ -304,8 +326,10 @@ export class SparksStripComponent implements OnChanges {
       img.removeAttribute('src');
       img.style.display = 'none';
     }
+    // Do not storm /v1/poster for pack-key Sparks (Bunny frame0 404).
+    if (extractMediaObjectKey(p.media_url)) return;
     void this.ensureFrame0(id).then((url) => {
-      if (!url || !img) return;
+      if (!url || !img || this.isDeadBunnyFrame0(url)) return;
       img.style.display = '';
       img.src = url;
       try {
@@ -316,13 +340,19 @@ export class SparksStripComponent implements OnChanges {
     });
   }
 
+  private isDeadBunnyFrame0(url: string): boolean {
+    const u = String(url || '');
+    return looksLikeBunnyCDNUrl(u) && /frame0_/i.test(u);
+  }
+
   private async ensureFrame0(postId: string): Promise<string | null> {
     if (this.resolving.has(postId)) return this.frame0.url(postId);
     const cached = this.frame0.url(postId);
-    if (cached) return cached;
+    if (cached && !this.isDeadBunnyFrame0(cached)) return cached;
     this.resolving.add(postId);
     try {
       const url = await this.frame0.resolve(postId);
+      if (url && this.isDeadBunnyFrame0(url)) return null;
       try {
         this.cdr.detectChanges();
       } catch {

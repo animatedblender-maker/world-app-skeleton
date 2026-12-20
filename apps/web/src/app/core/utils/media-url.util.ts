@@ -1,4 +1,5 @@
 import { SUPABASE_URL } from '../../config/supabase.config';
+import { bunnyPlayUrl, bunnyRewriteUrl, looksLikeBunnyCDNUrl } from './bunny-media.util';
 
 const DICEBEAR_BASE = 'https://api.dicebear.com/7.x/identicon/svg?seed=';
 const AVATARS_PUBLIC = `${SUPABASE_URL}/storage/v1/object/public/avatars/`;
@@ -71,6 +72,10 @@ export function resolveAvatarUrl(
 
 /** Resolve post/media URLs that may be bare storage keys or JSON payloads. */
 export function resolveMediaUrl(url: string | Record<string, unknown> | null | undefined): string {
+  // Instant Bunny slug path (iOS MediaURLResolver.bunnyOnly) — skip signed R2 round-trips.
+  const bunny = bunnyPlayUrl(url);
+  if (bunny) return bunny;
+
   // Thin/API rows sometimes deserialize media_url as an object — never String(obj).
   if (url && typeof url === 'object') {
     const parsed = url as Record<string, unknown>;
@@ -92,6 +97,10 @@ export function resolveMediaUrl(url: string | Record<string, unknown> | null | u
   if (raw.startsWith('{') || raw.startsWith('[')) {
     try {
       const parsed = JSON.parse(raw) as any;
+      if (parsed?.r2_key) {
+        const fromKey = bunnyPlayUrl({ r2_key: parsed.r2_key, urls: parsed.urls });
+        if (fromKey) return fromKey;
+      }
       if (Array.isArray(parsed?.urls)) raw = String(parsed.urls[0] || '');
       else if (parsed?.url) raw = String(parsed.url);
     } catch {
@@ -102,7 +111,11 @@ export function resolveMediaUrl(url: string | Record<string, unknown> | null | u
   if (!raw) return '';
   if (raw.startsWith('data:') || raw.startsWith('blob:')) return raw;
   if (/^https?:\/\//i.test(raw) || raw.startsWith('//')) {
-    return raw.startsWith('//') ? `https:${raw}` : raw;
+    const absolute = raw.startsWith('//') ? `https:${raw}` : raw;
+    if (looksLikeBunnyCDNUrl(absolute)) return absolute.split('?')[0];
+    const rewritten = bunnyRewriteUrl(absolute);
+    if (rewritten) return rewritten;
+    return absolute;
   }
   if (raw.startsWith('/storage/')) return `${SUPABASE_URL}${raw.split('?')[0]}`;
   if (raw.startsWith('/')) return `${SUPABASE_URL}${raw}`;

@@ -2464,22 +2464,23 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
   /** Thumbs / Frame0 only — mirrors iOS warmHead(lite). */
   private async warmPostersAfterPaint(): Promise<void> {
     try {
-      const videoIds = this.posts.filter((p) => this.isVideo(p)).slice(0, 10).map((p) => p.id);
-      const railIds = this.sparksRail.slice(0, 8).map((p) => p.id);
-      await this.frame0.prefetch([...railIds, ...videoIds]);
+      // Warm Bunny film bytes for tip videos (Instagram-class); skip dead Frame0 API.
+      const tipVideos = this.posts.filter((p) => this.isVideo(p)).slice(0, 8);
+      this.playback.warmSlugs(tipVideos, 384 * 1024);
       this.paint();
     } catch {
       // best-effort
     }
   }
 
-  /** Resolve signed play/image URLs for the visible head via /v1/playback. */
+  /** Instant Bunny slug stamp for the visible head (no /v1/playback wait). */
   private async freshenFeedHead(): Promise<void> {
     try {
-      // Keep this small — 16 parallel /v1/playback calls made Home feel frozen.
-      const head = this.posts.slice(0, 6);
+      const head = this.posts.slice(0, 8);
       if (!head.length) return;
-      const freshened = await this.playback.freshenPosts(head, 6);
+      // Sync slug rewrite — Instagram-speed; never blocks on REST.
+      const freshened = await this.playback.freshenPosts(head, 8);
+      this.playback.warmSlugs(head, 384 * 1024);
       const byId = new Map(freshened.map((p) => [p.id, p]));
       const focus = this.focusPostId;
       let changed = false;

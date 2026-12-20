@@ -32,6 +32,10 @@ export class Frame0PosterService {
     const key = String(postId || '').trim();
     const u = String(url || '').trim();
     if (!key || !u) return;
+    // /v1/poster currently returns media.matterya.com/…/frame0_*.webp which 404
+    // until Frame0 is synced to Bunny — do not cache dead URLs (broken glyphs).
+    if (/media\.matterya\.com/i.test(u) && /frame0_/i.test(u)) return;
+    if (/\.b-cdn\.net/i.test(u) && /frame0_/i.test(u)) return;
     this.cache.set(key, { url: u, cachedAt: Date.now() });
     if (this.cache.size > 4000) {
       const first = this.cache.keys().next().value;

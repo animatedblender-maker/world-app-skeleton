@@ -27,6 +27,11 @@ import {
   resolveMediaUrl,
 } from '../core/utils/media-url.util';
 import {
+  bunnyPlayUrl,
+  extractMediaObjectKey,
+  looksLikeBunnyCDNUrl,
+} from '../core/utils/bunny-media.util';
+import {
   displayText,
   formatInlineBold,
   isAdultPost,
@@ -895,8 +900,15 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
       this.commentsExpanded = false;
       this.overflowOpen = false;
       this.frame0Poster = this.frame0.url(this.post.id);
-      // Always resolve Frame0 for videos — private R2 thumbs are rejected as posters.
-      if (this.isVideo && !this.posterFromThumb()) {
+      // Bunny Frame0 paths 404 until synced — skip /v1/poster storms on R2 packs.
+      // Film paints from Bunny slug; card chrome stays Theme void until first frame
+      // (or YouTube hqdefault for LongForm via posterFromThumb).
+      if (
+        this.isVideo &&
+        !this.posterFromThumb() &&
+        !this.hasMatteryaPackKey() &&
+        !this.isDeadBunnyFrame0(this.frame0Poster)
+      ) {
         void this.resolveFrame0();
       }
     }
@@ -1090,6 +1102,9 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   get mediaSrc(): string {
+    // Instant Bunny pack slug — Instagram-speed film, no /v1/playback wait.
+    const bunny = bunnyPlayUrl(this.post?.media_url || '');
+    if (bunny) return bunny;
     // Video cards must never fall back to thumb webp — that mounts an <video src=image>
     // and the feed looks like a photo grid.
     const fromMedia = resolveMediaUrl(this.post.media_url || '');
@@ -1111,22 +1126,53 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
 
   /** Poster only — never a video URL (avoids <img src=mp4> storms). */
   get poster(): string | null {
-    return this.posterFromThumb() || this.frame0Poster || this.frame0.url(this.post?.id || '') || null;
+    const fromThumb = this.posterFromThumb();
+    if (fromThumb) return fromThumb;
+    const cached = this.frame0Poster || this.frame0.url(this.post?.id || '');
+    if (cached && !this.isDeadBunnyFrame0(cached)) return cached;
+    return null;
   }
 
   private posterFromThumb(): string | null {
+    // LongForm → YouTube hqdefault (instant public poster).
+    const yt = this.longFormYouTubePoster();
+    if (yt) return yt;
     const raw = String(this.post?.thumb_url || '').trim();
     if (!raw) return null;
+    // Private R2 account host returns 403 — browsers paint a broken-image glyph
+    // as <video poster> (top-left over the film) until the first decoded frame.
+    if (/r2\.cloudflarestorage\.com/i.test(raw)) return null;
+    if (looksLikeBunnyCDNUrl(raw) && /frame0_/i.test(raw)) return null;
     const url = resolveMediaUrl(raw) || raw;
     if (!url) return null;
     // Reject JSON payloads / obvious video URLs used as thumbs.
     if (url.startsWith('{') || url.startsWith('[')) return null;
     if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(url)) return null;
-    // Private R2 account host returns 403 — browsers paint a broken-image glyph
-    // as <video poster> (top-left over the film) until the first decoded frame.
-    // Prefer Frame0 / public CDN thumbs only.
     if (/r2\.cloudflarestorage\.com/i.test(url)) return null;
+    if (this.isDeadBunnyFrame0(url)) return null;
     return url;
+  }
+
+  private hasMatteryaPackKey(): boolean {
+    return !!extractMediaObjectKey(this.post?.media_url || '');
+  }
+
+  private isDeadBunnyFrame0(url: string | null | undefined): boolean {
+    const u = String(url || '');
+    return looksLikeBunnyCDNUrl(u) && /frame0_/i.test(u);
+  }
+
+  private longFormYouTubePoster(): string | null {
+    const blob =
+      typeof this.post?.media_url === 'object' && this.post?.media_url
+        ? JSON.stringify(this.post.media_url)
+        : String(this.post?.media_url || this.post?.thumb_url || '');
+    if (!/LongForm\//i.test(blob)) return null;
+    const m =
+      blob.match(/LongForm\/[^/"'\s]+\/([a-zA-Z0-9_-]{11})\//i) ||
+      blob.match(/\/([a-zA-Z0-9_-]{11})\/video\.mp4/i);
+    const id = m?.[1];
+    return id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : null;
   }
 
   private async resolveFrame0(): Promise<void> {

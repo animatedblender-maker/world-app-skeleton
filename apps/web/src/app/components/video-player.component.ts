@@ -1058,6 +1058,9 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     if (!p) return null;
     // Private R2 thumbs 403 → Chrome paints a broken-image icon on <video poster>.
     if (/r2\.cloudflarestorage\.com/i.test(p)) return null;
+    // Bunny frame0_* 404 until synced — same broken glyph over film.
+    if (/media\.matterya\.com/i.test(p) && /frame0_/i.test(p)) return null;
+    if (/\.b-cdn\.net/i.test(p) && /frame0_/i.test(p)) return null;
     if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(p)) return null;
     return p;
   }
