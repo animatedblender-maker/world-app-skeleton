@@ -191,6 +191,25 @@ import { AdsService, type AdSlotModel } from '../core/services/ads.service';
         </div>
       </div>
 
+      <!-- iOS Sparks timeline — thin bottom scrub (YouTube Shorts–style). -->
+      <div
+        class="spark-timeline"
+        *ngIf="showSparkTimeline && !isAdMode"
+        (click)="$event.stopPropagation()"
+        (pointerdown)="$event.stopPropagation()"
+      >
+        <input
+          class="spark-scrub"
+          type="range"
+          min="0"
+          max="100"
+          step="0.1"
+          [value]="progressPercent"
+          (input)="onScrub($event, videoEl)"
+          aria-label="Spark timeline"
+        />
+      </div>
+
       <div class="buffering" *ngIf="isBuffering">
         <span class="spinner"></span>
       </div>
@@ -636,6 +655,66 @@ import { AdsService, type AdSlotModel } from '../core/services/ads.service';
         border-radius: 999px;
         background: var(--m-accent-bright, #f6f3ef);
       }
+      .spark-timeline {
+        position: absolute;
+        left: 10px;
+        right: 10px;
+        bottom: 10px;
+        z-index: 6;
+        height: 28px;
+        display: flex;
+        align-items: center;
+        pointer-events: auto;
+      }
+      .spark-scrub {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 100%;
+        height: 28px;
+        margin: 0;
+        background: transparent;
+        cursor: pointer;
+        --scrub-pct: 0%;
+      }
+      .spark-scrub::-webkit-slider-runnable-track {
+        height: 3px;
+        border-radius: 999px;
+        background: linear-gradient(
+          90deg,
+          rgba(246, 243, 239, 0.95) 0%,
+          rgba(246, 243, 239, 0.95) var(--scrub-pct, 0%),
+          rgba(255, 255, 255, 0.22) var(--scrub-pct, 0%),
+          rgba(255, 255, 255, 0.22) 100%
+        );
+      }
+      .spark-scrub::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 12px;
+        height: 12px;
+        margin-top: -4.5px;
+        border-radius: 50%;
+        background: #f8f6f2;
+        border: 1.2px solid rgba(246, 243, 239, 0.95);
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+      }
+      .spark-scrub::-moz-range-track {
+        height: 3px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.22);
+      }
+      .spark-scrub::-moz-range-progress {
+        height: 3px;
+        border-radius: 999px;
+        background: rgba(246, 243, 239, 0.95);
+      }
+      .spark-scrub::-moz-range-thumb {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: #f8f6f2;
+        border: 1.2px solid rgba(246, 243, 239, 0.95);
+      }
       .mc-scrub::-moz-range-thumb {
         width: 14px;
         height: 14px;
@@ -706,7 +785,8 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   /** iOS/Android Matterya chrome: matte play, scrubber, mute, fullscreen. */
   @Input() showsControls = false;
   @Input() allowsFullscreen = false;
-  /** iOS tapToRevealControls — chrome hidden until hover/touch; auto-hide while playing. */
+  /** iOS Sparks bottom timeline scrub (Shorts-style). Independent of full chrome. */
+  @Input() showSparkTimeline = false;
   @Input() tapToRevealControls = false;
   @Input() centerOverlayMode: 'always' | 'on-click' | 'never' = 'on-click';
   @Input() tapBehavior: 'toggle' | 'emit' | 'none' = 'toggle';
@@ -715,6 +795,9 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
    * Hubs watch sets false so scrolling related keeps the film playing (YouTube).
    */
   @Input() pauseWhenOutOfView = true;
+  /** Intersection ratio to start autoplay (Sparks uses a higher band so off-screen warm slots do not steal). */
+  @Input() playWhenVisibleRatio = 0.12;
+  @Input() keepVisibleRatio = 0.08;
   @Input() adPlacement: 'video' | 'reel' | null = null;
   @Input() adCountryCode: string | null = null;
   @Input() adContentCountryCode: string | null = null;
@@ -1217,8 +1300,10 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     const pct = `${this.progressPercent || 0}%`;
     if (shell) shell.style.setProperty('--scrub-pct', pct);
     // Also set on the range input (does not inherit custom props in all engines)
-    const scrub = shell?.querySelector?.('.mc-scrub') as HTMLElement | null;
-    if (scrub) scrub.style.setProperty('--scrub-pct', pct);
+    for (const sel of ['.mc-scrub', '.spark-scrub']) {
+      const scrub = shell?.querySelector?.(sel) as HTMLElement | null;
+      if (scrub) scrub.style.setProperty('--scrub-pct', pct);
+    }
   }
 
   onPlay(): void {
@@ -1421,18 +1506,21 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     window.addEventListener('video-player-mute', this.muteHandler);
     window.addEventListener('video-player-ad-focus', this.adFocusHandler);
     window.addEventListener('video-player-content-focus', this.contentFocusHandler);
-    // iOS Feed: elect play ≥12%, keep until <8%. Hubs watch disables pause-on-scroll.
+    // iOS Feed: elect play ≥12%, keep until <8%. Sparks uses a higher band so
+    // warm adjacent slots do not claim the global play slot.
+    const playMin = Math.min(1, Math.max(0.05, Number(this.playWhenVisibleRatio) || 0.12));
+    const keepMin = Math.min(playMin, Math.max(0.02, Number(this.keepVisibleRatio) || 0.08));
     this.observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
           this.visibleRatio = entry.intersectionRatio;
           const wasInView = this.isInView;
-          if (this.visibleRatio >= 0.12) {
+          if (this.visibleRatio >= playMin) {
             this.isInView = true;
-          } else if (this.visibleRatio < 0.08) {
+          } else if (this.visibleRatio < keepMin) {
             this.isInView = false;
           }
-          // Sticky keep band: between 8–12% keep prior in-view state.
+          // Sticky keep band: between keep–play keep prior in-view state.
           if (this.isInView) {
             if (typeof document !== 'undefined' && document.hidden) return;
             if (this.adsEnabled && !this.adDecisionMade) {
@@ -1446,6 +1534,9 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
               this.autoPaused = true;
               video.pause();
             }
+            // Free the global slot so the next Sparks/Feed winner can autoplay
+            // without requiring a manual play tap.
+            this.releasePlaybackSlotIfOwner();
           } else if (!this.pauseWhenOutOfView) {
             // Stay "in view" for resume/autoplay bookkeeping while scrolled.
             this.isInView = true;

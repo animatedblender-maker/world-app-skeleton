@@ -155,6 +155,9 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
                 [startTime]="handoffStartTime(post, i)"
                 centerOverlayMode="on-click"
                 [showMute]="false"
+                [showSparkTimeline]="i === activeIndex"
+                [playWhenVisibleRatio]="0.55"
+                [keepVisibleRatio]="0.35"
                 (viewed)="recordView(post)"
                 (mediaError)="onReelMediaError(post)"
               ></app-video-player>
@@ -540,6 +543,13 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
       }
       :host ::ng-deep app-video-player.reel-player .mute-toggle {
         display: none !important;
+      }
+      /* Sit the Sparks timeline above the frosted dock (iOS spark timeline). */
+      :host ::ng-deep app-video-player.reel-player .spark-timeline {
+        bottom: calc(118px + env(safe-area-inset-bottom, 0px));
+        left: 14px;
+        right: 14px;
+        z-index: 5;
       }
       .reel-gradient {
         position: absolute;
@@ -1306,6 +1316,10 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         this.recordView(post);
         this.warmPlaybackWindow(idx);
       }
+      this.paint();
+      // Kick the newly active reel — warm neighbors must not leave it paused.
+      requestAnimationFrame(() => this.resumeActiveReelVideo());
+      window.setTimeout(() => this.resumeActiveReelVideo(), 120);
     }
     // iOS onNearEnd — request next catalog well before the tail.
     if (idx >= this.videoPosts.length - 8) {
@@ -1382,12 +1396,37 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     if (!root || !this.videoPosts.length) return;
     const active = this.videoPosts[this.activeIndex];
     if (!active) return;
+    // Pause every other mounted reel first so the global play slot is free.
+    root.querySelectorAll('.reel video').forEach((node) => {
+      const video = node as HTMLVideoElement;
+      const section = video.closest('.reel') as HTMLElement | null;
+      if (section?.getAttribute('data-post-id') === active.id) return;
+      try {
+        if (!video.paused && !video.ended) video.pause();
+      } catch {
+        // ignore
+      }
+    });
     const section = root.querySelector(
       `.reel[data-post-id="${active.id}"]`
     ) as HTMLElement | null;
     const video = section?.querySelector('video') as HTMLVideoElement | null;
     if (!video || video.ended) return;
-    void video.play().catch(() => undefined);
+    try {
+      video.muted = this.reelMuted || video.muted;
+    } catch {
+      // ignore
+    }
+    void video.play().catch(() => {
+      // Autoplay policy — mute and retry once.
+      try {
+        video.muted = true;
+        this.reelMuted = true;
+      } catch {
+        // ignore
+      }
+      void video.play().catch(() => undefined);
+    });
   }
 
   /** Click the frosted void around the stage → return to Feed (or prior page). */
@@ -1935,6 +1974,8 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       const first = this.videoPosts[0];
       if (first) this.mediaSession.claimSparks(first.id);
       this.warmPlaybackWindow(this.activeIndex);
+      requestAnimationFrame(() => this.resumeActiveReelVideo());
+      window.setTimeout(() => this.resumeActiveReelVideo(), 180);
       // Keep paging while the deck is short — deep pool, no viewed recycle yet.
       if (this.videoPosts.length < 24 && this.sparksCursor) {
         void this.loadMoreReels();
