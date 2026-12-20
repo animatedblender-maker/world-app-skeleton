@@ -34,8 +34,8 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
       role="region"
       aria-label="Hubs mini player"
     >
-      <div class="mini" [class.in-browser-pip]="inBrowserPip">
-        <button type="button" class="thumb-btn" (click)="expand()" aria-label="Expand video">
+      <div class="mini" [class.in-browser-pip]="inBrowserPip" [class.is-paused]="!state.playing">
+        <div class="stage">
           <video
             #film
             class="film"
@@ -47,13 +47,99 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
             (pause)="onNativePause()"
             (enterpictureinpicture)="onEnterBrowserPip()"
             (leavepictureinpicture)="onLeaveBrowserPip()"
-            (click)="$event.stopPropagation(); expand()"
+            (click)="onFilmClick($event)"
           ></video>
           <img *ngIf="thumb && !filmReady" class="poster-floor" [src]="thumb" alt="" />
           <span class="pip-badge" *ngIf="inBrowserPip" aria-hidden="true">PiP</span>
-          <span class="expand-badge" *ngIf="!inBrowserPip" aria-hidden="true">⤢</span>
-        </button>
-        <div class="side">
+        </div>
+
+        <!-- Browser PiP-style chrome (hover / always on touch & paused). -->
+        <div class="pip-chrome" *ngIf="!dockInChat">
+          <div class="pip-top">
+            <button
+              type="button"
+              class="pip-btn mute"
+              (click)="toggleMute(); $event.stopPropagation()"
+              [attr.aria-label]="state.muted ? 'Unmute' : 'Mute'"
+            >
+              <svg *ngIf="!state.muted" class="icon-svg icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 10h4l5-4v12l-5-4H4z"></path>
+                <path d="M16 9a3 3 0 0 1 0 6"></path>
+                <path d="M18.5 6.5a6 6 0 0 1 0 11"></path>
+              </svg>
+              <svg *ngIf="state.muted" class="icon-svg icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 10h4l5-4v12l-5-4H4z"></path>
+                <line x1="16" y1="8" x2="21" y2="13"></line>
+                <line x1="21" y1="8" x2="16" y2="13"></line>
+              </svg>
+            </button>
+            <span class="pip-spacer"></span>
+            <button
+              type="button"
+              class="pip-btn float"
+              *ngIf="!inBrowserPip && pipSupported"
+              (click)="requestBrowserPip($event)"
+              aria-label="Picture in picture"
+              title="Picture in picture"
+            >
+              <!-- Chrome-like PiP glyph: screen + floating pane -->
+              <svg class="icon-svg icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="5" width="18" height="14" rx="2"></rect>
+                <rect x="12" y="11" width="7" height="5.5" rx="1"></rect>
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="pip-btn close"
+              (click)="stop(); $event.stopPropagation()"
+              aria-label="Close"
+              title="Close"
+            >
+              <svg class="icon-svg icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M7 7l10 10M17 7L7 17"></path>
+              </svg>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            class="pip-play"
+            (click)="togglePlay(); $event.stopPropagation()"
+            [attr.aria-label]="state.playing ? 'Pause' : 'Play'"
+          >
+            <svg *ngIf="!state.playing" class="icon-svg icon-fill" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M8.5 6.5v11l9-5.5z"></path>
+            </svg>
+            <svg *ngIf="state.playing" class="icon-svg icon-fill" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="7" y="6.5" width="3.5" height="11" rx="0.6"></rect>
+              <rect x="13.5" y="6.5" width="3.5" height="11" rx="0.6"></rect>
+            </svg>
+          </button>
+
+          <div class="pip-bottom">
+            <button type="button" class="pip-meta" (click)="expand(); $event.stopPropagation()">
+              <div class="title">{{ title }}</div>
+              <div class="sub">{{ author }}</div>
+            </button>
+            <button
+              type="button"
+              class="pip-btn back-tab"
+              (click)="expand(); $event.stopPropagation()"
+              aria-label="Back to Matterya"
+              title="Back to Matterya"
+            >
+              <!-- Chrome “return to tab” — pane with arrow into it -->
+              <svg class="icon-svg icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="4" y="6" width="16" height="12" rx="2"></rect>
+                <path d="M10 12h7"></path>
+                <path d="M14.5 9.5L17 12l-2.5 2.5"></path>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Compact chat-dock strip (unchanged role; PiP-styled icons). -->
+        <div class="side" *ngIf="dockInChat">
           <button type="button" class="meta" (click)="expand()">
             <div class="title">{{ title }}</div>
             <div class="sub">{{ author }}</div>
@@ -141,13 +227,13 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
         background: var(--m-surface, #fefdfb);
         overflow: visible;
       }
-      .mini-wrap.dock-in-chat .thumb-btn {
+      .mini-wrap.dock-in-chat .stage {
         position: relative;
         inset: auto;
         width: 72px;
         height: 40px;
         border-radius: 6px;
-        box-shadow: none;
+        flex-shrink: 0;
       }
       .mini-wrap.dock-in-chat .side {
         position: static;
@@ -181,9 +267,6 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
         width: 28px;
         height: 28px;
         font-size: 11px;
-      }
-      .mini-wrap.dock-in-chat .expand-badge {
-        display: none;
       }
       .mini.in-browser-pip .film {
         opacity: 0.35;
@@ -225,22 +308,16 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
           0 10px 28px rgba(12, 10, 9, 0.28),
           0 2px 8px rgba(12, 10, 9, 0.18);
       }
-      .thumb-btn {
+      .stage {
         position: absolute;
         inset: 0;
         width: 100%;
         height: 100%;
-        flex-shrink: 0;
-        border: 0;
-        padding: 0;
-        border-radius: 0;
         overflow: hidden;
         background: #171412;
-        cursor: pointer;
-        box-shadow: none;
       }
-      .thumb-btn .film,
-      .thumb-btn .poster-floor {
+      .stage .film,
+      .stage .poster-floor {
         position: absolute;
         inset: 0;
         width: 100%;
@@ -250,30 +327,152 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
         display: block;
         background: #171412;
       }
-      .thumb-btn .poster-floor {
+      .stage .poster-floor {
         z-index: 1;
         pointer-events: none;
       }
-      .thumb-btn .film {
+      .stage .film {
         z-index: 2;
+        cursor: pointer;
       }
-      .expand-badge {
+      /* Browser PiP chrome — dark frosted pills, hover-reveal like OS PiP. */
+      .pip-chrome {
         position: absolute;
-        right: 8px;
-        top: 8px;
-        bottom: auto;
+        inset: 0;
         z-index: 5;
-        width: 28px;
-        height: 28px;
+        display: grid;
+        grid-template-rows: auto 1fr auto;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 140ms ease;
+        background:
+          linear-gradient(to bottom, rgba(0, 0, 0, 0.55) 0%, transparent 28%),
+          linear-gradient(to top, rgba(0, 0, 0, 0.72) 0%, transparent 36%);
+      }
+      .mini:hover .pip-chrome,
+      .mini:focus-within .pip-chrome,
+      .mini.is-paused .pip-chrome {
+        opacity: 1;
+      }
+      @media (hover: none) {
+        .pip-chrome {
+          opacity: 1;
+        }
+      }
+      .pip-top,
+      .pip-bottom {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px;
+        pointer-events: auto;
+      }
+      .pip-top {
+        justify-content: flex-end;
+      }
+      .pip-spacer {
+        flex: 1;
+      }
+      .pip-bottom {
+        gap: 8px;
+      }
+      .pip-meta {
+        flex: 1;
+        min-width: 0;
+        border: 0;
+        background: transparent;
+        padding: 0;
+        text-align: left;
+        cursor: pointer;
+        color: inherit;
+      }
+      .pip-btn {
+        width: 32px;
+        height: 32px;
+        border: 0;
         border-radius: 999px;
-        background: rgba(0, 0, 0, 0.55);
-        color: rgba(255, 255, 255, 0.95);
-        font-size: 12px;
+        cursor: pointer;
         display: grid;
         place-items: center;
-        pointer-events: none;
+        color: #fff;
+        background: rgba(32, 32, 32, 0.72);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+        pointer-events: auto;
       }
-      /* Chrome over the film (PiP). */
+      .pip-btn:hover {
+        background: rgba(48, 48, 48, 0.88);
+      }
+      .pip-btn .icon-svg {
+        width: 16px;
+        height: 16px;
+        display: block;
+      }
+      .pip-btn .icon-stroke {
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.85;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .pip-btn.back-tab {
+        width: 36px;
+        height: 36px;
+        flex-shrink: 0;
+      }
+      .pip-btn.back-tab .icon-svg {
+        width: 18px;
+        height: 18px;
+      }
+      .pip-play {
+        place-self: center;
+        width: 56px;
+        height: 56px;
+        border: 0;
+        border-radius: 999px;
+        cursor: pointer;
+        display: grid;
+        place-items: center;
+        color: #fff;
+        background: rgba(32, 32, 32, 0.78);
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+        pointer-events: auto;
+      }
+      .pip-play:hover {
+        background: rgba(48, 48, 48, 0.92);
+        transform: scale(1.04);
+      }
+      .pip-play .icon-svg {
+        width: 26px;
+        height: 26px;
+        display: block;
+      }
+      .pip-play .icon-fill {
+        fill: currentColor;
+      }
+      .pip-chrome .title {
+        font-size: 13px;
+        font-weight: 650;
+        color: #faf7f2;
+        line-height: 1.3;
+        display: -webkit-box;
+        -webkit-line-clamp: 1;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+      }
+      .pip-chrome .sub {
+        margin-top: 2px;
+        font-size: 11px;
+        color: rgba(250, 247, 242, 0.78);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      /* Chat-dock strip controls. */
       .side {
         position: absolute;
         left: 0;
@@ -283,8 +482,8 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
         display: flex;
         flex-direction: column;
         gap: 8px;
-        padding: 28px 10px 10px;
-        background: linear-gradient(to top, rgba(12, 10, 9, 0.82) 0%, rgba(12, 10, 9, 0.35) 55%, transparent 100%);
+        padding: 0;
+        background: transparent;
         min-width: 0;
         box-sizing: border-box;
       }
@@ -297,7 +496,7 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
         cursor: pointer;
         width: 100%;
       }
-      .title {
+      .side .title {
         font-size: 13px;
         font-weight: 650;
         color: #faf7f2;
@@ -307,7 +506,7 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
         -webkit-box-orient: vertical;
         overflow: hidden;
       }
-      .sub {
+      .side .sub {
         margin-top: 2px;
         font-size: 11px;
         color: rgba(250, 247, 242, 0.72);
@@ -371,18 +570,16 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
           aspect-ratio: 16 / 9;
           border-radius: 14px;
         }
-        .mini-wrap:not(.dock-in-chat) .title {
+        .mini-wrap:not(.dock-in-chat) .pip-chrome .title {
           font-size: 0.9375rem;
         }
-        .mini-wrap:not(.dock-in-chat) .circle {
-          width: 2.5rem;
-          height: 2.5rem;
-          font-size: 0.875rem;
+        .mini-wrap:not(.dock-in-chat) .pip-play {
+          width: 3.75rem;
+          height: 3.75rem;
         }
       }
       @media (min-width: 900px) {
         .mini-wrap:not(.dock-in-chat) {
-          /* BR PiP — a notch under the prior huge sizes */
           width: min(42vw, 38rem);
           right: max(24px, env(safe-area-inset-right, 0px));
           bottom: 24px;
@@ -393,25 +590,20 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
           aspect-ratio: 16 / 9;
           border-radius: 16px;
         }
-        .mini-wrap:not(.dock-in-chat) .side {
-          padding: 2.25rem 0.875rem 0.875rem;
-        }
-        .mini-wrap:not(.dock-in-chat) .title {
+        .mini-wrap:not(.dock-in-chat) .pip-chrome .title {
           font-size: 1rem;
           -webkit-line-clamp: 2;
         }
-        .mini-wrap:not(.dock-in-chat) .sub {
+        .mini-wrap:not(.dock-in-chat) .pip-chrome .sub {
           font-size: 0.8125rem;
         }
-        .mini-wrap:not(.dock-in-chat) .circle {
-          width: 2.75rem;
-          height: 2.75rem;
-          font-size: 0.9375rem;
+        .mini-wrap:not(.dock-in-chat) .pip-btn {
+          width: 2.25rem;
+          height: 2.25rem;
         }
-        .mini-wrap:not(.dock-in-chat) .expand-badge {
-          width: 2rem;
-          height: 2rem;
-          font-size: 0.875rem;
+        .mini-wrap:not(.dock-in-chat) .pip-play {
+          width: 4rem;
+          height: 4rem;
         }
         /* Desktop messages: list (320) + thread — dock only over the thread column. */
         .mini-wrap.dock-in-chat {
@@ -424,7 +616,7 @@ import { HubsPlaybackService, type HubsPlaybackState } from '../hubs-playback.se
         .mini-wrap:not(.dock-in-chat) {
           width: min(38vw, 42rem);
         }
-        .mini-wrap:not(.dock-in-chat) .title {
+        .mini-wrap:not(.dock-in-chat) .pip-chrome .title {
           font-size: 1.0625rem;
         }
       }
@@ -634,6 +826,26 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
       this.resolvedPlaySrc = next;
       this.queueFilmSync();
     });
+  }
+
+  get pipSupported(): boolean {
+    if (typeof document === 'undefined') return false;
+    return !!document.pictureInPictureEnabled;
+  }
+
+  /** OS PiP: click toggles play. In-page mini matches that. */
+  onFilmClick(ev: Event): void {
+    ev.stopPropagation();
+    if (this.dockInChat) {
+      this.expand();
+      return;
+    }
+    this.togglePlay();
+  }
+
+  requestBrowserPip(ev?: Event): void {
+    ev?.stopPropagation();
+    void this.enterBrowserPip();
   }
 
   expand(): void {
