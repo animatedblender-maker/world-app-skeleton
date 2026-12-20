@@ -2015,7 +2015,8 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       this.homeCountry = countryCode;
       this.paint();
 
-      // Fresh Home visits rotate session so MIND + rails are not sticky forever.
+      // Fresh Home visits rotate MIND feed session. Keep Sparks Home pager cursor
+      // so top-up walks past page-1 instead of replaying the same Sparks head.
       if (!this.returningFromSparks && !this.pendingRestoreFocusId) {
         this.feedCursor = null;
         this.feedSurface = null;
@@ -2024,8 +2025,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         this.usingThinFeed = false;
         this.feedSession = newIdempotencyKey();
         this.hubsRailSession = null;
-        this.sparksRailSession = null;
-        this.homeSparksSurfaceCursor = null;
+        if (!this.sparksRailSession) this.sparksRailSession = newIdempotencyKey();
       } else if (!hadCachedPaint) {
         this.feedCursor = null;
         this.feedSurface = null;
@@ -2036,17 +2036,19 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       }
 
       // Kick Sparks+Hubs in parallel with thin (iOS async let sparkTop / hubTop).
-      // Budget must clear slow /v1/sparks (~1–6s) — short races left Home quiet/images-only.
+      // Advance the Sparks pager — do NOT reset to page-1 every open (that made
+      // Feed + Sparks player share the same sticky head forever).
       const earlyTopPromise =
         this.returningFromSparks
           ? Promise.resolve([] as CountryPost[])
           : this.mergeSparksHubsTopUp([], {
               sparkLimit: 28,
               hubLimit: 10,
-              forceSparkPagerReset: true,
-              maxSparkPages: 2,
+              forceSparkPagerReset: false,
+              maxSparkPages: 4,
               timeoutMs: 9000,
-              allowViewedFallback: true,
+              // Only fall back without viewed excludes when Home would otherwise be empty.
+              allowViewedFallback: !hadCachedPaint,
             });
 
       // Do not exclude the whole viewed ledger on thin — that turned Home into
@@ -2329,9 +2331,12 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     if (hubPage?.session) this.hubsRailSession = hubPage.session;
 
     // Viewed ledger exhausted the Sparks pool — retry once without viewed excludes.
+    // Only when Home would otherwise stay empty (never to re-pin the sticky page-1 head).
     if (
       opts.allowViewedFallback &&
       !sparks.length &&
+      !feedIds.length &&
+      !this.posts.length &&
       viewedCap.length &&
       !this.returningFromSparks
     ) {
@@ -2933,18 +2938,33 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         const seenKeys = new Set(
           this.posts.map((p) => homeFeedContentKey(p)).filter(Boolean)
         );
+        const deferredViewed: CountryPost[] = [];
         for (const post of page.items || []) {
           if (!post?.id || seen.has(post.id)) continue;
           const key = homeFeedContentKey(post);
           if (key && seenKeys.has(key)) continue;
           if (this.postsService.isMoment(post) || isAdultPost(post)) continue;
-          // FILO: watched videos stay out of the upcoming queue.
-          if (this.viewedVideoIds.has(post.id) && this.isVideo(post)) continue;
+          // Prefer unwatched, but do not drop viewed videos when the page would
+          // otherwise append nothing — that killed endless scroll.
+          if (this.viewedVideoIds.has(post.id) && this.isVideo(post)) {
+            deferredViewed.push(post);
+            continue;
+          }
           seen.add(post.id);
           if (key) seenKeys.add(key);
           appended.push(post);
         }
-        if (!appended.length && page.nextCursor && this.loadMoreWalks < 5) {
+        if (appended.length < 4) {
+          for (const post of deferredViewed) {
+            if (!post?.id || seen.has(post.id)) continue;
+            const key = homeFeedContentKey(post);
+            if (key && seenKeys.has(key)) continue;
+            seen.add(post.id);
+            if (key) seenKeys.add(key);
+            appended.push(post);
+          }
+        }
+        if (!appended.length && page.nextCursor && this.loadMoreWalks < 8) {
           // Page was all dupes / filtered — walk next cursor (iOS expandFreshHead).
           this.loadMoreWalks += 1;
           this.loadingMore = false;
@@ -2968,6 +2988,8 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
           {
             sparkLimit: 28,
             hubLimit: 10,
+            maxSparkPages: 4,
+            allowViewedFallback: appended.length === 0 && this.posts.length < 8,
           }
         );
         const baseIds = new Set([...this.posts, ...appended].map((p) => p.id));

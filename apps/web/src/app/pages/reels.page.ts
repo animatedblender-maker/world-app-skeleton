@@ -1308,7 +1308,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       }
     }
     // iOS onNearEnd — request next catalog well before the tail.
-    if (idx >= this.videoPosts.length - 6) {
+    if (idx >= this.videoPosts.length - 8) {
       void this.loadMoreReels();
     }
   }
@@ -1870,15 +1870,18 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       this.sparksPlayerSession = `sp-${Date.now().toString(36)}-${Math.random()
         .toString(36)
         .slice(2, 8)}`;
+      // Cap viewed skip so a huge ledger cannot filter every page to empty and
+      // leave the player stuck on the same handful of unwatched clips.
+      const viewedSkip = [...this.viewedPostIds].slice(-80);
       const surface = await this.withTimeout(
         this.surface.fetchSparksPages(48, {
           startingCursor: null,
-          maxPages: 4,
-          excludeIds: [...this.viewedPostIds],
+          maxPages: 6,
+          excludeIds: viewedSkip,
           session: this.sparksPlayerSession,
-          skipIds: this.viewedPostIds,
+          skipIds: viewedSkip,
         }),
-        9000,
+        12000,
         'thinSparksPages'
       ).catch(() => null);
 
@@ -1933,7 +1936,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       if (first) this.mediaSession.claimSparks(first.id);
       this.warmPlaybackWindow(this.activeIndex);
       // Keep paging while the deck is short — deep pool, no viewed recycle yet.
-      if (this.videoPosts.length < 16 && this.sparksCursor) {
+      if (this.videoPosts.length < 24 && this.sparksCursor) {
         void this.loadMoreReels();
       }
     } catch (e: any) {
@@ -1949,16 +1952,20 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
   private async loadMoreReels(): Promise<void> {
     if (this.loadingMore || this.loading) return;
     this.loadingMore = true;
+    const before = this.videoPosts.length;
     try {
       const excludeIds = [
         ...this.videoPosts.map((p) => p.id),
         ...this.viewedPostIds,
       ];
-      // Prefer multi-page walk from current cursor (same spine as open).
-      if (this.sparksCursor) {
+      // Keep walking the cursor until we actually append, or the pool ends.
+      // One empty filtered page used to fall through and recycle the same head.
+      let walks = 0;
+      while (this.sparksCursor && walks < 5 && this.videoPosts.length < before + 12) {
+        walks += 1;
         const surface = await this.surface.fetchSparksPages(36, {
           startingCursor: this.sparksCursor,
-          maxPages: 3,
+          maxPages: 4,
           excludeIds,
           session: this.sparksPlayerSession,
           skipIds: new Set(excludeIds),
@@ -1969,9 +1976,18 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
           const tip = surface.items.slice(0, 4);
           await this.playback.freshenPosts(tip, 4).catch(() => tip);
           this.appendPlayable(surface.items, { allowViewed: false });
-          return;
+          for (const p of surface.items) {
+            if (p?.id) excludeIds.push(p.id);
+          }
+        }
+        if (!this.sparksCursor) break;
+        if (!surface.items.length && walks >= 2) {
+          // Pager advanced but yielded nothing new — try one more then stop.
+          continue;
         }
       }
+      if (this.videoPosts.length > before) return;
+
       // Cursor exhausted — GraphQL last resort, then soft-recycle viewed at the tail only.
       const discovered = await this.postsService
         .discoverSparks(24, this.videoPosts.map((p) => p.id))
@@ -1980,9 +1996,10 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         const tip = discovered.slice(0, 4);
         await this.playback.freshenPosts(tip, 4).catch(() => tip);
         this.appendPlayable(discovered, { allowViewed: false });
-        return;
+        if (this.videoPosts.length > before) return;
       }
-      if (this.videoPosts.length < 6) {
+      // Soft-recycle only when the deck is truly starved — never as the normal path.
+      if (this.videoPosts.length < 8) {
         this.appendPlayable(this.posts, { allowViewed: true });
       }
     } finally {

@@ -133,17 +133,21 @@ export class SurfacePageService {
     let cursor = opts?.startingCursor ?? null;
     let session = opts?.session ?? null;
     let pages = 0;
+    let apiEmptyStreak = 0;
     const maxPages = Math.max(1, opts?.maxPages ?? 4);
     const pageSize = Math.min(40, Math.max(want, 24));
     while (out.length < want && pages < maxPages) {
       pages += 1;
+      // Cap exclude query — huge viewed ledgers bloated URLs and stuck the pager.
+      const excludeForQuery = compactExcludeIds([...seen], 32, 900);
       const page = await this.fetchSparks(pageSize, cursor, null, {
         session,
-        excludeIds: [...seen],
+        excludeIds: excludeForQuery,
         idempotencyKey: newIdempotencyKey(),
       });
       if (!page) break;
       if (page.session) session = page.session;
+      const apiCount = page.items?.length || 0;
       let absorbed = 0;
       for (const p of page.items || []) {
         if (!p?.id || seen.has(p.id)) continue;
@@ -154,10 +158,15 @@ export class SurfacePageService {
       }
       cursor = page.nextCursor;
       if (!page.nextCursor) break;
-      if (!page.items?.length && !absorbed) {
-        // Empty leaf with cursor — keep walking once more then stop.
-        if (pages >= 2) break;
+      if (apiCount === 0) {
+        // Truly empty API leaf — give up after two blanks.
+        apiEmptyStreak += 1;
+        if (apiEmptyStreak >= 2) break;
+        continue;
       }
+      apiEmptyStreak = 0;
+      // API returned rows but all were already in skip/viewed — keep walking the
+      // cursor. Stopping here left Sparks/Home stuck on the same first pages.
     }
     return { items: out, nextCursor: cursor, session };
   }
