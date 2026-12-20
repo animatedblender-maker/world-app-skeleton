@@ -773,6 +773,25 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   private static nextInstanceId = 1;
   private static activeAdPlayerId: string | null = null;
   private static activeContentPlayerId: string | null = null;
+
+  /** Sparks/Feed: clear a stuck content slot so the active reel can autoplay. */
+  static forceReleaseContentPlaybackSlot(): void {
+    if (typeof window === 'undefined') {
+      VideoPlayerComponent.activeContentPlayerId = null;
+      return;
+    }
+    if (!VideoPlayerComponent.activeContentPlayerId) return;
+    VideoPlayerComponent.activeContentPlayerId = null;
+    try {
+      window.dispatchEvent(
+        new CustomEvent('video-player-content-focus', {
+          detail: { ownerId: null, active: false },
+        })
+      );
+    } catch {
+      // ignore
+    }
+  }
   private static adDebugEnabled: boolean | null = null;
   /** Posts that already finished a pre-roll this session — avoid re-ad on mini→expand remount. */
   private static adsCompletedForPost = new Set<string>();

@@ -155,7 +155,6 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
                 [startTime]="handoffStartTime(post, i)"
                 centerOverlayMode="on-click"
                 [showMute]="false"
-                [showSparkTimeline]="i === activeIndex"
                 [playWhenVisibleRatio]="0.55"
                 [keepVisibleRatio]="0.35"
                 (viewed)="recordView(post)"
@@ -213,6 +212,25 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
                   </div>
 
                   <p class="reel-caption" *ngIf="captionFor(post)">{{ captionFor(post) }}</p>
+
+                  <!-- iOS SparksTimelineBar — inside dock, above Like/Chat/Keep/Send -->
+                  <div
+                    class="dock-timeline"
+                    *ngIf="i === activeIndex"
+                    (pointerdown)="$event.stopPropagation()"
+                    (click)="$event.stopPropagation()"
+                  >
+                    <input
+                      class="dock-scrub"
+                      type="range"
+                      min="0"
+                      max="100"
+                      step="0.1"
+                      [value]="sparkProgressPct"
+                      (input)="onDockScrub($event)"
+                      aria-label="Spark timeline"
+                    />
+                  </div>
 
                   <div class="reel-actions">
                     <button
@@ -544,13 +562,6 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
       :host ::ng-deep app-video-player.reel-player .mute-toggle {
         display: none !important;
       }
-      /* Sit the Sparks timeline above the frosted dock (iOS spark timeline). */
-      :host ::ng-deep app-video-player.reel-player .spark-timeline {
-        bottom: calc(118px + env(safe-area-inset-bottom, 0px));
-        left: 14px;
-        right: 14px;
-        z-index: 5;
-      }
       .reel-gradient {
         position: absolute;
         left: 0;
@@ -571,7 +582,7 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         left: 0;
         right: 0;
         bottom: 0;
-        z-index: 3;
+        z-index: 8;
         display: flex;
         align-items: flex-end;
         justify-content: center;
@@ -728,6 +739,64 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         -webkit-line-clamp: 2;
         -webkit-box-orient: vertical;
         overflow: hidden;
+      }
+      /* iOS SparksTimelineBar — scrub inside frosted dock */
+      .dock-timeline {
+        width: 100%;
+        height: 28px;
+        display: flex;
+        align-items: center;
+        pointer-events: auto;
+        touch-action: none;
+      }
+      .dock-scrub {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 100%;
+        height: 28px;
+        margin: 0;
+        background: transparent;
+        cursor: pointer;
+        --scrub-pct: 0%;
+      }
+      .dock-scrub::-webkit-slider-runnable-track {
+        height: 3px;
+        border-radius: 999px;
+        background: linear-gradient(
+          90deg,
+          rgba(246, 243, 239, 0.95) 0%,
+          rgba(246, 243, 239, 0.95) var(--scrub-pct, 0%),
+          rgba(255, 255, 255, 0.28) var(--scrub-pct, 0%),
+          rgba(255, 255, 255, 0.28) 100%
+        );
+      }
+      .dock-scrub::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 12px;
+        height: 12px;
+        margin-top: -4.5px;
+        border-radius: 50%;
+        background: #f8f6f2;
+        border: 1.2px solid rgba(246, 243, 239, 0.95);
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+      }
+      .dock-scrub::-moz-range-track {
+        height: 3px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.28);
+      }
+      .dock-scrub::-moz-range-progress {
+        height: 3px;
+        border-radius: 999px;
+        background: rgba(246, 243, 239, 0.95);
+      }
+      .dock-scrub::-moz-range-thumb {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: #f8f6f2;
+        border: 1.2px solid rgba(246, 243, 239, 0.95);
       }
       /* iOS sparkActionsRow — horizontal chips at social-web sizes */
       .reel-actions {
@@ -1142,6 +1211,8 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
   posts: CountryPost[] = [];
   videoPosts: CountryPost[] = [];
   activeIndex = 0;
+  /** Dock scrub progress 0–100 (iOS SparksTimelineBar). */
+  sparkProgressPct = 0;
   reelMuted = false;
   meId: string | null = null;
   likeBusy: Record<string, boolean> = {};
@@ -1192,6 +1263,9 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
   /** Feed→Sparks mid-clip continue (iOS SparkWarmPool handoff). */
   private continueAt = 0;
   private continuePostId: string | null = null;
+  private sparkProgressTimer: ReturnType<typeof setInterval> | null = null;
+  private sparkResumeTimers: Array<ReturnType<typeof setTimeout>> = [];
+  private sparkScrubbing = false;
 
   constructor(
     private route: ActivatedRoute,
@@ -1274,6 +1348,9 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.pauseAllReelVideos();
+    this.stopSparkProgressTicker();
+    for (const t of this.sparkResumeTimers) clearTimeout(t);
+    this.sparkResumeTimers = [];
     this.routeSub?.unsubscribe();
     this.querySub?.unsubscribe();
     if (this.keepToastTimer) {
@@ -1310,6 +1387,8 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     const idx = Math.max(0, Math.min(this.videoPosts.length - 1, Math.round(el.scrollTop / h)));
     if (idx !== this.activeIndex) {
       this.activeIndex = idx;
+      this.sparkProgressPct = 0;
+      this.sparkScrubbing = false;
       const post = this.videoPosts[idx];
       if (post) {
         this.mediaSession.claimSparks(post.id);
@@ -1407,26 +1486,103 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         // ignore
       }
     });
+    // Hard-clear the global content slot — a warm neighbor can hold it after
+    // IntersectionObserver pause races, which leaves the active reel stuck
+    // until a manual tap (manual play bypasses the slot check).
+    VideoPlayerComponent.forceReleaseContentPlaybackSlot();
     const section = root.querySelector(
       `.reel[data-post-id="${active.id}"]`
     ) as HTMLElement | null;
     const video = section?.querySelector('video') as HTMLVideoElement | null;
     if (!video || video.ended) return;
-    try {
-      video.muted = this.reelMuted || video.muted;
-    } catch {
-      // ignore
-    }
-    void video.play().catch(() => {
-      // Autoplay policy — mute and retry once.
+    const attempt = () => {
+      if (video.ended) return;
       try {
-        video.muted = true;
-        this.reelMuted = true;
+        video.muted = this.reelMuted || video.muted;
       } catch {
         // ignore
       }
-      void video.play().catch(() => undefined);
-    });
+      void video.play().catch(() => {
+        try {
+          video.muted = true;
+          this.reelMuted = true;
+        } catch {
+          // ignore
+        }
+        void video.play().catch(() => undefined);
+      });
+    };
+    attempt();
+    // Retry — mount/IO/ad-decision can leave the first play() aborted.
+    for (const delay of this.sparkResumeTimers) clearTimeout(delay);
+    this.sparkResumeTimers = [80, 220, 500].map((ms) =>
+      window.setTimeout(() => {
+        if (video.paused && !video.ended) attempt();
+      }, ms)
+    );
+    this.ensureSparkProgressTicker();
+  }
+
+  private activeReelVideo(): HTMLVideoElement | null {
+    const root = this.feedRef?.nativeElement;
+    const active = this.videoPosts[this.activeIndex];
+    if (!root || !active) return null;
+    const section = root.querySelector(
+      `.reel[data-post-id="${active.id}"]`
+    ) as HTMLElement | null;
+    return (section?.querySelector('video') as HTMLVideoElement | null) ?? null;
+  }
+
+  onDockScrub(event: Event): void {
+    event.stopPropagation();
+    const video = this.activeReelVideo();
+    if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return;
+    const target = event.target as HTMLInputElement;
+    const pct = Math.min(100, Math.max(0, Number(target.value) || 0));
+    this.sparkScrubbing = true;
+    this.sparkProgressPct = pct;
+    video.currentTime = (pct / 100) * video.duration;
+    this.syncDockScrubCss(pct);
+    // Allow timeupdate to resume driving the bar after the gesture.
+    window.setTimeout(() => {
+      this.sparkScrubbing = false;
+    }, 160);
+  }
+
+  private ensureSparkProgressTicker(): void {
+    if (this.sparkProgressTimer != null) return;
+    this.sparkProgressTimer = window.setInterval(() => this.syncSparkProgress(), 100);
+  }
+
+  private stopSparkProgressTicker(): void {
+    if (this.sparkProgressTimer != null) {
+      clearInterval(this.sparkProgressTimer);
+      this.sparkProgressTimer = null;
+    }
+  }
+
+  private syncSparkProgress(): void {
+    if (this.sparkScrubbing) return;
+    const video = this.activeReelVideo();
+    if (!video || !Number.isFinite(video.duration) || video.duration <= 0) {
+      if (this.sparkProgressPct !== 0) {
+        this.sparkProgressPct = 0;
+        this.syncDockScrubCss(0);
+      }
+      return;
+    }
+    const pct = Math.min(100, Math.max(0, (video.currentTime / video.duration) * 100));
+    // Avoid thrashing CD for sub-pixel noise.
+    if (Math.abs(pct - this.sparkProgressPct) < 0.15) return;
+    this.sparkProgressPct = pct;
+    this.syncDockScrubCss(pct);
+  }
+
+  private syncDockScrubCss(pct: number): void {
+    const root = this.feedRef?.nativeElement;
+    if (!root) return;
+    const scrub = root.querySelector('.dock-scrub') as HTMLElement | null;
+    if (scrub) scrub.style.setProperty('--scrub-pct', `${pct}%`);
   }
 
   /** Click the frosted void around the stage → return to Feed (or prior page). */
