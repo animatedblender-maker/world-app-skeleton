@@ -1410,9 +1410,12 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
         }
         return;
       }
-      // Session released — resume if this player is still in view.
+      // Session released — do NOT wake every in-view player. That raced two
+      // Feed cards into dual autoplay when both shared the viewport. The Feed
+      // playGate remount / IntersectionObserver elects the next winner.
       if (!this.isInView || this.userPaused) return;
       if (!video.paused && !video.ended) return;
+      if (this.pauseWhenOutOfView) return;
       this.requestAutoplay(video);
     };
     window.addEventListener('video-player-mute', this.muteHandler);

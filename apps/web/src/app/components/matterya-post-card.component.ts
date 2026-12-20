@@ -134,9 +134,9 @@ import { VideoPlayerComponent } from './video-player.component';
             <span class="hubs-label">Hubs</span>
           </button>
 
-          <!-- Always mount <video> for video cards — playGate-only posters looked like a photo grid. -->
+          <!-- iOS playGate: only the Feed focus winner mounts AV. Others stay poster + play. -->
           <app-video-player
-            *ngIf="mediaSrc; else posterFloor"
+            *ngIf="playGate && mediaSrc; else posterFloor"
             class="feed-media-player"
             [class.reel-player]="isReel"
             [src]="mediaSrc"
@@ -157,6 +157,11 @@ import { VideoPlayerComponent } from './video-player.component';
           <ng-template #posterFloor>
             <button type="button" class="poster-floor" (click)="onPosterTap()" aria-label="Play">
               <img *ngIf="poster" class="poster-img" [src]="poster" alt="" loading="lazy" decoding="async" />
+              <span class="poster-play" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor">
+                  <path d="M8.2 5.6v12.8l10.2-6.4L8.2 5.6z" />
+                </svg>
+              </span>
             </button>
           </ng-template>
         </ng-container>
@@ -804,7 +809,8 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
   @Input() edgeToEdge = true;
   /**
    * iOS playGate — mount AV only for the single feed focus winner.
-   * When false, render Frame0/poster floor (butter-smooth scroll).
+   * When false, render Frame0/poster floor + play affordance.
+   * Feed binds this; profile/detail pages leave the default true.
    */
   @Input() playGate = true;
   @Output() liked = new EventEmitter<CountryPost>();

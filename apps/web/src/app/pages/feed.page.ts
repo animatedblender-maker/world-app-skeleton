@@ -942,10 +942,14 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   autoplayUnlocked = true;
   readonly copy = MatteryaCopy;
 
-  /** iOS FeedVideoFocus thresholds — play ~12%, keep ~8%, steal epsilon. */
-  private static readonly MIN_VISIBLE_TO_PLAY = 0.12;
-  private static readonly MIN_VISIBLE_TO_KEEP = 0.08;
-  private static readonly STEAL_EPSILON = 0.015;
+  /**
+   * iOS FeedVideoFocus thresholds — play ~12%, keep ~8%.
+   * Steal is higher on web: two tall cards often share the viewport; a tiny
+   * epsilon made focus flap / dual AV feel awkward.
+   */
+  private static readonly MIN_VISIBLE_TO_PLAY = 0.18;
+  private static readonly MIN_VISIBLE_TO_KEEP = 0.1;
+  private static readonly STEAL_EPSILON = 0.08;
   private static readonly EMPTY_SILENCE_MS = 450;
   /** Unlock immediately — waiting left Home as a static photo wall. */
   private static readonly AUTOPLAY_UNLOCK_MS = 0;
@@ -1359,18 +1363,14 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   }
 
   /**
-   * Mount a real <video> for Home video cards.
-   * Poster-only / playGate-false made the whole feed look like a photo grid
-   * (plain thumbs, no play chrome). Mount every video while Home owns the tab;
-   * hubs mini still keeps a single focus winner.
+   * iOS playGate — mount AV only for the single Home focus winner.
+   * Mounting every in-frame video made two players fight when cards shared
+   * the viewport. Non-winners stay on Frame0/poster with a play affordance.
    */
   shouldMountVideo(post: CountryPost): boolean {
     if (!this.autoplayUnlocked || !this.isVideoPost(post)) return false;
-    if (this.hubsPlayback.isActive) {
-      return this.focusPostId === post.id;
-    }
-    // Home: always mount AV for video posts — never leave a poster/image wall.
-    return true;
+    if (this.hubsPlayback.isActive) return false;
+    return this.focusPostId === post.id;
   }
 
   onRequestPlay(post: CountryPost): void {
