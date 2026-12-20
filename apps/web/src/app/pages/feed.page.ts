@@ -2530,7 +2530,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       }
       // iOS: preserve MIND order; demote viewed — never reshuffle the ranked spine.
       const ranked = this.preferUnwatched(pool);
-      const seen = new Set<string>([...prevIds, ...viewed]);
+      const seen = new Set<string>(prevIds);
       const merged: CountryPost[] = [];
       for (const p of ranked) {
         if (!p?.id || seen.has(p.id)) continue;
