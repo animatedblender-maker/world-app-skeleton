@@ -28,6 +28,7 @@ import { PostsService } from '../core/services/posts.service';
 import { ProfileService } from '../core/services/profile.service';
 import { R2PlaybackService } from '../core/services/r2-playback.service';
 import {
+  compactExcludeIds,
   newIdempotencyKey,
   SurfacePageService,
 } from '../core/services/surface-page.service';
@@ -2035,6 +2036,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       }
 
       // Kick Sparks+Hubs in parallel with thin (iOS async let sparkTop / hubTop).
+      // Budget must clear slow /v1/sparks (~1–6s) — short races left Home quiet/images-only.
       const earlyTopPromise =
         this.returningFromSparks
           ? Promise.resolve([] as CountryPost[])
@@ -2043,22 +2045,24 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
               hubLimit: 10,
               forceSparkPagerReset: true,
               maxSparkPages: 2,
-              timeoutMs: 4500,
+              timeoutMs: 9000,
+              allowViewedFallback: true,
             });
 
-      const excludeForThin = [
-        ...this.viewedVideoIds,
+      // Do not exclude the whole viewed ledger on thin — that turned Home into
+      // photos-only (videos stripped) or empty when Sparks history was large.
+      const excludeForThin = compactExcludeIds([
         ...(hadCachedPaint && !this.returningFromSparks
           ? this.posts.map((p) => p.id)
           : []),
-      ];
+      ]);
       const thinPromise = this.withTimeout(
         this.surface.fetchHomeFeed(24, null, {
           session: this.feedSession,
           idempotencyKey: newIdempotencyKey(),
           excludeIds: excludeForThin.length ? excludeForThin : undefined,
         }),
-        5000,
+        6000,
         'thinFeed'
       ).catch(() => null);
 
@@ -2112,26 +2116,18 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
           );
         }
       }
-      // Drop already-viewed videos from the thin spine (iOS liveOnlyPosts / skipViewed).
-      feed = feed.filter(
-        (p) => !(this.viewedVideoIds.has(p.id) && this.isVideo(p))
-      );
+      // Prefer unwatched videos but NEVER strip the spine down to photos/empty.
+      feed = this.preferUnwatchedKeepingVideoFloor(feed);
       feed = breakAdjacentSameMedia(dedupeHomeFeedContent(feed));
 
-      // Auth home_for_you can be image-lane-only. Weave Sparks/Hubs into FIRST paint
-      // when empty or photo-heavy — do not flash a photo wall then reshuffle later.
+      // Auth home_for_you can be image-lane-only. When empty or photo-heavy, AWAIT
+      // Sparks/Hubs for first paint (no short race that resolves to []).
       const thinVideos = feed.filter((p) => this.isVideo(p)).length;
       const needsMixBeforePaint =
         !this.returningFromSparks &&
         (!feed.length || thinVideos < FeedPageComponent.MIN_HOME_SHORTFORM);
       if (needsMixBeforePaint) {
-        const waitMs = feed.length ? 1600 : 2800;
-        const topped = await Promise.race([
-          earlyTopPromise,
-          new Promise<CountryPost[]>((resolve) =>
-            window.setTimeout(() => resolve([]), waitMs)
-          ),
-        ]);
+        const topped = await earlyTopPromise.catch(() => [] as CountryPost[]);
         if (topped.length) {
           if (!feed.length) {
             feed = breakAdjacentSameMedia(dedupeHomeFeedContent(topped));
@@ -2166,6 +2162,9 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         this.observedIds.clear();
         this.focusObserver?.disconnect();
         this.focusObserver = null;
+      } else if (!hadCachedPaint) {
+        // Explicit empty — avoid stale "quiet" from a prior soft path.
+        this.posts = [];
       }
 
       this.rebuildRailPeople();
@@ -2179,8 +2178,11 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       }
       this.scheduleAutoplayUnlock();
 
-      // Keep draining Sparks/Hubs after paint when still short.
+      // Keep draining Sparks/Hubs after paint when still short / quiet.
       void this.applyVideoTopUpAfterPaint(earlyTopPromise);
+      if (!this.posts.length) {
+        void this.refillHomeFromPools(true);
+      }
       window.setTimeout(() => {
         void this.freshenFeedHead();
         void this.warmPostersAfterPaint();
@@ -2267,6 +2269,26 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   }
 
   /**
+   * iOS liveOnlyPosts spirit: prefer unwatched videos, but if stripping viewed
+   * leaves Home photo-only or empty, keep viewed videos at the tail.
+   */
+  private preferUnwatchedKeepingVideoFloor(posts: CountryPost[]): CountryPost[] {
+    if (!posts.length) return posts;
+    const cold: CountryPost[] = [];
+    const warm: CountryPost[] = [];
+    for (const p of posts) {
+      if (this.viewedVideoIds.has(p.id) && this.isVideo(p)) warm.push(p);
+      else cold.push(p);
+    }
+    const coldVideos = cold.filter((p) => this.isVideo(p)).length;
+    if (coldVideos >= 4 || !warm.length) {
+      return cold.length ? cold : posts;
+    }
+    // Floor: keep enough video that Home cannot collapse to a photo wall / quiet.
+    return [...cold, ...warm];
+  }
+
+  /**
    * iOS PostsService.homeFeedSparkTopUp + homeFeedHubTopUp — walk multiple /v1/sparks
    * pages (big pool) + hubs for-you, skipping viewed/dupes.
    */
@@ -2278,20 +2300,22 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       forceSparkPagerReset?: boolean;
       maxSparkPages?: number;
       timeoutMs?: number;
+      /** When viewed-ledger exclude yields nothing, retry without it (avoid quiet Home). */
+      allowViewedFallback?: boolean;
     }
   ): Promise<CountryPost[]> {
-    const exclude = new Set<string>([
-      ...feed.map((p) => p.id).filter(Boolean),
-      ...this.viewedVideoIds,
-    ]);
+    const feedIds = feed.map((p) => p.id).filter(Boolean);
+    // Cap viewed exclude — a huge Sparks history was zeroing the Home top-up pool.
+    const viewedCap = compactExcludeIds([...this.viewedVideoIds], 24, 800);
+    const exclude = new Set<string>([...feedIds, ...viewedCap]);
     const excludeKeys = new Set(
       feed.map((p) => homeFeedContentKey(p)).filter(Boolean)
     );
     if (opts.forceSparkPagerReset) this.homeSparksSurfaceCursor = null;
     const hubSession = this.hubsRailSession || newIdempotencyKey();
     const sparkTimeout = opts.timeoutMs ?? 8000;
-    const hubTimeout = Math.min(5000, sparkTimeout);
-    const [sparks, hubPage] = await Promise.all([
+    const hubTimeout = Math.min(6000, sparkTimeout);
+    let [sparks, hubPage] = await Promise.all([
       this.fetchSparksPagesForHome(opts.sparkLimit, exclude, {
         maxPages: opts.maxSparkPages ?? 4,
         timeoutMs: sparkTimeout,
@@ -2304,25 +2328,39 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     ]);
     if (hubPage?.session) this.hubsRailSession = hubPage.session;
 
+    // Viewed ledger exhausted the Sparks pool — retry once without viewed excludes.
+    if (
+      opts.allowViewedFallback &&
+      !sparks.length &&
+      viewedCap.length &&
+      !this.returningFromSparks
+    ) {
+      const feedOnly = new Set<string>(feedIds);
+      sparks = await this.fetchSparksPagesForHome(opts.sparkLimit, feedOnly, {
+        maxPages: opts.maxSparkPages ?? 2,
+        timeoutMs: Math.min(sparkTimeout, 7000),
+      });
+    }
+
     const extra: CountryPost[] = [];
+    const take = new Set<string>(feedIds);
     for (const p of sparks) {
-      if (!p?.id || exclude.has(p.id)) continue;
+      if (!p?.id || take.has(p.id)) continue;
       const key = homeFeedContentKey(p);
       if (key && excludeKeys.has(key)) continue;
       if (this.postsService.isMoment(p) || isAdultPost(p)) continue;
       if (!this.postsService.isSpark(p) && !this.isVideo(p)) continue;
-      exclude.add(p.id);
+      take.add(p.id);
       if (key) excludeKeys.add(key);
       extra.push(p);
     }
     for (const p of hubPage?.items || []) {
-      if (!p?.id || exclude.has(p.id)) continue;
+      if (!p?.id || take.has(p.id)) continue;
       const key = homeFeedContentKey(p);
       if (key && excludeKeys.has(key)) continue;
       if (isAdultPost(p) || this.postsService.isSpark(p)) continue;
       if (!this.isHubsShelfVideo(p) && !this.isVideo(p)) continue;
-      if (this.viewedVideoIds.has(p.id)) continue;
-      exclude.add(p.id);
+      take.add(p.id);
       if (key) excludeKeys.add(key);
       extra.push(p);
     }
@@ -2389,7 +2427,8 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         sparkLimit: needSparks,
         hubLimit: force ? 10 : 6,
         maxSparkPages: force ? 3 : 2,
-        timeoutMs: force ? 5000 : 8000,
+        timeoutMs: force ? 9000 : 8000,
+        allowViewedFallback: true,
       });
       if (!extra.length) {
         if (this.feedCursor && this.posts.length < FeedPageComponent.MIN_HOME_BUFFER) {
