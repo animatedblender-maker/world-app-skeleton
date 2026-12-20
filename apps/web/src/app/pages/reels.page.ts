@@ -1477,6 +1477,10 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         this.recordView(post);
         this.warmPlaybackWindow(idx);
         this.postWarm.onSparksDwell(post);
+        // Comments stay open but bind to the newly active Spark.
+        if (this.commentOpenPostId && this.commentOpenPostId !== post.id) {
+          this.bindCommentsToPost(post);
+        }
       }
       this.paint();
       // Kick the newly active reel — warm neighbors must not leave it paused.
@@ -2066,8 +2070,16 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       this.closeComments();
       return;
     }
+    this.bindCommentsToPost(post);
+  }
+
+  /** Point the open comments panel at `post` (swipe handoff or open). */
+  private bindCommentsToPost(post: CountryPost): void {
+    if (!post?.id) return;
     this.commentOpenPostId = post.id;
     this.commentPost = post;
+    if (this.commentDrafts[post.id] == null) this.commentDrafts[post.id] = '';
+    this.commentReplyTarget[post.id] = null;
     if (!this.commentItems[post.id] && !this.commentLoading[post.id]) {
       void this.loadComments(post.id);
     }
