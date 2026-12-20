@@ -149,7 +149,7 @@ import { VideoPlayerComponent } from './video-player.component';
             [tapToRevealControls]="isLongFormHub"
             [allowsFullscreen]="isLongFormHub"
             [showMute]="true"
-            [preload]="'auto'"
+            [preload]="'metadata'"
             [centerOverlayMode]="isReel ? 'on-click' : 'never'"
             [tapBehavior]="isReel ? 'emit' : 'toggle'"
             (videoTap)="onVideoTap()"
@@ -807,6 +807,8 @@ import { VideoPlayerComponent } from './video-player.component';
 })
 export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
   @Input({ required: true }) post!: CountryPost;
+  /** Viewer id from parent — avoids N× auth.getUser() on every card mount. */
+  @Input() viewerId: string | null = null;
   @Input() edgeToEdge = true;
   /**
    * iOS playGate — mount AV only for the single feed focus winner.
@@ -859,7 +861,13 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
   ) {}
 
   ngOnInit(): void {
+    if (this.viewerId) {
+      this.meId = this.viewerId;
+      return;
+    }
+    // Fallback only when parent did not pass viewerId (non-Feed surfaces).
     void this.auth.getUser().then((u) => {
+      if (this.viewerId) return;
       this.meId = u?.id ?? null;
       try {
         this.cdr.detectChanges();
@@ -870,6 +878,9 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   ngOnChanges(changes: SimpleChanges): void {
+    if (changes['viewerId'] && this.viewerId) {
+      this.meId = this.viewerId;
+    }
     if (changes['post'] && this.post) {
       this.saved = this.catalog.isSaved(this.post.id);
       this.photoFrameH = null;

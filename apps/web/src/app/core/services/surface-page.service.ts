@@ -134,7 +134,7 @@ export class SurfacePageService {
     let session = opts?.session ?? null;
     let pages = 0;
     let apiEmptyStreak = 0;
-    const maxPages = Math.max(1, opts?.maxPages ?? 4);
+    const maxPages = Math.max(1, opts?.maxPages ?? 6);
     const pageSize = Math.min(40, Math.max(want, 24));
     while (out.length < want && pages < maxPages) {
       pages += 1;

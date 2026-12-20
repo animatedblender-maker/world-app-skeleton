@@ -44,7 +44,17 @@ export class PostDetailWarmService {
     this.remember(post);
     this.warmPostChunk();
     if (this.looksLikeHubVideo(post)) this.warmHubsWatchChunk();
+    if (this.posts.isSpark(post)) this.warmSparksChunk();
     this.scheduleFetch(post.id);
+  }
+
+  /** Public — Feed openSpark / strip hover before navigate. */
+  warmSparksRoute(): void {
+    this.warmSparksChunk();
+  }
+
+  warmHubsWatchRoute(): void {
+    this.warmHubsWatchChunk();
   }
 
   /** Sparks player: active reel settled. */

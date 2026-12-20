@@ -17,6 +17,7 @@ import { VideoPlayerComponent } from '../components/video-player.component';
 import { MatteryaCopy } from '../core/copy/matterya-copy';
 import { AuthService } from '../core/services/auth.service';
 import { FollowService } from '../core/services/follow.service';
+import { Frame0PosterService } from '../core/services/frame0-poster.service';
 import { MediaSessionService } from '../core/services/media-session.service';
 import { PostsService } from '../core/services/posts.service';
 import { showsVerifiedBadge } from '../core/services/profile.service';
@@ -1248,8 +1249,8 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
   /** iOS GlobalSparksViewer: showsOpenPostAction = false */
   readonly showsOpenPostAction = false;
 
-  /** iOS SparkWarmPool.MediaBudget — do not retune daily. */
-  private static readonly WARM_AHEAD = 5;
+  /** iOS SparkWarmPool.MediaBudget — keep band tight for web decode budget. */
+  private static readonly WARM_AHEAD = 2;
   private static readonly DEEP_AHEAD = 2;
   private static readonly WARM_BEHIND = 1;
 
@@ -1286,7 +1287,8 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     private cdr: ChangeDetectorRef,
     private engagement: EngagementBatchService,
     private contentCache: ContentCacheService,
-    private postWarm: PostDetailWarmService
+    private postWarm: PostDetailWarmService,
+    private frame0: Frame0PosterService
   ) {
     for (const id of this.contentCache.getViewedIds(SPARKS_VIEWED_KEY)) {
       this.viewedPostIds.add(id);
@@ -1452,9 +1454,16 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
   private warmPlaybackWindow(index: number): void {
     const lo = Math.max(0, index - ReelsPageComponent.WARM_BEHIND);
     const hi = Math.min(this.videoPosts.length, index + ReelsPageComponent.WARM_AHEAD + 1);
+    const ids: string[] = [];
     for (let i = lo; i < hi; i++) {
       const post = this.videoPosts[i];
-      if (post) void this.ensurePlayable(post);
+      if (post) {
+        void this.ensurePlayable(post);
+        if (post.id) ids.push(post.id);
+      }
+    }
+    if (ids.length) {
+      void this.frame0.prefetch(ids).then(() => this.paint()).catch(() => undefined);
     }
     this.paint();
   }
@@ -1905,6 +1914,9 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
   }
 
   posterFor(post: CountryPost): string | null {
+    if (!post?.id) return null;
+    const frame0 = this.frame0.url(post.id);
+    if (frame0) return frame0;
     const thumb = resolveMediaUrl(post.thumb_url || '');
     return thumb || null;
   }
@@ -2094,9 +2106,19 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       this.sparksCursor = surface?.nextCursor ?? null;
       if (surface?.session) this.sparksPlayerSession = surface.session;
 
-      // Prefer unwatched; keep enough video if history ate the cold set.
+      // Prefer unwatched; keep enough video if history ate the cold set (floor ~16).
       const cold = pool.filter((p) => p?.id && !this.viewedPostIds.has(p.id));
-      pool = cold.length >= 12 ? cold : pool.filter((p) => !!p?.id);
+      const SPARKS_COLD_FLOOR = 16;
+      pool =
+        cold.length >= SPARKS_COLD_FLOOR
+          ? cold
+          : (() => {
+              const ids = pool.filter((p) => !!p?.id);
+              const warm = ids.filter((p) => this.viewedPostIds.has(p.id));
+              return cold.length
+                ? [...cold, ...warm]
+                : ids;
+            })();
 
       // GraphQL discoverSparks only when the Sparks surface is empty (last resort).
       if (!pool.length) {
@@ -2125,7 +2147,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       const playableCold = playableAll.filter((p) => !this.viewedPostIds.has(p.id));
       // Prefer unwatched; keep viewed at the tail when cold set is thin (no empty/tiny deck).
       const playable =
-        playableCold.length >= 12 ? playableCold : playableAll;
+        playableCold.length >= 16 ? playableCold : playableAll;
       this.videoPosts = breakAdjacentSameMedia(this.orderUnwatchedStable(playable));
       if (!this.countryName) {
         this.countryName =
@@ -2144,7 +2166,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       requestAnimationFrame(() => this.resumeActiveReelVideo());
       window.setTimeout(() => this.resumeActiveReelVideo(), 180);
       // Keep paging while the deck is short — deep pool, no viewed recycle yet.
-      if (this.videoPosts.length < 24 && this.sparksCursor) {
+      if (this.videoPosts.length < 32 && this.sparksCursor) {
         void this.loadMoreReels();
       }
     } catch (e: any) {
@@ -2165,11 +2187,11 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       // In-pager IDs only — viewed ledger on exclude caused the same-clip loop.
       const excludeIds = this.videoPosts.map((p) => p.id).filter(Boolean);
       let walks = 0;
-      while (this.sparksCursor && walks < 12 && this.videoPosts.length < before + 16) {
+      while (this.sparksCursor && walks < 14 && this.videoPosts.length < before + 20) {
         walks += 1;
         const surface = await this.surface.fetchSparksPages(40, {
           startingCursor: this.sparksCursor,
-          maxPages: 4,
+          maxPages: 5,
           excludeIds,
           session: this.sparksPlayerSession,
           skipIds: excludeIds,
@@ -2181,7 +2203,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
           await this.playback.freshenPosts(tip, 4).catch(() => tip);
           // Prefer unwatched append; allow viewed only when cold set is thin.
           this.appendPlayable(surface.items, {
-            allowViewed: this.videoPosts.length < before + 4,
+            allowViewed: this.videoPosts.length < before + 6,
           });
           for (const p of surface.items) {
             if (p?.id) excludeIds.push(p.id);
@@ -2202,7 +2224,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         if (this.videoPosts.length > before) return;
       }
       // Soft-recycle only when the deck is truly starved — never as the normal path.
-      if (this.videoPosts.length < 8) {
+      if (this.videoPosts.length < 12) {
         this.appendPlayable(this.posts, { allowViewed: true });
       }
     } finally {
@@ -2220,7 +2242,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       this.videoPosts.map((p) => homeFeedContentKey(p)).filter(Boolean)
     );
     const keepHead = this.continuePostId;
-    const allowViewed = !!opts.allowViewed || this.videoPosts.length < 8;
+    const allowViewed = !!opts.allowViewed || this.videoPosts.length < 12;
     const added: CountryPost[] = [];
     let prevKey =
       this.videoPosts.length > 0

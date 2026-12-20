@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import {
-  AfterViewChecked,
+  AfterViewInit,
   ChangeDetectorRef,
   Component,
   ElementRef,
@@ -279,6 +279,7 @@ import {
               [post]="post"
               [edgeToEdge]="false"
               [playGate]="shouldMountVideo(post)"
+              [viewerId]="meId"
               (changed)="onPostChanged($event)"
               (requestPlay)="onRequestPlay($event)"
               (openSpark)="openSpark($event)"
@@ -832,7 +833,7 @@ import {
     `,
   ],
 })
-export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
+export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
   @ViewChild('feedBody') feedBody?: ElementRef<HTMLElement>;
   @ViewChild('endlessSentinel') endlessSentinel?: ElementRef<HTMLElement>;
 
@@ -880,9 +881,16 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   private focusLockedScrollY: number | null = null;
   private static readonly FOCUS_LOCK_SCROLL_PX = 120;
   /** Min short videos (Sparks/TikTok family) we want woven into Home. */
-  private static readonly MIN_HOME_SHORTFORM = 14;
+  private static readonly MIN_HOME_SHORTFORM = 16;
+  /**
+   * Prefer-unwatched video floor — iOS liveOnlyPosts ~20 spirit.
+   * Below this, keep viewed videos at the tail instead of a photo wall.
+   */
+  private static readonly HOME_VIDEO_FLOOR = 16;
   /** Deep buffer target — iOS minBufferedPool spirit. */
   private static readonly MIN_HOME_BUFFER = 28;
+  /** Sparks Home strip thumbs — more variety without sticky page-1. */
+  private static readonly SPARKS_RAIL_CAP = 18;
   /** Single feed focus winner — only this card mounts AV (iOS playGate). */
   focusPostId: string | null = null;
   /**
@@ -1031,9 +1039,9 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     document.body.addEventListener('scroll', this.bodyScrollListener, { passive: true });
   }
 
-  ngAfterViewChecked(): void {
-    this.ensureFocusObserver();
+  ngAfterViewInit(): void {
     this.ensureEndlessObserver();
+    this.ensureFocusObserver();
   }
 
   ngOnDestroy(): void {
@@ -1275,7 +1283,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     if (this.focusPostId && !live.has(this.focusPostId)) {
       this.clearFocusImmediate();
     }
-    // Force re-observe on next AfterViewChecked / rAF.
+    // Force re-observe on next paint / rAF.
     this.observedIds.clear();
     this.focusObserver?.disconnect();
     this.focusObserver = null;
@@ -1298,6 +1306,11 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     } catch {
       // component may be destroyed mid-request
     }
+    // Observe new cards after DOM settles — never from AfterViewChecked (CD storm).
+    requestAnimationFrame(() => {
+      this.ensureFocusObserver();
+      this.ensureEndlessObserver();
+    });
   }
 
   trackById(_: number, post: CountryPost): string {
@@ -1348,9 +1361,8 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     const root = this.feedBody?.nativeElement;
     if (!root || typeof IntersectionObserver === 'undefined') return;
     if (!this.focusObserver) {
-      // Dense thresholds around iOS play/keep bands (12% / 8%).
-      const thresholds: number[] = [];
-      for (let i = 0; i <= 100; i += 2) thresholds.push(i / 100);
+      // Sparse bands around play/keep/steal — dense 2% steps flooded CD on scroll.
+      const thresholds = [0, 0.08, 0.1, 0.18, 0.26, 0.4, 0.6, 1];
       this.focusObserver = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
@@ -1639,6 +1651,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     // Prefer unwatched sparks up front (iOS endless unwatched).
     const seeds = this.preferUnwatched(this.sparksRail).slice(0, 24);
     this.rememberFeedPlace();
+    this.postWarm.warmSparksRoute();
     void this.router.navigate(['/sparks', code], {
       state: { seedPosts: seeds, seedCountry: code, fromFeed: true },
     });
@@ -1650,6 +1663,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     const continueAt = this.focusPostId === post.id ? this.readFocusCurrentTime(post.id) : 0;
     const rest = this.preferUnwatched(this.sparksRail.filter((p) => p.id !== post.id));
     this.rememberFeedPlace(post.id);
+    this.postWarm.warmSparksRoute();
     void this.router.navigate(['/sparks', country], {
       queryParams: { post: post.id },
       state: {
@@ -1752,14 +1766,11 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     const blob = this.contentCache.feedBlob('homeFeed');
     if (!blob?.posts?.length) return;
     // Same Moments/NSFW scrub as network path — never flash dirty cache head.
-    // FILO: drop already-watched videos from the sticky cache head.
-    const scrubbed = blob.posts.filter(
-      (p) =>
-        !!p?.id &&
-        !this.postsService.isMoment(p) &&
-        !isAdultPost(p) &&
-        !(this.viewedVideoIds.has(p.id) && this.isVideo(p))
+    // Prefer unwatched but keep video floor (do not hard-drop viewed → photo wall).
+    let scrubbed = blob.posts.filter(
+      (p) => !!p?.id && !this.postsService.isMoment(p) && !isAdultPost(p)
     );
+    scrubbed = this.preferUnwatchedKeepingVideoFloor(scrubbed);
     if (!scrubbed.length) return;
     const videoCount = scrubbed.filter((p) => this.isVideo(p)).length;
     const shortCount = scrubbed.filter((p) => {
@@ -1779,21 +1790,32 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     // Sparks / New on Hubs always re-fetch — never sticky-cache the same strip forever.
     this.sparksRail = (blob.sparksRail || [])
       .filter((p) => !!p?.id && this.postsService.isSpark(p) && !isAdultPost(p))
-      .slice(0, 12);
+      .slice(0, FeedPageComponent.SPARKS_RAIL_CAP);
     this.feedSurface = blob.surface || 'home_for_you';
     this.feedModelVersion = blob.modelVersion || null;
     this.feedCursor = blob.cursor || null;
     this.feedSession = blob.session || null;
-    this.usingThinFeed = !!blob.cursor || !!blob.session || this.contentCache.isFresh('homeFeed');
+    const cacheFresh = this.contentCache.isFresh('homeFeed');
+    this.usingThinFeed = !!blob.cursor || !!blob.session || cacheFresh;
     this.rebuildRailPeople();
     this.loading = false;
     this.paint();
     this.scheduleAutoplayUnlock();
     void this.warmPostersAfterPaint();
-    // Cache can be Sparks-starved — soft-refill under the pin (never reshuffle).
-    void this.refillHomeFromPools(false);
-    void this.refreshSparksRail(true);
-    void this.loadNewOnHubs(true);
+    // Fresh cache: defer pool/rail storm so first focused AV can start (iOS cache-first).
+    // Shortform-starved cache still refills immediately.
+    const shortformOk = shortCount >= FeedPageComponent.MIN_HOME_SHORTFORM;
+    if (cacheFresh && shortformOk) {
+      window.setTimeout(() => {
+        void this.refillHomeFromPools(false);
+        void this.refreshSparksRail(true);
+        void this.loadNewOnHubs(true);
+      }, 1800);
+    } else {
+      void this.refillHomeFromPools(false);
+      void this.refreshSparksRail(true);
+      void this.loadNewOnHubs(true);
+    }
   }
 
   private persistHomeCache(): void {
@@ -2002,10 +2024,10 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         this.returningFromSparks
           ? Promise.resolve([] as CountryPost[])
           : this.mergeSparksHubsTopUp([], {
-              sparkLimit: 28,
-              hubLimit: 10,
+              sparkLimit: 36,
+              hubLimit: 12,
               forceSparkPagerReset: false,
-              maxSparkPages: 4,
+              maxSparkPages: 6,
               timeoutMs: 9000,
               // Only fall back without viewed excludes when Home would otherwise be empty.
               allowViewedFallback: !hadCachedPaint,
@@ -2019,7 +2041,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
           : []),
       ]);
       const thinPromise = this.withTimeout(
-        this.surface.fetchHomeFeed(24, null, {
+        this.surface.fetchHomeFeed(36, null, {
           session: this.feedSession,
           idempotencyKey: newIdempotencyKey(),
           excludeIds: excludeForThin.length ? excludeForThin : undefined,
@@ -2101,8 +2123,14 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
               dedupeHomeFeedContent([...topped, ...feed])
             );
           }
+          // Re-apply floor after Sparks/Hubs mix so photo heads stay rare.
+          feed = this.preferUnwatchedKeepingVideoFloor(feed);
+          feed = breakAdjacentSameMedia(dedupeHomeFeedContent(feed));
         }
       }
+
+      // Demote last session head on every spine path (soft + full) so opens rotate.
+      feed = this.demoteRecentHead(feed);
 
       // Never yank a playing video for a quiet background refresh. Full replace only
       // on cold open or explicit hard refresh (brand tap / Try again).
@@ -2120,7 +2148,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
           this.mergeTopUpUnderWatchPin(feed);
         }
       } else if (feed.length) {
-        this.posts = this.weaveHomeMix(this.demoteRecentHead(feed));
+        this.posts = this.weaveHomeMix(feed);
         this.focusPostId = null;
         this.ratios.clear();
         this.stickyRatios.clear();
@@ -2182,6 +2210,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   private mergeTopUpUnderWatchPin(extra: CountryPost[]): void {
     if (!extra.length) return;
     if (!this.posts.length) {
+      // Caller usually already demoted; demote again is idempotent for empty recent.
       this.posts = this.weaveHomeMix(this.demoteRecentHead(extra));
       this.persistHomeCache();
       this.paint();
@@ -2248,7 +2277,8 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
 
   /**
    * iOS liveOnlyPosts spirit: prefer unwatched videos, but if stripping viewed
-   * leaves Home photo-only or empty, keep viewed videos at the tail.
+   * leaves Home below HOME_VIDEO_FLOOR, keep viewed videos at the tail.
+   * Never return a photo-only / empty spine when warm videos exist.
    */
   private preferUnwatchedKeepingVideoFloor(posts: CountryPost[]): CountryPost[] {
     if (!posts.length) return posts;
@@ -2259,11 +2289,14 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       else cold.push(p);
     }
     const coldVideos = cold.filter((p) => this.isVideo(p)).length;
-    if (coldVideos >= 4 || !warm.length) {
+    const floor = FeedPageComponent.HOME_VIDEO_FLOOR;
+    if (coldVideos >= floor || !warm.length) {
+      // Still prefer cold when thick enough; if cold is empty, fall back to full.
       return cold.length ? cold : posts;
     }
-    // Floor: keep enough video that Home cannot collapse to a photo wall / quiet.
-    return [...cold, ...warm];
+    // Append warm until video floor met (unwatched first, then LRV viewed).
+    const need = Math.max(0, floor - coldVideos);
+    return [...cold, ...warm.slice(0, Math.max(need, warm.length))];
   }
 
   /**
@@ -2351,7 +2384,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     const surface = await this.withTimeout(
       this.surface.fetchSparksPages(want, {
         startingCursor: this.homeSparksSurfaceCursor,
-        maxPages: opts?.maxPages ?? 4,
+        maxPages: opts?.maxPages ?? 6,
         excludeIds: [...excluding],
         session: this.sparksRailSession,
         skipIds: excluding,
@@ -2367,9 +2400,12 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       if (this.postsService.isMoment(p) || isAdultPost(p)) return false;
       return this.postsService.isSpark(p) || this.isVideo(p);
     });
-    // Prefer unwatched; keep viewed when cold set is thin (video floor).
+    // Prefer unwatched; keep viewed when cold set is thin (HOME_VIDEO_FLOOR).
     const cold = rows.filter((p) => !this.viewedVideoIds.has(p.id));
-    return cold.length >= 8 ? cold : rows;
+    const coldVideos = cold.filter((p) => this.isVideo(p) || this.postsService.isSpark(p))
+      .length;
+    if (coldVideos >= FeedPageComponent.HOME_VIDEO_FLOOR) return cold;
+    return cold.length ? [...cold, ...rows.filter((p) => this.viewedVideoIds.has(p.id))] : rows;
   }
 
   /**
@@ -2394,13 +2430,13 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         return;
       }
       const needSparks = Math.max(
-        16,
-        FeedPageComponent.MIN_HOME_SHORTFORM - shortCount + 12
+        24,
+        FeedPageComponent.MIN_HOME_SHORTFORM - shortCount + 16
       );
       const extra = await this.mergeSparksHubsTopUp([], {
         sparkLimit: needSparks,
-        hubLimit: force ? 10 : 6,
-        maxSparkPages: force ? 3 : 2,
+        hubLimit: force ? 12 : 8,
+        maxSparkPages: force ? 6 : 4,
         timeoutMs: force ? 9000 : 8000,
         allowViewedFallback: !this.posts.length,
       });
@@ -2514,9 +2550,10 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
           ...this.sparksRail.map((p) => p.id),
         ]);
         const page = await this.withTimeout(
-          this.surface.fetchSparksPages(24, {
-            startingCursor: null,
-            maxPages: 6,
+          this.surface.fetchSparksPages(36, {
+            // Advance past sticky page-1 using Home Sparks pager when available.
+            startingCursor: this.homeSparksSurfaceCursor,
+            maxPages: 8,
             excludeIds: exclude,
             session: this.sparksRailSession,
             skipIds: exclude,
@@ -2525,6 +2562,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
           'sparksRail'
         ).catch(() => null);
         if (page?.session) this.sparksRailSession = page.session;
+        if (page?.nextCursor != null) this.homeSparksSurfaceCursor = page.nextCursor;
         pool = (page?.items || []).filter(
           (p) => !!p?.id && this.postsService.isSpark(p) && !isAdultPost(p)
         );
@@ -2538,19 +2576,20 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       }
       // iOS: preserve MIND order; demote viewed — never reshuffle the ranked spine.
       const ranked = this.preferUnwatched(pool);
+      const railCap = FeedPageComponent.SPARKS_RAIL_CAP;
       const seen = new Set<string>(prevIds);
       const merged: CountryPost[] = [];
       for (const p of ranked) {
         if (!p?.id || seen.has(p.id)) continue;
         seen.add(p.id);
         merged.push(p);
-        if (merged.length >= 12) break;
+        if (merged.length >= railCap) break;
       }
       if (!merged.length) {
         for (const p of ranked) {
           if (!p?.id || merged.some((x) => x.id === p.id)) continue;
           merged.push(p);
-          if (merged.length >= 12) break;
+          if (merged.length >= railCap) break;
         }
       }
       if (!merged.length) return;
@@ -2798,7 +2837,8 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     const height = Math.max(doc.scrollHeight, body.scrollHeight);
     const view = window.innerHeight || doc.clientHeight;
     const remaining = height - (scrollY + view);
-    if (remaining < 2200) {
+    // Prefer endless IO sentinel; scroll heuristic is a backstop only.
+    if (remaining < 900) {
       void this.loadMore();
     }
   }
@@ -2816,7 +2856,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
             }
           }
         },
-        { root: null, rootMargin: '1200px 0px', threshold: 0 }
+        { root: null, rootMargin: '700px 0px', threshold: 0 }
       );
     }
     this.endlessObserver.observe(el);
@@ -2915,10 +2955,10 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         const poolExtra = await this.mergeSparksHubsTopUp(
           [...this.posts, ...appended],
           {
-            sparkLimit: 28,
-            hubLimit: 10,
-            maxSparkPages: 4,
-            allowViewedFallback: appended.length === 0 && this.posts.length < 8,
+            sparkLimit: 36,
+            hubLimit: 12,
+            maxSparkPages: 6,
+            allowViewedFallback: appended.length === 0 && this.posts.length < 12,
           }
         );
         const baseIds = new Set([...this.posts, ...appended].map((p) => p.id));
