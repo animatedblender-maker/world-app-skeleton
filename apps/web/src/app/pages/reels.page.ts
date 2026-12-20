@@ -62,64 +62,10 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
       <div class="keep-toast" *ngIf="keepToast" aria-live="polite">{{ keepToast }}</div>
 
       <div class="spark-stage" (click)="$event.stopPropagation()">
+        <!-- Instagram: no top-left X — leave via white backdrop click / browser back. -->
         <header class="reels-chrome">
-          <button type="button" class="chrome-btn" (click)="goBack()" [attr.aria-label]="'Close ' + copy.sparks.toLowerCase()">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2">
-              <path d="M6 6l12 12M18 6L6 18" stroke-linecap="round" />
-            </svg>
-          </button>
-
-          <!-- iOS SparksTopChrome: centered SPARKS wordmark only (no country subtitle) -->
           <div class="chrome-wordmark" aria-hidden="true">
             <span class="wordmark-label">{{ copy.sparks }}</span>
-          </div>
-
-          <!-- iOS SparksTopChrome: Close | SPARKS | ⋯ only (mute lives on player chrome if needed) -->
-          <div class="chrome-right">
-            <div class="overflow-wrap" *ngIf="activePost as post">
-              <button
-                type="button"
-                class="chrome-btn"
-                (click)="toggleOverflow($event)"
-                [attr.aria-expanded]="overflowOpen"
-                aria-label="More options"
-              >
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-                  <circle cx="5" cy="12" r="1.6" />
-                  <circle cx="12" cy="12" r="1.6" />
-                  <circle cx="19" cy="12" r="1.6" />
-                </svg>
-              </button>
-              <div class="overflow-menu" *ngIf="overflowOpen" (click)="$event.stopPropagation()">
-                <button
-                  type="button"
-                  class="overflow-item"
-                  *ngIf="!isOwnPost(post)"
-                  (click)="notInterested(post)"
-                >
-                  Not interested
-                </button>
-                <button
-                  type="button"
-                  class="overflow-item"
-                  *ngIf="!isOwnPost(post)"
-                  (click)="hideSpark(post)"
-                >
-                  Hide {{ copy.spark.toLowerCase() }}
-                </button>
-                <button
-                  type="button"
-                  class="overflow-item"
-                  *ngIf="!isOwnPost(post)"
-                  (click)="blockAuthor(post)"
-                >
-                  Block {{ displayName(post) }}
-                </button>
-                <button type="button" class="overflow-item danger" (click)="reportSpark(post)">
-                  Report
-                </button>
-              </div>
-            </div>
           </div>
         </header>
 
@@ -171,7 +117,116 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
 
               <div class="reel-gradient" aria-hidden="true"></div>
 
-              <!-- iOS sparkDock: frosted meta + Like / Chat / Keep / Send (Open hidden for global Sparks) -->
+              <!-- Instagram right rail: Like / Chat / Keep / Send / ⋯ -->
+              <div
+                class="spark-rail"
+                *ngIf="i === activeIndex"
+                (click)="$event.stopPropagation()"
+              >
+                <button
+                  type="button"
+                  class="rail-btn"
+                  [class.liked]="post.liked_by_me"
+                  [disabled]="likeBusy[post.id]"
+                  (click)="togglePostLike(post)"
+                  aria-label="Like"
+                >
+                  <svg class="rail-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      [attr.fill]="post.liked_by_me ? 'currentColor' : 'none'"
+                      stroke="currentColor"
+                      stroke-width="1.8"
+                      d="M12 21s-6.7-4.4-9.2-7.4C.9 11.4 1.5 7.6 4.6 6 6.6 5 9 5.6 10.5 7.4L12 9l1.5-1.6C15 5.6 17.4 5 19.4 6c3.1 1.6 3.7 5.4 1.8 7.6C18.7 16.6 12 21 12 21z"
+                    ></path>
+                  </svg>
+                  <span class="rail-count">{{ post.like_count ? compactCount(post.like_count) : '' }}</span>
+                </button>
+
+                <button
+                  type="button"
+                  class="rail-btn"
+                  [class.active]="commentOpenPostId === post.id"
+                  (click)="toggleComments(post)"
+                  aria-label="Chat"
+                >
+                  <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                    <path d="M4 5h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-5 4v-4H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"></path>
+                  </svg>
+                  <span class="rail-count">{{ post.comment_count ? compactCount(post.comment_count) : '' }}</span>
+                </button>
+
+                <button
+                  type="button"
+                  class="rail-btn"
+                  [class.kept]="isKept(post)"
+                  (click)="toggleKeep(post)"
+                  [attr.aria-label]="isKept(post) ? 'Kept' : 'Keep'"
+                >
+                  <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                    <path
+                      [attr.fill]="isKept(post) ? 'currentColor' : 'none'"
+                      d="M6 4h12a1 1 0 0 1 1 1v16l-7-4-7 4V5a1 1 0 0 1 1-1z"
+                    />
+                  </svg>
+                  <span class="rail-label">{{ isKept(post) ? 'Kept' : 'Keep' }}</span>
+                </button>
+
+                <button type="button" class="rail-btn" (click)="sharePost(post)" aria-label="Send">
+                  <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                    <path d="M7 12c0-4 2.5-7 8-7" stroke-linecap="round" />
+                    <path d="M12 2l4 3-4 3" stroke-linecap="round" stroke-linejoin="round" />
+                    <path d="M15 5c-6.5 0-10 3.2-10 9v5" stroke-linecap="round" />
+                  </svg>
+                  <span class="rail-label">Send</span>
+                </button>
+
+                <div class="overflow-wrap rail-more">
+                  <button
+                    type="button"
+                    class="rail-btn"
+                    (click)="toggleOverflow($event)"
+                    [attr.aria-expanded]="overflowOpen"
+                    aria-label="More options"
+                  >
+                    <svg class="rail-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <circle cx="12" cy="5" r="1.7" />
+                      <circle cx="12" cy="12" r="1.7" />
+                      <circle cx="12" cy="19" r="1.7" />
+                    </svg>
+                  </button>
+                  <div class="overflow-menu" *ngIf="overflowOpen" (click)="$event.stopPropagation()">
+                    <button
+                      type="button"
+                      class="overflow-item"
+                      *ngIf="!isOwnPost(post)"
+                      (click)="notInterested(post)"
+                    >
+                      Not interested
+                    </button>
+                    <button
+                      type="button"
+                      class="overflow-item"
+                      *ngIf="!isOwnPost(post)"
+                      (click)="hideSpark(post)"
+                    >
+                      Hide {{ copy.spark.toLowerCase() }}
+                    </button>
+                    <button
+                      type="button"
+                      class="overflow-item"
+                      *ngIf="!isOwnPost(post)"
+                      (click)="blockAuthor(post)"
+                    >
+                      Block {{ displayName(post) }}
+                    </button>
+                    <button type="button" class="overflow-item danger" (click)="reportSpark(post)">
+                      Report
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Bottom dock: author + caption + scrub (actions live on the right rail). -->
               <div class="reel-bottom">
                 <div class="spark-dock" (click)="$event.stopPropagation()">
                   <div class="reel-author-row">
@@ -221,7 +276,6 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
 
                   <p class="reel-caption" *ngIf="captionFor(post)">{{ captionFor(post) }}</p>
 
-                  <!-- iOS SparksTimelineBar — inside dock, above Like/Chat/Keep/Send -->
                   <div
                     class="dock-timeline"
                     *ngIf="i === activeIndex"
@@ -238,65 +292,6 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
                       (input)="onDockScrub($event)"
                       aria-label="Spark timeline"
                     />
-                  </div>
-
-                  <div class="reel-actions">
-                    <button
-                      type="button"
-                      class="action-chip"
-                      [class.liked]="post.liked_by_me"
-                      [disabled]="likeBusy[post.id]"
-                      (click)="togglePostLike(post)"
-                      aria-label="Like"
-                    >
-                      <svg class="chip-icon" viewBox="0 0 24 24" aria-hidden="true">
-                        <path
-                          [attr.fill]="post.liked_by_me ? 'currentColor' : 'none'"
-                          stroke="currentColor"
-                          stroke-width="1.8"
-                          d="M12 21s-6.7-4.4-9.2-7.4C.9 11.4 1.5 7.6 4.6 6 6.6 5 9 5.6 10.5 7.4L12 9l1.5-1.6C15 5.6 17.4 5 19.4 6c3.1 1.6 3.7 5.4 1.8 7.6C18.7 16.6 12 21 12 21z"
-                        ></path>
-                      </svg>
-                      <span>{{ post.like_count ? compactCount(post.like_count) : 'Like' }}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      class="action-chip"
-                      [class.active]="commentOpenPostId === post.id"
-                      (click)="toggleComments(post)"
-                      aria-label="Chat"
-                    >
-                      <svg class="chip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                        <path d="M4 5h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-5 4v-4H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"></path>
-                      </svg>
-                      <span>{{ post.comment_count ? compactCount(post.comment_count) : 'Chat' }}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      class="action-chip"
-                      [class.kept]="isKept(post)"
-                      (click)="toggleKeep(post)"
-                      [attr.aria-label]="isKept(post) ? 'Kept' : 'Keep'"
-                    >
-                      <svg class="chip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                        <path
-                          [attr.fill]="isKept(post) ? 'currentColor' : 'none'"
-                          d="M6 4h12a1 1 0 0 1 1 1v16l-7-4-7 4V5a1 1 0 0 1 1-1z"
-                        />
-                      </svg>
-                      <span>{{ isKept(post) ? 'Kept' : 'Keep' }}</span>
-                    </button>
-
-                    <button type="button" class="action-chip" (click)="sharePost(post)" aria-label="Send">
-                      <svg class="chip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                        <path d="M7 12c0-4 2.5-7 8-7" stroke-linecap="round" />
-                        <path d="M12 2l4 3-4 3" stroke-linecap="round" stroke-linejoin="round" />
-                        <path d="M15 5c-6.5 0-10 3.2-10 9v5" stroke-linecap="round" />
-                      </svg>
-                      <span>Send</span>
-                    </button>
                   </div>
                 </div>
               </div>
@@ -424,37 +419,14 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         left: 0;
         right: 0;
         z-index: 8;
-        display: grid;
-        grid-template-columns: 44px 1fr auto;
+        display: flex;
         align-items: center;
-        gap: 10px;
+        justify-content: center;
         padding: calc(env(safe-area-inset-top) + 8px) 14px 0;
         pointer-events: none;
       }
-      .chrome-right {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        pointer-events: none;
-      }
-      .chrome-btn {
-        pointer-events: auto;
-        width: 40px;
-        height: 40px;
-        border: 0;
-        border-radius: 999px;
-        background: rgba(20, 18, 16, 0.45);
-        /* iOS Theme.reelsAccent / matte on dark */
-        color: var(--m-reels-accent, #f6f3ef);
-        display: grid;
-        place-items: center;
-        cursor: pointer;
-        backdrop-filter: blur(10px);
-        -webkit-backdrop-filter: blur(10px);
-      }
       .chrome-wordmark {
         pointer-events: none;
-        justify-self: center;
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -589,6 +561,59 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         );
         pointer-events: none;
       }
+      /* Instagram-style vertical action rail on the right of the film. */
+      .spark-rail {
+        position: absolute;
+        right: 10px;
+        bottom: calc(118px + env(safe-area-inset-bottom));
+        z-index: 9;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+        pointer-events: auto;
+      }
+      .rail-btn {
+        width: 48px;
+        min-height: 48px;
+        border: 0;
+        padding: 0;
+        background: transparent;
+        color: #fff;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        cursor: pointer;
+        filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.55));
+      }
+      .rail-btn:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+      .rail-btn.liked {
+        color: var(--m-like, #ea000b);
+      }
+      .rail-btn.kept,
+      .rail-btn.active {
+        color: var(--m-reels-accent, #f6f3ef);
+      }
+      .rail-icon {
+        width: 28px;
+        height: 28px;
+      }
+      .rail-count,
+      .rail-label {
+        font-size: 12px;
+        font-weight: 650;
+        line-height: 1.1;
+        color: inherit;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+      }
+      .rail-more {
+        position: relative;
+      }
       .reel-bottom {
         position: absolute;
         left: 0;
@@ -598,7 +623,9 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         display: flex;
         align-items: flex-end;
         justify-content: center;
-        padding: 0 16px calc(14px + env(safe-area-inset-bottom));
+        /* Leave room for the Instagram right rail. */
+        padding: 0 64px 0 16px;
+        padding-bottom: calc(14px + env(safe-area-inset-bottom));
         pointer-events: none;
       }
       /* iOS sparkDock — frosted meta + chips over film */
@@ -866,8 +893,8 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
       }
       .overflow-menu {
         position: absolute;
-        top: calc(100% + 6px);
-        right: 0;
+        bottom: 0;
+        right: calc(100% + 10px);
         min-width: 180px;
         padding: 6px;
         border-radius: 14px;
@@ -1443,6 +1470,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       this.activeIndex = idx;
       this.sparkProgressPct = 0;
       this.sparkScrubbing = false;
+      this.overflowOpen = false;
       const post = this.videoPosts[idx];
       if (post) {
         this.mediaSession.claimSparks(post.id);
