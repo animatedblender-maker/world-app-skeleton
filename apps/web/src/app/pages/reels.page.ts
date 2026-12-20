@@ -1097,12 +1097,13 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
       }
 
       /*
-       * Desktop Sparks: large 9:16 stage on frosted blur overlay.
+       * Desktop Sparks: Instagram-class solid black theater.
+       * Frosted glass over reused Feed painted cream gutters — use opaque void.
        * Click outside the stage (and comments pane) returns to Feed.
        */
       @media (min-width: 900px) {
         :host {
-          background: transparent;
+          background: #000;
         }
         .reels-root {
           position: fixed;
@@ -1115,11 +1116,10 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
           padding: 12px 24px;
           box-sizing: border-box;
           cursor: pointer;
-          background:
-            radial-gradient(900px 640px at 50% 40%, rgba(44, 40, 37, 0.35), transparent 70%),
-            rgba(10, 9, 8, 0.52);
-          backdrop-filter: blur(36px) saturate(1.15);
-          -webkit-backdrop-filter: blur(36px) saturate(1.15);
+          /* Solid black — never let Feed paper/canvas show through. */
+          background: #000;
+          backdrop-filter: none;
+          -webkit-backdrop-filter: none;
         }
         .spark-stage {
           --_cap-w: var(--spark-stage-w, 620px);
@@ -1132,9 +1132,10 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
           border-radius: 22px;
           overflow: hidden;
           cursor: default;
+          background: #000;
           box-shadow:
-            0 0 0 1px rgba(255, 255, 255, 0.12),
-            0 32px 80px rgba(0, 0, 0, 0.55);
+            0 0 0 1px rgba(255, 255, 255, 0.08),
+            0 32px 80px rgba(0, 0, 0, 0.75);
           z-index: 1;
         }
         .reels-chrome {
@@ -1190,11 +1191,12 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
           max-height: none;
           height: 100%;
           border-radius: 18px;
-          border: 1px solid rgba(255, 255, 255, 0.12);
-          box-shadow: 0 28px 72px rgba(0, 0, 0, 0.5);
-          background: rgba(20, 18, 16, 0.92);
-          backdrop-filter: blur(18px);
-          -webkit-backdrop-filter: blur(18px);
+          border: 1px solid rgba(255, 255, 255, 0.1);
+          box-shadow: 0 28px 72px rgba(0, 0, 0, 0.65);
+          /* Opaque dark — no cream Feed bleed through frosted glass. */
+          background: #141210;
+          backdrop-filter: none;
+          -webkit-backdrop-filter: none;
         }
       }
       @media (min-width: 1280px) {

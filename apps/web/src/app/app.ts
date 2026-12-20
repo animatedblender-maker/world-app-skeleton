@@ -233,9 +233,9 @@ export class AppComponent {
       return;
     }
     if (isReels) {
+      // Instagram-class Sparks theater — solid black, never Feed paper gutters.
       root.classList.add('app-bg-globe');
-      const computed = getComputedStyle(root).getPropertyValue('--app-bg').trim();
-      setTheme(computed || '#05070b');
+      setTheme('#000000');
       return;
     }
     root.classList.add('app-bg-light');

@@ -393,14 +393,20 @@ body::before{
 /* Globe / reels: full-bleed, keep bottom tabs mobile-style on top of map when needed */
 html.app-bg-globe,
 html.app-bg-globe body {
-  background: var(--app-bg-dark) !important;
+  background: #000 !important;
 }
 html.app-bg-globe app-root {
   max-width: none !important;
   margin: 0 !important;
   padding-left: 0 !important;
   box-shadow: none !important;
-  background: transparent !important;
+  background: #000 !important;
+}
+/* Sparks theater: hide desktop side rail so cream chrome never peeks past the stage. */
+@media (min-width: 900px) {
+  html.app-bg-globe app-bottom-tabs {
+    display: none !important;
+  }
 }
 
 html.app-bg-light,
