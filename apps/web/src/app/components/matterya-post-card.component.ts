@@ -157,7 +157,15 @@ import { VideoPlayerComponent } from './video-player.component';
           ></app-video-player>
           <ng-template #posterFloor>
             <button type="button" class="poster-floor" (click)="onPosterTap()" aria-label="Play">
-              <img *ngIf="poster" class="poster-img" [src]="poster" alt="" loading="lazy" decoding="async" />
+              <img
+                *ngIf="poster"
+                class="poster-img"
+                [src]="poster"
+                alt=""
+                loading="lazy"
+                decoding="async"
+                (error)="onPosterImgError($event)"
+              />
               <span class="poster-play" aria-hidden="true">
                 <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor">
                   <path d="M8.2 5.6v12.8l10.2-6.4L8.2 5.6z" />
@@ -887,6 +895,7 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
       this.commentsExpanded = false;
       this.overflowOpen = false;
       this.frame0Poster = this.frame0.url(this.post.id);
+      // Always resolve Frame0 for videos — private R2 thumbs are rejected as posters.
       if (this.isVideo && !this.posterFromThumb()) {
         void this.resolveFrame0();
       }
@@ -1113,6 +1122,10 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
     // Reject JSON payloads / obvious video URLs used as thumbs.
     if (url.startsWith('{') || url.startsWith('[')) return null;
     if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(url)) return null;
+    // Private R2 account host returns 403 — browsers paint a broken-image glyph
+    // as <video poster> (top-left over the film) until the first decoded frame.
+    // Prefer Frame0 / public CDN thumbs only.
+    if (/r2\.cloudflarestorage\.com/i.test(url)) return null;
     return url;
   }
 
@@ -1180,9 +1193,23 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
     const fallbacks = ['assets/logo.png', '/logo.png', '/matterya-app-icon.png'];
     const cur = img.getAttribute('src') || '';
     const next = fallbacks.find((u) => u !== cur && !img.dataset['tried']?.includes(u));
-    if (!next) return;
+    if (!next) {
+      // Hide rather than leave a broken-image glyph over the film.
+      img.style.display = 'none';
+      return;
+    }
     img.dataset['tried'] = `${img.dataset['tried'] || ''}|${cur}`;
     img.src = next;
+  }
+
+  /** Drop broken poster thumbs (private R2 / expired) so the glyph never sits on film. */
+  onPosterImgError(ev: Event): void {
+    const img = ev.target as HTMLImageElement | null;
+    if (!img) return;
+    img.removeAttribute('src');
+    img.style.display = 'none';
+    this.frame0Poster = null;
+    void this.resolveFrame0();
   }
 
   onClipViewed(): void {

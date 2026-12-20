@@ -37,14 +37,30 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
         Matterya
       </button>
 
-      <button type="button" class="tab-btn" aria-label="Feed" [class.active]="active === 'feed'" (click)="goFeed()">
+      <button
+        type="button"
+        class="tab-btn"
+        aria-label="Feed"
+        [class.active]="active === 'feed'"
+        (pointerdown)="prefetchTab('feed')"
+        (mouseenter)="prefetchTab('feed')"
+        (click)="goFeed()"
+      >
         <svg class="tab-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
           <path d="M4 10.5L12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1v-9.5z" stroke-linejoin="round" />
         </svg>
         <span class="tab-label">Feed</span>
       </button>
 
-      <button type="button" class="tab-btn" aria-label="Masquerade" [class.active]="active === 'anonymous'" (click)="goAnonymous()">
+      <button
+        type="button"
+        class="tab-btn"
+        aria-label="Masquerade"
+        [class.active]="active === 'anonymous'"
+        (pointerdown)="prefetchTab('anonymous')"
+        (mouseenter)="prefetchTab('anonymous')"
+        (click)="goAnonymous()"
+      >
         <!-- iOS MatteryaMasqueradeLogoView — same domino mask geometry; size only differs. -->
         <svg class="tab-svg masquerade-mark" viewBox="0 0 100 100" aria-hidden="true">
           <path
@@ -92,7 +108,15 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
         <span class="tab-label">Create</span>
       </button>
 
-      <button type="button" class="tab-btn" aria-label="Hubs" [class.active]="active === 'hubs'" (click)="goHubs()">
+      <button
+        type="button"
+        class="tab-btn"
+        aria-label="Hubs"
+        [class.active]="active === 'hubs'"
+        (pointerdown)="prefetchTab('hubs')"
+        (mouseenter)="prefetchTab('hubs')"
+        (click)="goHubs()"
+      >
         <!-- Same TV + app-icon mark as the Matterya Hubs header / feed chip. -->
         <span class="hubs-tab-mark" aria-hidden="true">
           <svg class="tab-svg hubs-tv" viewBox="0 0 24 24" fill="none">
@@ -119,6 +143,8 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
         class="tab-btn"
         aria-label="Messages"
         [class.active]="active === 'messages'"
+        (pointerdown)="prefetchTab('messages')"
+        (mouseenter)="prefetchTab('messages')"
         (click)="goMessages()"
       >
         <svg class="tab-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
@@ -136,6 +162,8 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
         class="tab-btn profile-tab"
         aria-label="Profile"
         [class.active]="active === 'profile'"
+        (pointerdown)="prefetchTab('profile')"
+        (mouseenter)="prefetchTab('profile')"
         (click)="goProfile()"
       >
         <span class="profile-avatar" [class.selected]="active === 'profile'">
@@ -616,6 +644,7 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
   private unreadPollTimer: number | null = null;
   private unreadRefreshInFlight = false;
   private lastScrollTop = 0;
+  private prefetchedTabs = new Set<TabKey>();
   private scrollHandler = (event: Event) => this.handleScroll(event);
   private resizeHandler = () => this.repositionCreateMenu();
   private openCreateHandler = () => {
@@ -722,22 +751,46 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
 
   goAnonymous(): void {
     this.createMenuOpen = false;
-    void this.router.navigate(['/masquerade']);
+    this.prefetchTab('anonymous');
+    // Direct route — /masquerade is only a redirect hop.
+    void this.router.navigate(['/anonymous']);
   }
 
   goHubs(): void {
     this.createMenuOpen = false;
+    this.prefetchTab('hubs');
     void this.router.navigate(['/hubs']);
   }
 
   goMessages(): void {
     this.createMenuOpen = false;
+    this.prefetchTab('messages');
     void this.router.navigate(['/messages']);
   }
 
   goProfile(): void {
     this.createMenuOpen = false;
+    this.prefetchTab('profile');
     void this.router.navigate(['/me']);
+  }
+
+  /** Warm lazy tab chunks on pointerdown so first switch feels instant. */
+  prefetchTab(tab: TabKey): void {
+    if (this.prefetchedTabs.has(tab)) return;
+    this.prefetchedTabs.add(tab);
+    const load =
+      tab === 'feed'
+        ? import('../pages/feed.page')
+        : tab === 'hubs'
+          ? import('../pages/hubs.page')
+          : tab === 'anonymous'
+            ? import('../pages/anonymous.page')
+            : tab === 'messages'
+              ? import('../pages/messages.page')
+              : import('../pages/me.page');
+    void load.catch(() => {
+      this.prefetchedTabs.delete(tab);
+    });
   }
 
   toggleCreateMenu(event?: Event): void {

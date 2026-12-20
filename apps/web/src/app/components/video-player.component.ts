@@ -1054,7 +1054,12 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
 
   get currentPoster(): string | null {
     if (this.isAdMode) return null;
-    return this.poster || null;
+    const p = String(this.poster || '').trim();
+    if (!p) return null;
+    // Private R2 thumbs 403 → Chrome paints a broken-image icon on <video poster>.
+    if (/r2\.cloudflarestorage\.com/i.test(p)) return null;
+    if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(p)) return null;
+    return p;
   }
 
   get adsEnabled(): boolean {

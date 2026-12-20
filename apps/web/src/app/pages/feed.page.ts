@@ -1299,6 +1299,7 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
     });
   }
 
+  private observePaintRaf = 0;
   private paint(): void {
     // Angular 21 is zoneless here — async state must be pushed into the view.
     try {
@@ -1306,8 +1307,10 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
     } catch {
       // component may be destroyed mid-request
     }
-    // Observe new cards after DOM settles — never from AfterViewChecked (CD storm).
-    requestAnimationFrame(() => {
+    // Coalesce observer rebinds — every paint scheduling an rAF fought scroll.
+    if (this.observePaintRaf) return;
+    this.observePaintRaf = requestAnimationFrame(() => {
+      this.observePaintRaf = 0;
       this.ensureFocusObserver();
       this.ensureEndlessObserver();
     });
@@ -1997,8 +2000,9 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
       this.homeCountry = countryCode;
       this.paint();
 
-      // Fresh Home visits rotate MIND feed session. Keep Sparks Home pager cursor
-      // so top-up walks past page-1 instead of replaying the same Sparks head.
+      // Fresh Home visits rotate MIND feed + Sparks Home sessions so delivery
+      // ledger / ANN pocket is not stuck on the same first page forever.
+      // Keep Sparks pager cursor so top-up still walks past already-seen pages.
       if (!this.returningFromSparks && !this.pendingRestoreFocusId) {
         this.feedCursor = null;
         this.feedSurface = null;
@@ -2007,7 +2011,7 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
         this.usingThinFeed = false;
         this.feedSession = newIdempotencyKey();
         this.hubsRailSession = null;
-        if (!this.sparksRailSession) this.sparksRailSession = newIdempotencyKey();
+        this.sparksRailSession = newIdempotencyKey();
       } else if (!hadCachedPaint) {
         this.feedCursor = null;
         this.feedSurface = null;
@@ -2132,21 +2136,18 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
       // Demote last session head on every spine path (soft + full) so opens rotate.
       feed = this.demoteRecentHead(feed);
 
-      // Never yank a playing video for a quiet background refresh. Full replace only
-      // on cold open or explicit hard refresh (brand tap / Try again).
-      const allowFullReplace =
-        this.hardRefreshRequested || (!hadCachedPaint && !this.focusPostId);
+      // Soft-merge was pinning the same cached head forever → "still same content".
+      // Soft-merge ONLY when returning from Sparks / restoring scroll place.
+      // Every other Home refresh fully replaces with demoted+woven spine.
+      const restoringPlace =
+        this.returningFromSparks || !!this.pendingRestoreFocusId;
+      const doSoftMerge = restoringPlace && hadCachedPaint && !this.hardRefreshRequested;
       this.hardRefreshRequested = false;
-      if (feed.length && hadCachedPaint && !allowFullReplace) {
-        // Keep the live pin (focused card / return-from-Sparks place); merge below.
-        if (this.returningFromSparks || this.pendingRestoreFocusId) {
-          const pin = Math.min(this.posts.length, Math.max(8, this.posts.length));
-          const focus = this.focusPostId;
-          this.posts = this.contentCache.softMergePreservingHead(this.posts, feed, pin);
-          if (focus && this.posts.some((p) => p.id === focus)) this.focusPostId = focus;
-        } else {
-          this.mergeTopUpUnderWatchPin(feed);
-        }
+      if (feed.length && doSoftMerge) {
+        const pin = Math.min(this.posts.length, Math.max(8, this.posts.length));
+        const focus = this.focusPostId;
+        this.posts = this.contentCache.softMergePreservingHead(this.posts, feed, pin);
+        if (focus && this.posts.some((p) => p.id === focus)) this.focusPostId = focus;
       } else if (feed.length) {
         this.posts = this.weaveHomeMix(feed);
         this.focusPostId = null;

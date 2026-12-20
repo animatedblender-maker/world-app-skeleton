@@ -1918,7 +1918,10 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     const frame0 = this.frame0.url(post.id);
     if (frame0) return frame0;
     const thumb = resolveMediaUrl(post.thumb_url || '');
-    return thumb || null;
+    // Private R2 account host 403s → broken-image glyph over the film.
+    if (!thumb || /r2\.cloudflarestorage\.com/i.test(thumb)) return null;
+    if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(thumb)) return null;
+    return thumb;
   }
 
   openAuthorProfile(

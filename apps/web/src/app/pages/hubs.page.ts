@@ -1035,11 +1035,21 @@ export class HubsPageComponent implements OnInit, OnDestroy {
   }
 
   private async refresh(): Promise<void> {
-    this.loading = true;
     this.error = '';
     this.continueVisibleCount = this.continuePageSize;
     this.homeCountry = this.location.getCachedLocation()?.countryCode?.trim().toUpperCase() || null;
-    this.paint();
+
+    // Instant paint from warm catalog (Feed hub top-up / prior visit) — no blank tab.
+    if (this.catalog.currentCatalog.length) {
+      this.allVideos = this.catalog.currentCatalog;
+      this.channels = this.catalog.currentChannels;
+      this.rebuildRails();
+      this.loading = false;
+      this.paint();
+    } else {
+      this.loading = true;
+      this.paint();
+    }
 
     try {
       const user = await this.auth.getUser().catch(() => null);
@@ -1055,7 +1065,7 @@ export class HubsPageComponent implements OnInit, OnDestroy {
         }
       }
 
-      // Warm cache first (iOS). Force-refresh when empty or MIND session is stale (~30m).
+      // Soft-refresh in background when cache already painted; force when empty/stale.
       const force =
         this.catalog.currentCatalog.length === 0 || this.catalog.shouldRotateSession();
       this.allVideos = await this.catalog.loadCatalog({
@@ -1069,9 +1079,11 @@ export class HubsPageComponent implements OnInit, OnDestroy {
       void this.warmMindShelves();
     } catch (e: any) {
       this.error = e?.message || MatteryaCopy.hubsLoadError;
-      this.allVideos = [];
-      this.channels = [];
-      this.clearRails();
+      if (!this.allVideos.length) {
+        this.allVideos = [];
+        this.channels = [];
+        this.clearRails();
+      }
     } finally {
       this.loading = false;
       this.paint();
@@ -1359,6 +1371,7 @@ export class HubsPageComponent implements OnInit, OnDestroy {
     }
     this.catalog.rememberPost(post);
     this.playback.start(post, true);
+    void import('./hubs-watch.page').catch(() => undefined);
     void this.router.navigate(['/hubs', 'watch', post.id], {
       state: { post, seedPost: post },
     });
@@ -1367,6 +1380,7 @@ export class HubsPageComponent implements OnInit, OnDestroy {
   openSpark(post: CountryPost | null | undefined): void {
     if (!post) return;
     const country = post.country_code || this.homeCountry || 'US';
+    void import('./reels.page').catch(() => undefined);
     void this.router.navigate(['/sparks', country], {
       queryParams: { post: post.id },
       state: { seedPosts: [post, ...this.playReels] },
