@@ -514,16 +514,25 @@ final class PostsService {
 
         var catalog = await loadSparksDiscoveryCatalog(forceRefresh: true, deep: true)
         var seen = Set(catalog.map(\.id))
-        let watchedExclude = SparkDiscoveryEngine.viewedIDList(limit: 800)
 
-        // Newest R2 head via thin /v1/sparks (feed_at) — uploads stay on top pre-KNN.
-        let surfaceFresh = await SurfacePageClient.fetchSparksPages(
+        // Newest R2 head via thin /v1/sparks (feed_at) — walk deep; filter viewed on device.
+        // Do not pass the viewed ledger as exclude (tiny-pool regression).
+        var surfaceFresh = await SurfacePageClient.fetchSparksPages(
             want: 120,
             startingCursor: nil,
-            maxPages: 4,
+            maxPages: 8,
             excluding: seen,
             skipViewed: true
         )
+        if surfaceFresh.items.count < 40 {
+            surfaceFresh = await SurfacePageClient.fetchSparksPages(
+                want: 120,
+                startingCursor: nil,
+                maxPages: 6,
+                excluding: seen,
+                skipViewed: false
+            )
+        }
         for post in surfaceFresh.items where seen.insert(post.id).inserted {
             guard ReelsRankingEngine.isSparkEligible(post) else { continue }
             catalog.insert(post, at: 0)
@@ -531,14 +540,12 @@ final class PostsService {
 
         // A few random DB windows (not 14 — that stormed the API when DB was slow).
         for _ in 0..<4 {
-            var exclude = Array(seen.prefix(300))
-            exclude.append(contentsOf: watchedExclude)
+            let exclude = Array(seen.prefix(48))
             let sample = await fetchDiscoverSparks(limit: 60, excluding: exclude)
             if sample.isEmpty { break }
             var added = 0
             for post in sample where seen.insert(post.id).inserted {
                 guard ReelsRankingEngine.isSparkEligible(post) else { continue }
-                if SparkDiscoveryEngine.isViewed(post) { continue }
                 catalog.append(post)
                 added += 1
             }
@@ -598,13 +605,12 @@ final class PostsService {
         }
         """
         var variables: [String: Any] = ["limit": min(max(limit, 1), 120)]
-        // Always merge local watched history into exclude (API hard rule: suggest unviewed).
+        // Caller excludes only — never inject viewed ledger (tiny recycle pool).
         var exclude = excluding
-        exclude.append(contentsOf: SparkDiscoveryEngine.viewedIDList(limit: 600))
         var seenEx = Set<String>()
         exclude = exclude.filter { seenEx.insert($0).inserted }
         if !exclude.isEmpty {
-            variables["exclude_ids"] = Array(exclude.prefix(800))
+            variables["exclude_ids"] = Array(exclude.prefix(48))
         }
         do {
             let result: Response = try await gql.authenticatedRequest(
@@ -737,7 +743,9 @@ final class PostsService {
         if !RemoteConfigClient.bool("seed_catalog_public", default: true) {
             return []
         }
-        var seen = excluding.union(Set(SparkDiscoveryEngine.viewedIDList(limit: 800)))
+        // In-feed IDs only — do not poison `seen` with the full viewed ledger
+        // (that blocked hub top-up into the same tiny pool).
+        var seen = excluding
         var out: [CountryPost] = []
 
         func absorb(_ ranked: [CountryPost], allowViewed: Bool) {
@@ -783,13 +791,15 @@ final class PostsService {
         }
 
         var out: [CountryPost] = []
-        var seen = excluding.union(Set(SparkDiscoveryEngine.viewedIDList(limit: 400)))
+        // In-feed IDs only — never union the full viewed ledger into the server exclude
+        // (that collapsed Home/Sparks to the same tiny recycle pool as web).
+        var seen = excluding
 
         // Walk more surface pages so Home stays ahead of a fast scroll (~300k R2).
         let surface = await SurfacePageClient.fetchSparksPages(
             want: max(limit, 24),
             startingCursor: homeSparksSurfaceCursor,
-            maxPages: 4,
+            maxPages: 6,
             excluding: seen,
             skipViewed: true
         )
@@ -810,6 +820,27 @@ final class PostsService {
             guard post.playableVideoURL != nil || post.hasVideo || !(post.mediaURL ?? "").isEmpty else { continue }
             out.append(post)
             if out.count >= limit { return out }
+        }
+
+        // Viewed history ate the unviewed window — walk again without skipViewed so
+        // Home still gets the big Sparks library (same fix as web allowViewedFallback).
+        if out.count < max(limit / 2, 8) {
+            let fallback = await SurfacePageClient.fetchSparksPages(
+                want: max(limit, 24),
+                startingCursor: homeSparksSurfaceCursor,
+                maxPages: 4,
+                excluding: excluding,
+                skipViewed: false
+            )
+            if let next = fallback.nextCursor {
+                homeSparksSurfaceCursor = next
+            }
+            for post in fallback.items {
+                guard seen.insert(post.id).inserted else { continue }
+                guard post.playableVideoURL != nil || post.hasVideo || !(post.mediaURL ?? "").isEmpty else { continue }
+                out.append(post)
+                if out.count >= limit { return out }
+            }
         }
 
         // Cold open / splash: surface page is enough — GraphQL discover stampeded -1001.

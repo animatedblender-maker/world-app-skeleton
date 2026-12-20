@@ -33,12 +33,11 @@ enum SurfacePageClient {
         if let session, !session.isEmpty {
             q["session"] = session
         }
-        // Watched + in-pager IDs — delivery ledger alone is serve-once, not watch-once.
-        var exclude = excludeIds
-        // Small exclude — fat 50+ UUID query strings timed out on cell (-1001) while
-        // film under the finger starved. Client still filters viewed locally.
-        exclude.append(contentsOf: SparkDiscoveryEngine.viewedIDList(limit: 48))
-        if let compact = compactExcludeQuery(exclude, maxIds: 32, maxChars: 900), !compact.isEmpty {
+        // NEVER append the viewed ledger here. That was the web photo-pile / tiny-pool
+        // bug: excluding dozens of watched UUIDs collapsed `/v1/feed` to leftovers.
+        // Delivery ledger (session) already avoids re-serve; client demotes viewed locally.
+        if let compact = compactExcludeQuery(excludeIds, maxIds: 32, maxChars: 900),
+           !compact.isEmpty {
             q["exclude"] = compact
         }
         return await get(
@@ -131,14 +130,15 @@ enum SurfacePageClient {
         var pages = 0
         var reviewThin = false
         let pageSize = min(max(want, 24), 48)
-        // Small server exclude — client still filters viewed locally after each page.
-        var serverExclude = Array(excluding.prefix(48))
-        if skipViewed {
-            serverExclude.append(contentsOf: SparkDiscoveryEngine.viewedIDList(limit: 64))
-        }
+        // In-pager IDs only on the wire. Do NOT send the viewed ledger — that starved
+        // Sparks into a tiny recycle loop (same web limited-pool failure). Walk the
+        // cursor through the library and filter viewed on device.
+        var serverExclude = Array(excluding.prefix(32))
         var seenEx = Set<String>()
         serverExclude = serverExclude.filter { seenEx.insert($0).inserted }
-        while out.count < want, pages < maxPages {
+        // Walk deeper when skipping viewed so we still fill from the big library.
+        let pageBudget = skipViewed ? max(maxPages, 8) : maxPages
+        while out.count < want, pages < pageBudget {
             pages += 1
             guard let page = await fetchSparks(
                 limit: pageSize,

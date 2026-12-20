@@ -8,6 +8,27 @@ private enum ReelsHaptics {
     }
 }
 
+/// Sparks AV warm — BunnyFilmEngine only when flag on (hard cut from SparkWarmPool).
+@MainActor
+private func sparksPrepareAV(
+    posts: [CountryPost],
+    around tip: Int,
+    policy: SparkWarmPool.PreparePolicy = .settled
+) {
+    guard posts.indices.contains(tip) else { return }
+    if BunnyFilmBudget.engineEnabled {
+        let refs: [BunnyFilmEngine.PostRef] = posts.compactMap { p in
+            guard let u = p.playableVideoURL ?? MediaURLResolver.videoURL(for: p) else { return nil }
+            return .init(postID: p.id, url: u)
+        }
+        guard !refs.isEmpty else { return }
+        let tipRef = refs.firstIndex(where: { $0.postID == posts[tip].id }) ?? 0
+        BunnyFilmEngine.shared.prepare(posts: refs, tipIndex: tipRef, surface: .sparks)
+        return
+    }
+    SparkWarmPool.shared.preparePlayerWindow(posts: posts, around: tip, policy: policy)
+}
+
 /// Vertical Sparks feed — **UIKit paging** (TikTok / IG style), not SwiftUI ScrollView.
 struct ReelsVerticalFeed: View {
     @Environment(AppState.self) private var appState
@@ -84,7 +105,7 @@ struct ReelsVerticalFeed: View {
                 recordView(at: idx)
             }
             // Always refill ahead — mid-fling deep-warms next clips so enter is frame 0.
-            SparkWarmPool.shared.preparePlayerWindow(
+            sparksPrepareAV(
                 posts: posts,
                 around: idx,
                 policy: ScrollBudget.isFlinging ? .flingProtect : .settled
@@ -231,24 +252,41 @@ private struct SparksTimelineBar: View {
                 .contentShape(Rectangle())
                 // High-priority so horizontal scrub wins over page dismiss / vertical paging.
                 .highPriorityGesture(
-                    DragGesture(minimumDistance: 8, coordinateSpace: .local)
+                    DragGesture(minimumDistance: 2, coordinateSpace: .local)
                         .onChanged { value in
                             let w = max(geo.size.width, 1)
                             let dx = abs(value.translation.width)
                             let dy = abs(value.translation.height)
                             if !isScrubbing {
                                 // Strictly horizontal only — never compete with Sparks paging.
-                                if dy > 10, dy >= dx { return }
-                                if dx < 8 { return }
+                                if dy > 12, dy >= dx * 1.15 { return }
+                                if dx < 3, dy > 6 { return }
                             }
-                            isScrubbing = true
-                            dragFraction = min(1, max(0, value.location.x / w))
+                            if !isScrubbing {
+                                isScrubbing = true
+                                NotificationCenter.default.post(
+                                    name: .sparksTimelineScrubbing,
+                                    object: nil,
+                                    userInfo: ["active": true]
+                                )
+                            }
+                            let f = min(1, max(0, value.location.x / w))
+                            dragFraction = f
+                            // Live seek while dragging (BunnyFilmPlayer consumes seekToSeconds).
+                            if durationSeconds > 0.35 {
+                                onSeek(f * durationSeconds)
+                            }
                         }
                         .onEnded { value in
                             defer {
                                 withAnimation(.easeOut(duration: 0.15)) {
                                     isScrubbing = false
                                 }
+                                NotificationCenter.default.post(
+                                    name: .sparksTimelineScrubbing,
+                                    object: nil,
+                                    userInfo: ["active": false]
+                                )
                             }
                             guard isScrubbing else { return }
                             let w = max(geo.size.width, 1)
@@ -330,7 +368,7 @@ struct ReelsPagerCard: View {
     /// Locked after first real size so gravity does not thrash mid-play.
     @State private var gravityLocked = false
     /// Optimistic gravity before `onVideoSize`. Default **fit** so landscape ShortForm never
-    /// mounts zoom-cropped (clips the bottom dock). `onAppear` / size callback may switch to fill
+    /// mounts zoom-cropped (clips the bottom dock). Size callback may switch to fill
     /// for true vertical TikTok packs.
     @State private var useFill: Bool = false
     /// Feed→Sparks continue: sticky for this focus so clearing pool flags doesn't flip
@@ -379,16 +417,8 @@ struct ReelsPagerCard: View {
         }
     }
 
-    /// Prefer fit until measured when the pack is likely landscape (ShortForm / wide DAR).
-    private var prefersFillUntilMeasured: Bool {
-        let blobs = [post.mediaURL, post.thumbURL, post.primaryMediaURL, post.linkURL]
-            .compactMap { $0?.lowercased() }
-            .joined(separator: " ")
-        // YouTube ShortForm on R2 is frequently 16:9 / 4:3 — never optimistic-fill those.
-        if blobs.contains("shortform/") { return false }
-        if blobs.contains("/longform/") { return false }
-        return true
-    }
+    /// Optimistic before measure: fit (no crop). Portrait packs flip to fill in `noteVideoSize`.
+    private var prefersFillUntilMeasured: Bool { false }
 
     private var isFeedHandoffContinue: Bool {
         // Sticky / exact-id continue only — never blanket hasContinuingParked (old-spark flash).
@@ -493,7 +523,6 @@ struct ReelsPagerCard: View {
         guard size.width > 2, size.height > 2 else { return }
         if gravityLocked { return }
         videoNaturalSize = size
-        // Always re-evaluate from real pixels — never keep an optimistic zoom.
         useFill = SparksStageLayout.shouldFillWithoutCrop(
             videoSize: size,
             stageSize: SparksStageLayout.physicalScreenSize
@@ -544,6 +573,7 @@ struct ReelsPagerCard: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
+        .background(Color.black)
         .animation(MatteryaMotion.like, value: showLikeBurst)
         .onChange(of: isActive) { _, active in
             if !active {
@@ -567,10 +597,7 @@ struct ReelsPagerCard: View {
                 }
                 seekToSeconds = nil
                 isScrubbingTimeline = false
-                if let url = sparkPlayURL, !feedHandoffSticky {
-                    // Deep preroll — active page must be first-frame-ready, not light-buffer.
-                    SparkWarmPool.shared.warmSingle(postID: post.id, url: url, deep: true)
-                }
+                // Film warm is SparksPageCell + BunnyFilmEngine only (hard cut).
             }
         }
         .onAppear {
@@ -579,10 +606,7 @@ struct ReelsPagerCard: View {
             if !gravityLocked {
                 useFill = prefersFillUntilMeasured
             }
-            // Adjacent pages deep-warm too — first frame ready before they become active.
-            if let url = sparkPlayURL, !feedHandoffSticky {
-                SparkWarmPool.shared.warmSingle(postID: post.id, url: url, deep: true)
-            }
+            // Film warm is SparksPageCell + BunnyFilmEngine only (hard cut).
         }
         .onChange(of: post.id) { _, _ in
             feedHandoffSticky = false
@@ -596,9 +620,7 @@ struct ReelsPagerCard: View {
             isPaused = false
             hidePauseGlyph(animated: false)
             resetGravityForCurrentPost()
-            if let url = sparkPlayURL, !feedHandoffSticky {
-                SparkWarmPool.shared.warmSingle(postID: post.id, url: url, deep: true)
-            }
+            // Film warm is SparksPageCell + BunnyFilmEngine only (hard cut).
         }
         .onDisappear {
             pendingSingleTap?.cancel()
@@ -667,34 +689,27 @@ struct ReelsPagerCard: View {
                             allowsContinuingHandoffClaim: isFeedHandoffContinue || continueFromFeed
                         )
                     } else {
-                        // Ads are standalone Sparks cards — never overlay pre-roll on organic clips.
-                        VideoPlayerView(
+                        // Sole Sparks film path — BunnyFilmEngine + BunnyFilmPlayer.
+                        BunnyFilmPlayer(
                             url: url,
-                            // No poster cover — warm claim paints film immediately (no blank screen).
-                            posterURL: nil,
-                            placement: nil,
-                            countryCode: post.countryCode,
-                            contentCountryCode: post.countryCode,
                             postID: post.id,
-                            adsEnabled: false,
+                            posterURL: nil,
                             isActive: isActive,
+                            isMuted: false,
                             loops: true,
-                            muted: false,
-                            showsControls: false,
-                            startTime: resumeStartTime > 0 ? resumeStartTime : nil,
                             fillsFrame: useFill,
-                            preloadsWhenInactive: true,
-                            onViewed: { Task { await PostsService.shared.recordView(post) } },
+                            startTime: resumeStartTime > 0.25 ? resumeStartTime : nil,
+                            onFramesReady: {
+                                noteSparkFirstPaint()
+                                Task { await PostsService.shared.recordView(post) }
+                            },
                             onProgress: { current, duration in
                                 applyTimelineProgress(current: current, duration: duration)
                             },
-                            onFramesReady: { noteSparkFirstPaint() },
                             onVideoSize: { noteVideoSize($0) },
-                            seekToSeconds: seekToSeconds,
-                            onSeekConsumed: { seekToSeconds = nil },
-                            restartFromBeginningToken: restartFromBeginningToken,
                             isPausedByUser: isPaused,
-                            allowsContinuingHandoffClaim: isFeedHandoffContinue || continueFromFeed
+                            seekToSeconds: seekToSeconds,
+                            onSeekConsumed: { seekToSeconds = nil }
                         )
                     }
                 }
@@ -705,18 +720,9 @@ struct ReelsPagerCard: View {
                 .animation(nil, value: useFill)
                 .allowsHitTesting(false)
             } else {
-                VStack(spacing: 10) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 36, weight: .light))
-                        .foregroundStyle(Theme.paper.opacity(0.45))
-                    Text("Spark unavailable")
-                        .font(.system(.subheadline, design: .serif))
-                        .foregroundStyle(Theme.paper.opacity(0.55))
-                    Text("Swipe for the next one")
-                        .font(.caption)
-                        .foregroundStyle(Theme.paper.opacity(0.4))
-                }
-                .allowsHitTesting(false)
+                // Spec black-frame = 0: never cream/paper void while URL resolves.
+                Color.black
+                    .allowsHitTesting(false)
             }
             }
 
@@ -1689,11 +1695,12 @@ struct ReelsScrollViewer: View {
                 // Cold open: treat mount as swipe start so first card still records.
                 PerformanceTelemetry.mark("reel_swipe_start")
             }
-            // Claim/first paint own this turn. Neighbor landing + comments + catalog
-            // yield one runloop so the open card attaches the warm buffer first.
+            // Claim/first paint own this turn. Tip landing only — catalog/network
+            // storms used to mutate the pager while the first swipe was in flight
+            // (scroll frozen for seconds). Defer bulk until after first settle.
             Task(priority: .userInitiated) { @MainActor in
                 await Task.yield()
-                SparkWarmPool.shared.preparePlayerWindow(
+                sparksPrepareAV(
                     posts: posts,
                     around: activeIndex,
                     policy: .landing
@@ -1701,20 +1708,30 @@ struct ReelsScrollViewer: View {
                 if posts.indices.contains(activeIndex) {
                     CommentsWarmCache.shared.warm(posts[activeIndex].id)
                 }
+                // Memory-only neighbor fill — never awaits network.
                 seedFromWarmCatalogIfNeeded()
+                sparksPrepareAV(
+                    posts: posts,
+                    around: activeIndex,
+                    policy: .landing
+                )
+                // Let the first swipe(s) run at 0ms cost; then top up after settle.
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                await waitForSparksScrollSettle()
                 await ensureBulkQueueAhead(target: max(12, SparksQueueBudget.minQueueAhead))
                 await expandFeed()
+                await waitForSparksScrollSettle()
                 await ensureBulkQueueAhead(target: SparksQueueBudget.minQueueAhead)
-                // Queue grew — refill window once (coalesce skips redundant same-index storms).
-                SparkWarmPool.shared.preparePlayerWindow(
+                sparksPrepareAV(
                     posts: posts,
                     around: activeIndex,
                     policy: .settled
                 )
                 if posts.count < SparksQueueBudget.minQueueAhead {
+                    await waitForSparksScrollSettle()
                     await loadMoreReels()
                     await ensureBulkQueueAhead(target: SparksQueueBudget.minQueueAhead)
-                    SparkWarmPool.shared.preparePlayerWindow(
+                    sparksPrepareAV(
                         posts: posts,
                         around: activeIndex,
                         policy: .settled
@@ -1749,7 +1766,7 @@ struct ReelsScrollViewer: View {
             loadMoreQueued = true
             return
         }
-        topUpAheadLocally(want: SparksQueueBudget.minQueueAhead, allowRecycle: true)
+        topUpAheadLocally(want: SparksQueueBudget.minQueueAhead, allowRecycle: false)
         if isExpandingFeed {
             loadMoreQueued = true
             return
@@ -1803,7 +1820,7 @@ struct ReelsScrollViewer: View {
             posts = next
             activeIndex = newIndex
         }
-        SparkWarmPool.shared.preparePlayerWindow(posts: next, around: newIndex)
+        sparksPrepareAV(posts: next, around: newIndex)
         Task { await ensureBulkQueueAhead() }
     }
 
@@ -1812,10 +1829,10 @@ struct ReelsScrollViewer: View {
     private func ensureBulkQueueAhead(target: Int = SparksQueueBudget.minQueueAhead) async {
         await waitForSparksScrollSettle()
         // Memory fill after settle so swipe never hits a wall while API is slow.
-        topUpAheadLocally(want: target, allowRecycle: true)
+        // Never recycle in the ahead path — that re-queued the same few clips.
+        topUpAheadLocally(want: target, allowRecycle: false)
         var remaining = max(0, posts.count - activeIndex - 1)
         if remaining >= target {
-            // Refresh from network in the background; do not block the pager.
             if !isExpandingFeed {
                 Task { await loadMoreReels() }
             }
@@ -1823,7 +1840,7 @@ struct ReelsScrollViewer: View {
         }
 
         var guardPasses = 0
-        while guardPasses < 3 {
+        while guardPasses < 4 {
             guardPasses += 1
             await waitForSparksScrollSettle()
             remaining = max(0, posts.count - activeIndex - 1)
@@ -1832,17 +1849,16 @@ struct ReelsScrollViewer: View {
             await loadMoreReels()
             let afterRemaining = max(0, posts.count - activeIndex - 1)
             if afterRemaining > remaining || posts.count > before {
-                SparkWarmPool.shared.preparePlayerWindow(posts: posts, around: activeIndex)
+                sparksPrepareAV(posts: posts, around: activeIndex)
                 continue
             }
-            // Network dry/timed out — force local recycle again and stop waiting.
-            await waitForSparksScrollSettle()
-            topUpAheadLocally(want: target, allowRecycle: true)
-            if max(0, posts.count - activeIndex - 1) <= remaining {
-                rotateQueueForEndless()
+            // Keep trying network; only recycle after loadMore exhausted the cursor.
+            if feedCursor == nil, recyclePass > 0 {
+                await waitForSparksScrollSettle()
+                topUpAheadLocally(want: target, allowRecycle: true)
+                sparksPrepareAV(posts: posts, around: activeIndex)
+                return
             }
-            SparkWarmPool.shared.preparePlayerWindow(posts: posts, around: activeIndex)
-            return
         }
     }
 
@@ -1908,7 +1924,7 @@ struct ReelsScrollViewer: View {
             ahead = max(0, posts.count - activeIndex - 1)
         }
         if ahead > aheadBefore {
-            SparkWarmPool.shared.preparePlayerWindow(posts: posts, around: activeIndex)
+            sparksPrepareAV(posts: posts, around: activeIndex)
         }
         return ahead
     }
@@ -1985,7 +2001,7 @@ struct ReelsScrollViewer: View {
         }
 
         hasMorePages = posts.count > 12 || !fresh.isEmpty
-        SparkWarmPool.shared.preparePlayerWindow(posts: posts, around: activeIndex)
+        sparksPrepareAV(posts: posts, around: activeIndex)
         #if DEBUG
         let unviewedAhead = posts.dropFirst(activeIndex + 1)
             .filter { !SparkDiscoveryEngine.isViewed($0) }.count
@@ -2074,17 +2090,17 @@ struct ReelsScrollViewer: View {
         // Settle first — queue mutations during fling hitch the UICollectionView pager.
         await waitForSparksScrollSettle()
 
-        // Local fill FIRST — never leave the pager empty while API times out (~12s+).
-        let ahead = topUpAheadLocally(want: SparksQueueBudget.minQueueAhead, allowRecycle: true)
-        let existingIDs = Set(posts.map(\.id))
-        let tail = Array(posts.suffix(8))
+        // Local unviewed fill only — never recycle here (that re-queued the same clips).
+        let ahead = topUpAheadLocally(want: SparksQueueBudget.minQueueAhead, allowRecycle: false)
+        var existingIDs = Set(posts.map(\.id))
         let bulk = SparksQueueBudget.bulkBatchSize
 
-        // One short surface page only on scroll — multi-page walks stacked timeouts to ~1 min.
-        let surface = await SurfacePageClient.fetchSparksPages(
-            want: min(bulk, 28),
+        // Walk the /v1/sparks cursor deep before any recycle. A single filtered page
+        // used to fall through to rotateQueueForEndless → same videos after ~5 swipes.
+        var surface = await SurfacePageClient.fetchSparksPages(
+            want: min(bulk, 36),
             startingCursor: feedCursor,
-            maxPages: 1,
+            maxPages: 6,
             excluding: existingIDs,
             skipViewed: true
         )
@@ -2094,19 +2110,63 @@ struct ReelsScrollViewer: View {
             feedCursor = nil
             return
         }
+        var walks = 0
+        while surface.items.isEmpty, walks < 10 {
+            walks += 1
+            if let next = surface.nextCursor {
+                feedCursor = next
+            } else if walks == 1 {
+                // Unviewed filter ate the window — keep walking without skipViewed.
+                surface = await SurfacePageClient.fetchSparksPages(
+                    want: min(bulk, 36),
+                    startingCursor: feedCursor,
+                    maxPages: 6,
+                    excluding: existingIDs,
+                    skipViewed: false
+                )
+                if surface.reviewThin {
+                    ReviewThinCatalog.noteServerReviewThin()
+                    hasMorePages = false
+                    feedCursor = nil
+                    return
+                }
+                if !surface.items.isEmpty { break }
+                if surface.nextCursor == nil { break }
+                continue
+            } else {
+                break
+            }
+            surface = await SurfacePageClient.fetchSparksPages(
+                want: min(bulk, 36),
+                startingCursor: feedCursor,
+                maxPages: 4,
+                excluding: existingIDs,
+                skipViewed: walks <= 4
+            )
+            if surface.reviewThin {
+                ReviewThinCatalog.noteServerReviewThin()
+                hasMorePages = false
+                feedCursor = nil
+                return
+            }
+            if !surface.items.isEmpty { break }
+        }
         if !surface.items.isEmpty {
             applyExpandedFeed(ReelsRankingEngine.sessionFreshOrder(surface.items))
             feedCursor = surface.nextCursor ?? feedCursor
-            hasMorePages = surface.nextCursor != nil || !surface.items.isEmpty
-            SparkWarmPool.shared.preparePlayerWindow(posts: posts, around: activeIndex)
+            hasMorePages = surface.nextCursor != nil || true
+            sparksPrepareAV(posts: posts, around: activeIndex)
             return
         }
         if let next = surface.nextCursor {
             feedCursor = next
             hasMorePages = true
+            // Cursor still alive — do not recycle; next scroll continues the walk.
+            return
         }
 
-        // Memory catalog only (no await) — already warmed by earlier sparks pages.
+        // Memory catalog unviewed only.
+        existingIDs = Set(posts.map(\.id))
         let catalog = PostsService.shared.sparksCatalogSnapshot()
         let remaining = SparkDiscoveryEngine.rankForDiscovery(
             catalog.filter {
@@ -2118,11 +2178,27 @@ struct ReelsScrollViewer: View {
         if !remaining.isEmpty {
             applyExpandedFeed(Array(remaining.prefix(bulk)))
             hasMorePages = true
-            SparkWarmPool.shared.preparePlayerWindow(posts: posts, around: activeIndex)
+            sparksPrepareAV(posts: posts, around: activeIndex)
             return
         }
 
-        // Soft-recycle / rotate — keep endless without waiting on discover GraphQL.
+        let discovered = await PostsService.shared.fetchDiscoverSparks(
+            limit: min(80, bulk + 20),
+            excluding: Array(existingIDs.prefix(48))
+        )
+        let discoveredFresh = SparkDiscoveryEngine.rankForDiscovery(discovered, excluding: existingIDs)
+            .filter { !SparkDiscoveryEngine.isViewed($0) }
+        if !discoveredFresh.isEmpty {
+            applyExpandedFeed(Array(discoveredFresh.prefix(bulk)))
+            hasMorePages = true
+            sparksPrepareAV(posts: posts, around: activeIndex)
+            return
+        }
+
+        // Soft-recycle only after the library cursor is truly exhausted.
+        recyclePass += 1
+        topUpAheadLocally(want: SparksQueueBudget.minQueueAhead, allowRecycle: true)
+        let tail = Array(posts.suffix(8))
         let recycled = ReelsRankingEngine.nextBatch(
             from: catalog,
             excluding: existingIDs,
@@ -2135,9 +2211,8 @@ struct ReelsScrollViewer: View {
         if !recycled.isEmpty {
             rotateInRecycled(ReelsRankingEngine.sessionFreshOrder(recycled))
             hasMorePages = true
-            recyclePass += 1
             #if DEBUG
-            print("[Sparks] soft-recycle for endless scroll n=\(recycled.count) pass=\(recyclePass)")
+            print("[Sparks] soft-recycle after cursor end n=\(recycled.count) pass=\(recyclePass)")
             #endif
             return
         }
@@ -2145,25 +2220,6 @@ struct ReelsScrollViewer: View {
             rotateQueueForEndless()
         }
         hasMorePages = true
-        #if DEBUG
-        print("[Sparks] rotateQueueForEndless — keep scrolling (ahead was \(ahead))")
-        #endif
-
-        // Optional background discover — never blocks the endless path.
-        Task {
-            let more = await PostsService.shared.fetchDiscoverSparks(
-                limit: min(80, bulk + 20),
-                excluding: Array(existingIDs.prefix(400)) + SparkDiscoveryEngine.viewedIDList(limit: 400)
-            )
-            let fresh = SparkDiscoveryEngine.rankForDiscovery(more, excluding: existingIDs)
-                .filter { !SparkDiscoveryEngine.isViewed($0) }
-            guard !fresh.isEmpty else { return }
-            await MainActor.run {
-                applyExpandedFeed(fresh)
-                hasMorePages = true
-                SparkWarmPool.shared.preparePlayerWindow(posts: posts, around: activeIndex)
-            }
-        }
     }
 
     /// Insert a sponsored video as its own Sparks page (random light density).
@@ -2259,7 +2315,7 @@ struct ReelsScrollViewer: View {
                 posts.append(contentsOf: toAppend)
             }
             hasMorePages = true
-            SparkWarmPool.shared.preparePlayerWindow(posts: posts, around: activeIndex)
+            sparksPrepareAV(posts: posts, around: activeIndex)
             return
         }
         // Everything in batch is already in the list — move far-behind to the tail
@@ -2333,7 +2389,7 @@ struct ReelsScrollViewer: View {
                 activeIndex = min(activeIndex + batch.count, max(0, posts.count - 1))
             }
         }
-        SparkWarmPool.shared.preparePlayerWindow(posts: posts, around: activeIndex)
+        sparksPrepareAV(posts: posts, around: activeIndex)
     }
 }
 

@@ -200,6 +200,17 @@ final class BunnyFilmUIView: UIView {
     /// - Parameter rebindLayer: only true after a known stale layer; never on rate retries.
     private func kickPlay(rebindLayer: Bool) {
         guard wantsActive, let player = boundPlayer else { return }
+        // App switcher / background — never restart film (UIBackgroundModes audio).
+        if MediaPlaybackCoordinator.shared.blocksPlaybackWhileInactive {
+            kickRetryWork?.cancel()
+            kickRetryWork = nil
+            kickAttempts = 0
+            player.pause()
+            player.rate = 0
+            player.isMuted = true
+            player.volume = 0
+            return
+        }
         if player.rate >= 0.95 {
             kickRetryWork?.cancel()
             kickRetryWork = nil

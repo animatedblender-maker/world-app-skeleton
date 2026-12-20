@@ -2230,6 +2230,8 @@ final class ArchiveVideoPlayerController: UIViewController {
     /// Never **steal** solo from another Spark (comments overlay used to wake older pages).
     func ensureContinuingPlayback() {
         guard userWantsPlayback, !isScrubbing, let player else { return }
+        // App switcher / background — stay silent (UIBackgroundModes audio).
+        if MediaPlaybackCoordinator.shared.blocksPlaybackWhileInactive { return }
         // Intentional Masquerade/archive watch: re-claim solo instead of staying hard-muted
         // after a Feed silence storm bumped the page epoch.
         if !MediaPlaybackCoordinator.shared.isSolo(player) {

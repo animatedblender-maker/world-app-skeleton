@@ -249,7 +249,7 @@ import { AdsService, type AdSlotModel } from '../core/services/ads.service';
       :host(.reel-player) video {
         height: 100%;
         max-height: none;
-        object-fit: contain;
+        object-fit: contain !important;
         object-position: center center;
       }
       /* iOS Sparks: flat matte play/pause glyph — no round capsule. */

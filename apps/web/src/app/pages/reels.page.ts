@@ -554,10 +554,14 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         width: 100%;
         height: 100%;
         /* Match Sparks film: contain, not cover (was zoomed/cropped). */
-        object-fit: contain;
+        object-fit: contain !important;
         object-position: center center;
         background: #000;
         pointer-events: none;
+      }
+      :host ::ng-deep app-video-player.reel-player video {
+        object-fit: contain !important;
+        object-position: center center;
       }
       :host ::ng-deep app-video-player.reel-player .mute-toggle {
         display: none !important;
@@ -2065,16 +2069,14 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       this.sparksPlayerSession = `sp-${Date.now().toString(36)}-${Math.random()
         .toString(36)
         .slice(2, 8)}`;
-      // Cap viewed skip so a huge ledger cannot filter every page to empty and
-      // leave the player stuck on the same handful of unwatched clips.
-      const viewedSkip = [...this.viewedPostIds].slice(-80);
+      // In-pager exclude only — never send the viewed ledger (same tiny-pool bug as Home).
+      // Prefer unwatched client-side; walk deep so we don't recycle after a few clips.
       const surface = await this.withTimeout(
-        this.surface.fetchSparksPages(48, {
+        this.surface.fetchSparksPages(64, {
           startingCursor: null,
-          maxPages: 6,
-          excludeIds: viewedSkip,
+          maxPages: 10,
+          excludeIds: [],
           session: this.sparksPlayerSession,
-          skipIds: viewedSkip,
         }),
         12000,
         'thinSparksPages'
@@ -2084,18 +2086,19 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       this.sparksCursor = surface?.nextCursor ?? null;
       if (surface?.session) this.sparksPlayerSession = surface.session;
 
+      // Prefer unwatched; keep enough video if history ate the cold set.
+      const cold = pool.filter((p) => p?.id && !this.viewedPostIds.has(p.id));
+      pool = cold.length >= 12 ? cold : pool.filter((p) => !!p?.id);
+
       // GraphQL discoverSparks only when the Sparks surface is empty (last resort).
       if (!pool.length) {
         const discovered = await this.withTimeout(
-          this.postsService.discoverSparks(24, [...this.viewedPostIds]),
+          this.postsService.discoverSparks(48, []),
           8000,
           'discoverSparks'
         ).catch(() => [] as CountryPost[]);
-        pool = (discovered || []).filter((p) => p?.id && !this.viewedPostIds.has(p.id));
+        pool = (discovered || []).filter((p) => !!p?.id);
       }
-
-      // Drop viewed immediately — never park them at the head of a fresh open.
-      pool = pool.filter((p) => p?.id && !this.viewedPostIds.has(p.id));
       // Same underlying clip once — never stack original + re-shares (iOS content key).
       pool = breakAdjacentSameMedia(dedupeHomeFeedContent(pool));
 
@@ -2108,14 +2111,13 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       }
 
       this.posts = pool;
-      const playable = pool.filter(
-        (p) =>
-          !!this.reelMediaSrc(p) &&
-          this.passesFeedback(p) &&
-          !isAdultPost(p) &&
-          !this.viewedPostIds.has(p.id)
+      const playableAll = pool.filter(
+        (p) => !!this.reelMediaSrc(p) && this.passesFeedback(p) && !isAdultPost(p)
       );
-      // Unwatched only on open — recycle only after the cursor is exhausted (loadMore).
+      const playableCold = playableAll.filter((p) => !this.viewedPostIds.has(p.id));
+      // Prefer unwatched; keep viewed at the tail when cold set is thin (no empty/tiny deck).
+      const playable =
+        playableCold.length >= 12 ? playableCold : playableAll;
       this.videoPosts = breakAdjacentSameMedia(this.orderUnwatchedStable(playable));
       if (!this.countryName) {
         this.countryName =
@@ -2151,43 +2153,38 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     this.loadingMore = true;
     const before = this.videoPosts.length;
     try {
-      const excludeIds = [
-        ...this.videoPosts.map((p) => p.id),
-        ...this.viewedPostIds,
-      ];
-      // Keep walking the cursor until we actually append, or the pool ends.
-      // One empty filtered page used to fall through and recycle the same head.
+      // In-pager IDs only — viewed ledger on exclude caused the same-clip loop.
+      const excludeIds = this.videoPosts.map((p) => p.id).filter(Boolean);
       let walks = 0;
-      while (this.sparksCursor && walks < 5 && this.videoPosts.length < before + 12) {
+      while (this.sparksCursor && walks < 12 && this.videoPosts.length < before + 16) {
         walks += 1;
-        const surface = await this.surface.fetchSparksPages(36, {
+        const surface = await this.surface.fetchSparksPages(40, {
           startingCursor: this.sparksCursor,
           maxPages: 4,
           excludeIds,
           session: this.sparksPlayerSession,
-          skipIds: new Set(excludeIds),
+          skipIds: excludeIds,
         });
         this.sparksCursor = surface.nextCursor;
         if (surface.session) this.sparksPlayerSession = surface.session;
         if (surface.items.length) {
           const tip = surface.items.slice(0, 4);
           await this.playback.freshenPosts(tip, 4).catch(() => tip);
-          this.appendPlayable(surface.items, { allowViewed: false });
+          // Prefer unwatched append; allow viewed only when cold set is thin.
+          this.appendPlayable(surface.items, {
+            allowViewed: this.videoPosts.length < before + 4,
+          });
           for (const p of surface.items) {
             if (p?.id) excludeIds.push(p.id);
           }
         }
         if (!this.sparksCursor) break;
-        if (!surface.items.length && walks >= 2) {
-          // Pager advanced but yielded nothing new — try one more then stop.
-          continue;
-        }
       }
       if (this.videoPosts.length > before) return;
 
       // Cursor exhausted — GraphQL last resort, then soft-recycle viewed at the tail only.
       const discovered = await this.postsService
-        .discoverSparks(24, this.videoPosts.map((p) => p.id))
+        .discoverSparks(48, this.videoPosts.map((p) => p.id).slice(0, 48))
         .catch(() => [] as CountryPost[]);
       if (discovered.length) {
         const tip = discovered.slice(0, 4);

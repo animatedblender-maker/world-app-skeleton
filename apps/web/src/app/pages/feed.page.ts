@@ -2275,9 +2275,8 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     }
   ): Promise<CountryPost[]> {
     const feedIds = feed.map((p) => p.id).filter(Boolean);
-    // Cap viewed exclude — a huge Sparks history was zeroing the Home top-up pool.
-    const viewedCap = compactExcludeIds([...this.viewedVideoIds], 24, 800);
-    const exclude = new Set<string>([...feedIds, ...viewedCap]);
+    // In-feed IDs only on the wire — client demotes viewed after fetch.
+    const exclude = new Set<string>(feedIds);
     const excludeKeys = new Set(
       feed.map((p) => homeFeedContentKey(p)).filter(Boolean)
     );
@@ -2287,7 +2286,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     const hubTimeout = Math.min(6000, sparkTimeout);
     let [sparks, hubPage] = await Promise.all([
       this.fetchSparksPagesForHome(opts.sparkLimit, exclude, {
-        maxPages: opts.maxSparkPages ?? 4,
+        maxPages: opts.maxSparkPages ?? 6,
         timeoutMs: sparkTimeout,
       }),
       this.withTimeout(
@@ -2298,19 +2297,10 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     ]);
     if (hubPage?.session) this.hubsRailSession = hubPage.session;
 
-    // Viewed ledger exhausted the Sparks pool — retry once without viewed excludes.
-    // Only when Home would otherwise stay empty (never to re-pin the sticky page-1 head).
-    if (
-      opts.allowViewedFallback &&
-      !sparks.length &&
-      !feedIds.length &&
-      !this.posts.length &&
-      viewedCap.length &&
-      !this.returningFromSparks
-    ) {
-      const feedOnly = new Set<string>(feedIds);
-      sparks = await this.fetchSparksPagesForHome(opts.sparkLimit, feedOnly, {
-        maxPages: opts.maxSparkPages ?? 2,
+    // Still empty after deep walk — one more pass (cursor may have advanced).
+    if (opts.allowViewedFallback && !sparks.length && !this.returningFromSparks) {
+      sparks = await this.fetchSparksPagesForHome(opts.sparkLimit, exclude, {
+        maxPages: opts.maxSparkPages ?? 4,
         timeoutMs: Math.min(sparkTimeout, 7000),
       });
     }
@@ -2364,12 +2354,14 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     if (!surface) return [];
     if (surface.session) this.sparksRailSession = surface.session;
     this.homeSparksSurfaceCursor = surface.nextCursor;
-    return (surface.items || []).filter((p) => {
+    const rows = (surface.items || []).filter((p) => {
       if (!p?.id || excluding.has(p.id)) return false;
       if (this.postsService.isMoment(p) || isAdultPost(p)) return false;
-      if (this.viewedVideoIds.has(p.id)) return false;
       return this.postsService.isSpark(p) || this.isVideo(p);
     });
+    // Prefer unwatched; keep viewed when cold set is thin (video floor).
+    const cold = rows.filter((p) => !this.viewedVideoIds.has(p.id));
+    return cold.length >= 8 ? cold : rows;
   }
 
   /**
@@ -2504,16 +2496,19 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   private async refreshSparksRail(network: boolean): Promise<void> {
     try {
       const prevIds = this.readRailExclude('matterya.sparksRail.shown.v1');
-      const viewed = [...this.viewedVideoIds];
       let pool: CountryPost[] = [];
       if (network) {
         // Same /v1/sparks pager as Sparks player — advance past sticky page-1.
+        // Do not put viewed ledger on exclude (tiny recycle pool).
         if (!this.sparksRailSession) this.sparksRailSession = newIdempotencyKey();
-        const exclude = [...prevIds, ...viewed, ...this.sparksRail.map((p) => p.id)];
+        const exclude = compactExcludeIds([
+          ...prevIds.slice(-24),
+          ...this.sparksRail.map((p) => p.id),
+        ]);
         const page = await this.withTimeout(
           this.surface.fetchSparksPages(24, {
             startingCursor: null,
-            maxPages: 3,
+            maxPages: 6,
             excludeIds: exclude,
             session: this.sparksRailSession,
             skipIds: exclude,
@@ -2829,7 +2824,8 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     this.loadingMore = true;
     this.paint();
     try {
-      const excludeIds = [...this.posts.map((p) => p.id), ...this.viewedVideoIds];
+      // In-feed IDs only — never send the viewed ledger (tiny recycle pool).
+      const excludeIds = compactExcludeIds(this.posts.map((p) => p.id));
       const sparksFallback = this.feedSurface === 'sparks_fallback';
       const seen = new Set(this.posts.map((p) => p.id));
       const appended: CountryPost[] = [];

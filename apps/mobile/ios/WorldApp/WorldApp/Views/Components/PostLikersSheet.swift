@@ -81,8 +81,13 @@ struct PostLikersSheet: View {
             .background(Theme.canvas)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(Theme.canvas, for: .navigationBar)
+            .toolbarColorScheme(.light, for: .navigationBar)
             // Drag indicator + swipe dismiss — no Done button.
         }
+        // Paper chrome over Sparks dark scheme — env only (preferredColorScheme
+        // would flip the notch clock over the film behind the sheet).
+        .environment(\.colorScheme, .light)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .task(id: postID) { await load() }

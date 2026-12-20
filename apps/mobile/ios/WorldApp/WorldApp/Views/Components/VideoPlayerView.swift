@@ -129,10 +129,64 @@ struct VideoPlayerView: View {
     }
 
     var body: some View {
-        playerStage
-            .fullScreenCover(isPresented: $showFullscreen) {
-                fullscreenCover
-            }
+        // Bare BunnyFilmPlayer has no tap chrome. Hubs (and any showsControls path)
+        // must use playerStage so mute / scrub / FS / CC still appear on tap.
+        if usesBareBunnyFilm, let id = postID {
+            BunnyFilmPlayer(
+                url: bunnyFilmURL,
+                postID: id,
+                posterURL: nil,
+                isActive: isActive,
+                isMuted: sharesFeedMute ? appState.feedVideosMuted : muted,
+                loops: loops,
+                fillsFrame: fillsFrame,
+                startTime: startTime,
+                onFramesReady: {
+                    onFramesReady?()
+                    onViewed?()
+                },
+                onProgress: onProgress,
+                onVideoSize: onVideoSize,
+                isPausedByUser: isPausedByUser
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            .background(Color.black)
+        } else {
+            playerStage
+                .fullScreenCover(isPresented: $showFullscreen) {
+                    fullscreenCover
+                }
+        }
+    }
+
+    /// Feed Sparks (no chrome) → BunnyFilmPlayer (self-contained warm + coldClaim).
+    /// Hubs chrome stays on playerStage. Disabling this left Feed on claim-only void = all black.
+    private var usesBareBunnyFilm: Bool {
+        guard BunnyFilmBudget.engineEnabled else { return false }
+        guard postID != nil else { return false }
+        if ArchiveVideoPlayback.isArchiveURL(url) { return false }
+        if showsControls || tapToRevealControls || allowsFullscreen || allowsCaptions {
+            return false
+        }
+        let play = bunnyFilmURL
+        return MediaURLResolver.looksLikeBunnyCDNURL(play)
+            || play.host?.contains("matterya.com") == true
+            || play.scheme?.hasPrefix("http") == true
+    }
+
+    /// Progressive Bunny / media.matterya.com — not archive CDN.
+    private var usesBunnyFilmEngine: Bool {
+        guard BunnyFilmBudget.engineEnabled else { return false }
+        guard postID != nil else { return false }
+        if ArchiveVideoPlayback.isArchiveURL(url) { return false }
+        let play = bunnyFilmURL
+        return MediaURLResolver.looksLikeBunnyCDNURL(play)
+            || play.host?.contains("matterya.com") == true
+    }
+
+    private var bunnyFilmURL: URL {
+        MediaURLResolver.bunnyCDNURL(rewriting: url) ?? url
     }
 
     private var fullscreenCover: some View {
@@ -542,6 +596,15 @@ struct VideoPlayerView: View {
             isPlaying = false
             return
         }
+        // App inactive / background — never re-kick (audio background mode would leak).
+        if MediaPlaybackCoordinator.shared.blocksPlaybackWhileInactive {
+            player.pause()
+            player.isMuted = true
+            player.volume = 0
+            player.rate = 0
+            isPlaying = false
+            return
+        }
         // Cold open / splash: never audible (and skip play) until Feed autoplay unlocks.
         if sharesFeedMute, !FeedVideoFocus.shared.autoplayUnlocked {
             player.pause()
@@ -550,6 +613,10 @@ struct VideoPlayerView: View {
             player.rate = 0
             isPlaying = false
             return
+        }
+        // Borrowed peek → claim on play so deepen + pool ownership match the tip.
+        if let postID {
+            _ = SparkWarmPool.shared.claim(postID: postID)
         }
         // Always defer one runloop so MatteryaVideoSurface can attach at non-zero
         // bounds before play(). Same-turn play on a ready tip was the audio-on-black
@@ -958,6 +1025,8 @@ struct VideoPlayerView: View {
     }
 
     private func handleResumeAfterInterrupt() {
+        // App switcher / background — never re-kick (VoIP keeps UIBackgroundModes audio).
+        if MediaPlaybackCoordinator.shared.blocksPlaybackWhileInactive { return }
         // liveGate + solo only — never resume an off-screen / non-solo Spark
         // (comments overlay used to wake “older” pages that still had isActive=true).
         guard liveGate.isActive, !liveGate.userWantsPause, let player, player.currentItem != nil else { return }
@@ -1277,29 +1346,27 @@ struct VideoPlayerView: View {
                 installClaimedPlayer(claimed)
                 installedClaim = true
             }
-            // Focus: sync claim/adopt only — zero await before film attaches.
+            // Focus: claim ready only — zero await before film attaches.
             if !installedClaim, liveGate.isActive, let postID {
                 if let claimed = SparkWarmPool.shared.claimReadyOrAdopt(postID: postID) {
                     installClaimedPlayer(claimed)
                     installedClaim = true
                 }
             }
-            // Inactive peek: sync claim only — never awaitReady (that delayed Sparks
-            // adjacent pages and left the next swipe on black void).
+            // Inactive peek: BORROW parked frame-0 — do not claim. Claiming every peek
+            // drained the pool → mid-scroll coldClaim + PlayerRemoteXPC (see device logs).
             if !installedClaim, let postID, !liveGate.isActive, preloadsWhenInactive {
-                if let claimed = SparkWarmPool.shared.claimReadyOrAdopt(postID: postID) {
-                    installClaimedPlayer(claimed)
+                if let ready = BunnyFilmEngine.shared.playerIfReady(postID) {
+                    installClaimedPlayer(ready)
                     installedClaim = true
                 }
             }
             if !installedClaim {
                 // Peek / inactive: mount ONLY when first frame is ready (paused at t≈0).
-                // Adopting in-flight stole tip's Bunny pipe → every adopt ready=false.
                 if !liveGate.isActive, preloadsWhenInactive {
                     if let postID {
-                        if SparkWarmPool.shared.isReadyAtStart(postID: postID),
-                           let claimed = SparkWarmPool.shared.claim(postID: postID) {
-                            installClaimedPlayer(claimed)
+                        if let ready = BunnyFilmEngine.shared.playerIfReady(postID) {
+                            installClaimedPlayer(ready)
                             return
                         }
                         if !SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
@@ -1311,11 +1378,9 @@ struct VideoPlayerView: View {
                             )
                         }
                     }
-                    // warm-claim poll mounts the paused first frame when ready.
                     return
                 }
-                // Focus miss: ONE player only. warmSingle + cold install = PlayerRemoteXPC black.
-                // Pool-first; warm-claim poll mounts. Cold only on known Bunny miss / no pool.
+                // Focus miss: claim ready → promote soft slot → await in-flight → cold last.
                 if let postID {
                     if let claimed = SparkWarmPool.shared.claimReadyOrAdopt(postID: postID) {
                         installClaimedPlayer(claimed)
@@ -1327,7 +1392,7 @@ struct VideoPlayerView: View {
                         loadFailed = true
                         return
                     }
-                    // Always prefer the shared warm pipe — never markInUse + cold alongside it.
+                    // Soft/in-flight: promote or await — never leave focus on void while warming.
                     SparkWarmPool.shared.boostWarmPriority(postID: postID)
                     SparkWarmPool.shared.warmSingle(
                         postID: postID,
@@ -1335,6 +1400,29 @@ struct VideoPlayerView: View {
                         deep: true,
                         prioritize: true
                     )
+                    if let promoted = BunnyFilmEngine.shared.coldClaim(postID: postID, url: url),
+                       promoted.currentItem != nil {
+                        installClaimedPlayer(promoted)
+                        return
+                    }
+                    // coldClaim nil while warming / gate — poll for ready frame 0 (no twin player).
+                    Task { @MainActor in
+                        await SparkWarmPool.shared.awaitReady(postIDs: [postID], timeout: 1.4)
+                        guard liveGate.isActive, self.player == nil else { return }
+                        if let claimed = SparkWarmPool.shared.claimReadyOrAdopt(postID: postID) {
+                            installClaimedPlayer(claimed)
+                            return
+                        }
+                        if let cold = BunnyFilmEngine.shared.coldClaim(postID: postID, url: url) {
+                            installClaimedPlayer(cold)
+                            return
+                        }
+                        let bunnyMiss = MediaURLResolver.bunnyOnlyNoR2Backup
+                            && BunnyHotPathGate.shared.isMissing(postID: postID)
+                        if bunnyMiss {
+                            loadFailed = true
+                        }
+                    }
                     return
                 }
                 // No postID (orphan URL): cold install only.
@@ -2897,27 +2985,26 @@ struct InFrameVideoPlayer: View {
     }
 
     /// Mount AV for silent preload or active play.
-    /// Never under splash — mounting Stream/R2 AV while locked jetsam'd / crashed launch (658).
+    /// Under Matterya splash: mount paused ready frame-0 so dismiss reveals film (never void).
+    /// Masquerade is independent of Feed splash unlock — open tab → mount ready film immediately.
     private var shouldMountPlayer: Bool {
         guard surfaceLive else { return false }
-        // Home + Masquerade: never spin AV under splash / locked cold open.
-        if autoplaySurface == .home || autoplaySurface == .masquerade {
-            guard FeedVideoFocus.shared.allowsFeedAVWarm else { return false }
+        if autoplaySurface == .home {
+            if !FeedVideoFocus.shared.autoplayUnlocked {
+                // Splash pre-paint: only ready pool buffers (paused). Kick stays locked.
+                guard FeedVideoFocus.shared.splashLayerPaintArmed,
+                      let postID,
+                      SparkWarmPool.shared.isReadyAtStart(postID: postID)
+                else { return false }
+                return true
+            }
         }
         guard preloadGate || playGate else { return false }
-        // Instant film: mount paused first-frame BEFORE enter when warm is ready.
-        // Cold playGate mount only as last resort (playGateAllowCold) — faking
-        // framesReady on enter was "fast but not on first frame."
-        if !showsPosterUnderlay {
-            if warmFirstFrameReady { return true }
-            if playGate { return playGateAllowCold }
-            return false
-        }
         return true
     }
 
     /// First-frame stand-in under AV.
-    /// Instant-film Feed: clear (no paper flash). Poster path: matte + thumb.
+    /// Instant-film Feed: clear (void parent shows through). Poster path: matte + thumb.
     @ViewBuilder
     private var posterFloor: some View {
         if !showsPosterUnderlay {
@@ -2972,8 +3059,7 @@ struct InFrameVideoPlayer: View {
 
     var body: some View {
         ZStack {
-            // Always void under film — Theme.matteDeep is cream paper and looked like a
-            // white screen while AV opacity was 0 waiting for framesReady.
+            // Always void under film.
             Theme.videoVoid
 
             // Poster path: Frame0/thumb underlay on top of void.
@@ -3068,8 +3154,8 @@ struct InFrameVideoPlayer: View {
                         )
                     }
                 }
-                // 657 instant film: Feed (no underlay) keeps AV opacity 1 — never black-gate.
-                // Poster path still hides black AV until framesReady.
+                // 657 instant film: Feed keeps AV opacity 1 once warm-mounted (frame 0 already
+                // decoded). Poster path hides black AV until framesReady.
                 .opacity(showsPosterUnderlay ? (framesReady ? 1 : 0) : 1)
                 .animation(nil, value: framesReady)
 
@@ -3077,8 +3163,6 @@ struct InFrameVideoPlayer: View {
                     posterFloor
                         .allowsHitTesting(false)
                 }
-                // Instant-film cold miss: no spinner-on-void (read as "broken black").
-                // Warm path paints film; cold path keeps the matte floor only.
             } else if showsPosterUnderlay {
                 posterFloor
             }
@@ -3116,6 +3200,25 @@ struct InFrameVideoPlayer: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .feedVideoFocusDidChange)) { _ in
             refreshFocusWinner()
+            adoptSplashWarmFrameIfReady()
+            syncPlayGate(immediate: true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .feedAutoplayDidUnlock)) { _ in
+            // Seamless splash→Feed: mount paused frame 0 the instant unlock fires.
+            adoptSplashWarmFrameIfReady()
+            refreshFocusWinner()
+            syncPlayGate(immediate: true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .feedSplashLayerPaint)) { _ in
+            // Under glow: attach ready paused film before splash dismiss (kills void flash).
+            adoptSplashWarmFrameIfReady()
+            if FeedVideoFocus.shared.splashLayerPaintArmed,
+               let postID,
+               SparkWarmPool.shared.isReadyAtStart(postID: postID) {
+                preloadGate = true
+                warmFirstFrameReady = true
+                framesReady = true
+            }
         }
         .background(visibilityProbe)
         .onAppear {
@@ -3167,19 +3270,22 @@ struct InFrameVideoPlayer: View {
             syncPlayGate(immediate: true)
         }
         .task(id: "\(postID ?? url.absoluteString)-instant") {
-            // Instant film: poll for paused first-frame BEFORE enter; only then mount.
+            // Instant film: poll through splash warm → unlock so enter paints frame 0.
             // Do not fake framesReady — that painted enter-frame without frame 0.
             guard !showsPosterUnderlay else { return }
-            for i in 0..<48 {
-                if warmFirstFrameReady, framesReady { return }
+            for i in 0..<180 {
+                if warmFirstFrameReady, framesReady, FeedVideoFocus.shared.autoplayUnlocked {
+                    return
+                }
                 if let postID, SparkWarmPool.shared.isReadyAtStart(postID: postID) {
                     preloadGate = true
                     warmFirstFrameReady = true
                     framesReady = true
                     playGateAllowCold = false
-                    return
+                    if FeedVideoFocus.shared.autoplayUnlocked { return }
+                    // Ready under splash — keep polling until unlock mounts the layer.
                 }
-                if FeedVideoFocus.shared.autoplayUnlocked,
+                if FeedVideoFocus.shared.allowsFeedAVWarm,
                    let postID,
                    !SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
                     SparkWarmPool.shared.warmSingle(
@@ -3275,9 +3381,12 @@ struct InFrameVideoPlayer: View {
                 }
                 return
             }
-            // 657 instant film: keep framesReady if preload already painted — focus only bumps rate.
-            if !(showsPosterUnderlay == false && framesReady) {
-                framesReady = false
+            // Instant film: keep framesReady if preload already painted — focus only bumps rate.
+            // Clearing framesReady here was a black flash; mounting cold without warm was too.
+            if !(showsPosterUnderlay == false && (framesReady || warmFirstFrameReady)) {
+                if showsPosterUnderlay {
+                    framesReady = false
+                }
             }
             if let postID {
                 SparkWarmPool.shared.boostWarmPriority(postID: postID)
@@ -3290,6 +3399,9 @@ struct InFrameVideoPlayer: View {
             }
             if usesArchivePath {
                 ArchiveVideoPlayback.warmResolve(url)
+            }
+            if sharesFeedMute {
+                isMuted = appState.feedVideosMuted
             }
             if !isMuted {
                 activatePlaybackAudioIfNeeded(unmuted: true)
@@ -3332,6 +3444,21 @@ struct InFrameVideoPlayer: View {
                 activatePlaybackAudioIfNeeded(unmuted: true)
             }
         }
+    }
+
+    /// Splash→Feed seam: if the pool already holds frame 0, open preload so the card
+    /// mounts a paused film (under glow or at unlock) instead of void.
+    private func adoptSplashWarmFrameIfReady() {
+        guard !showsPosterUnderlay else { return }
+        let armed = FeedVideoFocus.shared.autoplayUnlocked
+            || FeedVideoFocus.shared.splashLayerPaintArmed
+        guard armed else { return }
+        guard let postID else { return }
+        guard SparkWarmPool.shared.isReadyAtStart(postID: postID) else { return }
+        preloadGate = true
+        warmFirstFrameReady = true
+        framesReady = true
+        playGateAllowCold = false
     }
 
     /// Butter-Smooth: first decoded Feed AV frame after autoplay unlock (Grafana was n=0).

@@ -337,6 +337,14 @@ final class BunnyFilmEngine {
     /// Focus kick: soft-solo tip. Do not hard-pause warm slots (that starved neighbors /
     /// raced the tip back to frame 0 when election flipped).
     func makeAudibleSolo(_ keep: AVPlayer) {
+        // Never unmute / solo while the app is in the switcher or background.
+        if MediaPlaybackCoordinator.shared.blocksPlaybackWhileInactive {
+            keep.pause()
+            keep.rate = 0
+            keep.isMuted = true
+            keep.volume = 0
+            return
+        }
         MediaPlaybackCoordinator.shared.yieldContinuousHubsForSparks()
         _ = MediaPlaybackCoordinator.shared.soloSparkAudio(keeping: keep, aggressive: false)
         for (_, p) in claimed {

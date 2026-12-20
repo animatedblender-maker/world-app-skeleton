@@ -524,7 +524,8 @@ struct GlobalHubPlaybackLayer: View {
                                 ) { finished in
                                     guard finished else { return }
                                     DispatchQueue.main.async {
-                                        if appState.hubPlaybackPlaying {
+                                        if appState.hubPlaybackPlaying,
+                                           !MediaPlaybackCoordinator.shared.blocksPlaybackWhileInactive {
                                             live.safePlayImmediately(atRate: appState.hubPlaybackRate)
                                         }
                                         appState.hubPlaybackForcedResumeSeconds = 0

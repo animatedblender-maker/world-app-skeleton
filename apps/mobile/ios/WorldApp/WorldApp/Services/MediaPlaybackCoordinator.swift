@@ -41,6 +41,10 @@ final class MediaPlaybackCoordinator {
     private weak var soloPlayingThroughInterrupt: AVPlayer?
     /// True while we paused for resign/background — resume only the remembered solo.
     private var pausedForAppInactive = false
+    /// Surfaces must not `play()` / unmute while the app is inactive or backgrounded.
+    /// (UIBackgroundModes includes `audio` for VoIP — without this gate, Sparks kickPlay
+    /// restarts after silence and leaks into the app switcher.)
+    var blocksPlaybackWhileInactive: Bool { pausedForAppInactive }
     /// Bumps on every Sparks page change so late observers from the previous page cannot re-solo.
     private(set) var sparkPageEpoch: UInt64 = 0
     /// Debounce AVAudioSession activation — main-thread setActive freezes UI (SessionCore).
@@ -55,14 +59,16 @@ final class MediaPlaybackCoordinator {
     private init() {
         let center = NotificationCenter.default
 
-        // Resign / Control Center / notification shade — pause Sparks audio (resume on active).
+        // Control Center / notification shade / sheet chrome — soft pause only.
+        // Do NOT tear down AVAudioSession or bump sparkPageEpoch (that made Sparks/Feed
+        // thrash on every brief inactive).
         center.addObserver(
             forName: UIApplication.willResignActiveNotification,
             object: nil,
             queue: .main
         ) { _ in
             Task { @MainActor in
-                MediaPlaybackCoordinator.shared.noteResignActive()
+                MediaPlaybackCoordinator.shared.noteResignActive(hard: false)
             }
         }
 
@@ -76,14 +82,15 @@ final class MediaPlaybackCoordinator {
             }
         }
 
-        // True background: pause (do not destroy). Resume on become-active if still watching.
+        // True background / app switcher settle — hard hush + drop playback session
+        // so UIBackgroundModes `audio` (VoIP) cannot re-kick Sparks into the switcher.
         center.addObserver(
             forName: UIApplication.didEnterBackgroundNotification,
             object: nil,
             queue: .main
         ) { _ in
             Task { @MainActor in
-                MediaPlaybackCoordinator.shared.noteResignActive()
+                MediaPlaybackCoordinator.shared.noteResignActive(hard: true)
             }
         }
 
@@ -104,43 +111,70 @@ final class MediaPlaybackCoordinator {
         }
     }
 
-    /// Resign / background / app switcher: hard-pause **every** player, including
-    /// continuous Hubs mini and Masquerade watch. No audio while the app is not
-    /// in the foreground. Remember who was solo so become-active can resume.
-    private func noteResignActive() {
-        soloPlayingThroughInterrupt = nil
-        if let solo = soloPlayer,
-           solo.rate > 0.01
-            || solo.timeControlStatus == .playing
-            || solo.timeControlStatus == .waitingToPlayAtSpecifiedRate
-            || (!solo.isMuted && solo.volume > 0.01) {
-            soloPlayingThroughInterrupt = solo
-        } else if let continuous = protectedContinuousPlayer,
-                  continuous.currentItem != nil,
-                  continuous.rate > 0.01
-                    || continuous.timeControlStatus == .playing {
-            soloPlayingThroughInterrupt = continuous
-        } else if let watch = protectedForegroundWatchPlayer,
-                  watch.currentItem != nil,
-                  watch.rate > 0.01
-                    || watch.timeControlStatus == .playing {
-            soloPlayingThroughInterrupt = watch
+    /// Scene-phase path from `WorldAppApp` — **background only**.
+    /// Inactive is handled by willResignActive (soft); treating inactive as hard
+    /// made every sheet / Control Center destroy audio and stall Sparks/Feed.
+    func noteResignActiveFromScene() {
+        noteResignActive(hard: true)
+    }
+
+    /// Pause playback while the app is not foreground.
+    /// - soft (`hard: false`): pause+mute, block kicks; keep session + warm buffers.
+    /// - hard (`hard: true`): also drop AVAudioSession + hard-silence film pools.
+    private func noteResignActive(hard: Bool) {
+        // Remember who was audible before we mute (resume on become-active).
+        if soloPlayingThroughInterrupt == nil {
+            if let solo = soloPlayer,
+               solo.rate > 0.01
+                || solo.timeControlStatus == .playing
+                || solo.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                || (!solo.isMuted && solo.volume > 0.01) {
+                soloPlayingThroughInterrupt = solo
+            } else if let continuous = protectedContinuousPlayer,
+                      continuous.currentItem != nil,
+                      continuous.rate > 0.01
+                        || continuous.timeControlStatus == .playing {
+                soloPlayingThroughInterrupt = continuous
+            } else if let watch = protectedForegroundWatchPlayer,
+                      watch.currentItem != nil,
+                      watch.rate > 0.01
+                        || watch.timeControlStatus == .playing {
+                soloPlayingThroughInterrupt = watch
+            }
         }
-        pauseAllAudioForAppInactive()
+        pauseAllAudioForAppInactive(hard: hard)
     }
 
     /// Force-pause every registered + BunnyFilm player (including protected).
     /// Items stay attached for seamless resume on become-active.
-    private func pauseAllAudioForAppInactive() {
+    private func pauseAllAudioForAppInactive(hard: Bool) {
         pausedForAppInactive = true
-        sparkPageEpoch &+= 1
         for player in players.allObjects {
             forcePause(player)
         }
-        // Bypass hardSilenceAllBuffered's overlay guards — always mute the film pool.
-        BunnyFilmEngine.shared.silenceAll(hard: true)
-        SparkWarmPool.shared.silenceAllBuffered()
-        soloPlayer = nil
+        if hard {
+            // True background only — epoch bump + hard pool hush + session teardown.
+            sparkPageEpoch &+= 1
+            BunnyFilmEngine.shared.silenceAll(hard: true)
+            SparkWarmPool.shared.hardSilenceAllBuffered()
+            soloPlayer = nil
+            markAudioSessionInactive()
+            Self.audioSessionQueue.async {
+                do {
+                    try AVAudioSession.sharedInstance().setActive(
+                        false,
+                        options: [.notifyOthersOnDeactivation]
+                    )
+                } catch {
+                    // VoIP / other owners may refuse — players are already paused.
+                }
+            }
+        } else {
+            // Brief resign: mute film pool without nuking warm/decoded state.
+            BunnyFilmEngine.shared.silenceAll(hard: false)
+            SparkWarmPool.shared.silenceAllBuffered()
+            // Keep soloPlayer identity for fast resume; players are already force-paused.
+        }
     }
 
     /// Pause/mute without respecting continuous / watch protection (background only).
@@ -347,6 +381,7 @@ final class MediaPlaybackCoordinator {
     /// Call whenever `hubPlaybackPost != nil` and playback should continue in mini.
     /// No-ops when already solo + playing at the right mute/rate (tab hops must stay light).
     func reassertContinuousHubsAudio(userMuted: Bool, rate: Float = 1.0) {
+        guard !pausedForAppInactive else { return }
         guard let keep = protectedContinuousPlayer, keep.currentItem != nil else { return }
         soloPlayer = keep
         register(keep)
@@ -368,6 +403,9 @@ final class MediaPlaybackCoordinator {
     /// Activate playback audio session **off the main thread** (Apple: setActive on main freezes UI).
     /// Safe to call often — debounced / one-shot until stopAll or interruption.
     func ensurePlaybackAudioSession() {
+        // Never re-arm playback audio while backgrounded — VoIP keeps UIBackgroundModes
+        // `audio`, so an armed session lets Sparks/Hubs leak into the app switcher.
+        if pausedForAppInactive { return }
         if audioSessionArmed { return }
         audioArmTask?.cancel()
         // Optimistic arm so rapid applyUserAudioOutput calls don't enqueue N setActives.
@@ -505,6 +543,10 @@ final class MediaPlaybackCoordinator {
         pageEpoch: UInt64? = nil,
         aggressive: Bool = false
     ) -> Bool {
+        if pausedForAppInactive {
+            if let keep { forcePause(keep) }
+            return false
+        }
         let continuous = protectedContinuousPlayer
         let foregroundWatch = protectedForegroundWatchPlayer
         // Intentional Masquerade/archive watch steals from live continuous mini.
@@ -582,6 +624,10 @@ final class MediaPlaybackCoordinator {
     /// Call before any `play()` from a Spark/feed observer. Non-solo players stay silent.
     @discardableResult
     func allowPlaybackIfSolo(_ player: AVPlayer, pageEpoch: UInt64? = nil) -> Bool {
+        if pausedForAppInactive {
+            forcePause(player)
+            return false
+        }
         if let continuous = protectedContinuousPlayer,
            player !== continuous,
            player !== protectedForegroundWatchPlayer,

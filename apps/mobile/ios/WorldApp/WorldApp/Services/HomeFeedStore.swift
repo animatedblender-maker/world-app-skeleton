@@ -99,7 +99,8 @@ final class HomeFeedStore {
     private var estimatedRowHeight: CGFloat = 520
     private var lastScrollWarmAt: Date = .distantPast
     /// Last open's head IDs — demoted on the next fresh session so Feed isn't identical every launch.
-    private static let lastHeadDefaultsKey = "home.feed.lastHeadIDs.v2"
+    /// v3: only last open's head (≤36). v2 merged up to 120 and starved video density.
+    private static let lastHeadDefaultsKey = "home.feed.lastHeadIDs.v3"
     /// Canonical @matterya welcome post — pin once at top until the user has seen it.
     private static let officialWelcomePostID = "afb52c5b-2218-4b78-afdf-b2b6f4327602"
     private static let officialWelcomeSeenKey = "matterya.home.officialWelcomeSeen.v1"
@@ -365,22 +366,20 @@ final class HomeFeedStore {
     }
 
     /// Remember what the user just saw at the top so the next cold open can demote it.
+    /// Only the **latest** on-screen head (≤36) — never accumulate across opens.
+    /// A 120-id merge demoted almost every video to the tail and left Home as a photo pile.
     private func rememberDisplayedHead() {
-        let ids = Array(displayedPosts.prefix(28).map(\.id))
+        let ids = Array(displayedPosts.prefix(36).map(\.id))
         guard !ids.isEmpty else { return }
-        var merged = ids
-        for old in persistedLastHeadIDs() where !merged.contains(old) {
-            merged.append(old)
-            if merged.count >= 120 { break }
-        }
-        UserDefaults.standard.set(Array(merged.prefix(120)), forKey: Self.lastHeadDefaultsKey)
+        UserDefaults.standard.set(ids, forKey: Self.lastHeadDefaultsKey)
     }
 
     /// Put last-open head at the tail — API `/v1/feed` is newest-first and otherwise repeats.
     /// Image cards are hard-dropped (not demoted): they never get video `onViewed`, so without
     /// this the same Reddit photos resurface every refresh while videos rotate.
     private func demoteRecentHead(_ posts: [CountryPost]) -> [CountryPost] {
-        let recent = Set(persistedLastHeadIDs())
+        // Cap demote set — stale oversized keys from older builds poisoned video density.
+        let recent = Set(persistedLastHeadIDs().prefix(36))
         guard !recent.isEmpty else { return posts }
         var fresh: [CountryPost] = []
         var stale: [CountryPost] = []
@@ -552,6 +551,13 @@ final class HomeFeedStore {
             // Snapshot on-screen head before wipe so Reddit image cards (no video
             // onViewed) are hard-excluded from the reshuffled pool.
             rememberDisplayedHead()
+            // Drop poisoned multi-session demote lists from older builds.
+            if persistedLastHeadIDs().count > 40 {
+                UserDefaults.standard.set(
+                    Array(persistedLastHeadIDs().prefix(36)),
+                    forKey: Self.lastHeadDefaultsKey
+                )
+            }
             for post in displayedPosts where Self.isHomeImageCard(post) {
                 SparkDiscoveryEngine.markWatched(post)
             }
@@ -770,7 +776,6 @@ final class HomeFeedStore {
                 if FeedVideoFocus.shared.allowsFeedAVWarm { break }
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
-            FeedVideoFocus.shared.allowSilentPrewarm()
             guard FeedVideoFocus.shared.allowsFeedAVWarm else { return }
             guard gen == self.generation, !self.catalogForcedEmpty else { return }
             let exclude = Set(self.posts.map(\.id))
@@ -861,12 +866,13 @@ final class HomeFeedStore {
         )
         guard !clean.isEmpty else { return }
 
-        // Already painted: never full-replace (re-rank stacked every written card on top).
-        // Pin the live list; weave newcomers into the tail (~1 written / 3–4 media).
+        // Already painted: never full-replace under the finger.
+        // Engaged → pin the on-screen window. Pre-engage → pin a short head only so a
+        // photo-heavy disk paint can still be reshaped by the network weave.
         if !posts.isEmpty {
             let pinCount = userEngagedThisSession
                 ? pinnedPrefixCount(poolCount: posts.count)
-                : posts.count
+                : min(6, posts.count)
             let head = Array(posts.prefix(pinCount))
             let below = Array(posts.dropFirst(pinCount))
             var seen = Set(head.map(\.id))
@@ -882,24 +888,18 @@ final class HomeFeedStore {
             for post in clean {
                 guard seen.insert(post.id).inserted else { continue }
                 guard contentKeys.insert(post.homeFeedContentKey).inserted else { continue }
-                // Never append watched videos — written/text stay eligible.
-                if SparkDiscoveryEngine.isViewed(post),
-                   !(PlayPlatformBridge.isWrittenHomePost(post) && !Self.isHomeImageCard(post)) {
-                    continue
-                }
                 newcomers.append(post)
             }
-            let cleanedBelow = preservedBelow.filter {
-                (PlayPlatformBridge.isWrittenHomePost($0) && !Self.isHomeImageCard($0))
-                    || !SparkDiscoveryEngine.isViewed($0)
-            }
-            // Interest-rank newcomers (unviewed only) — do not dump raw recency under the pin.
+            // Prefer unviewed below the pin; keep LRV videos so the tail stays video-dense.
+            let cleanedBelow = Self.liveOnlyPosts(preservedBelow)
             let rankedNew = newcomers.isEmpty
                 ? []
                 : await rankForSessionAsync(newcomers)
-            let wovenNew = Self.weaveWrittenAmongMedia(rankedNew)
+            // Re-weave everything under the pin — newcomers alone used to append an image
+            // block under a photo-heavy cache head.
+            let wovenTail = Self.weaveWrittenAmongMedia(cleanedBelow + rankedNew)
 
-            let merged = head + cleanedBelow + wovenNew
+            let merged = head + wovenTail
             guard merged.map(\.id) != posts.map(\.id) else { return }
             var t = Transaction()
             t.disablesAnimations = true
@@ -1234,7 +1234,8 @@ final class HomeFeedStore {
     /// Drop offline Reddit / catalog fakes; keep real UUID-backed posts only
     /// (includes DE Million Post Corpus seeds + their comments).
     /// **Keeps R2 Sparks** — they render as SparkFeedCard on the main feed.
-    /// Hard-exclude watched **videos** — written/text posts are not “watched clips”.
+    /// Prefer unviewed media; keep viewed videos at the tail when needed so Home
+    /// never collapses to a photo pile (web `preferUnwatchedKeepingVideoFloor`).
     private static func liveOnlyPosts(_ posts: [CountryPost]) -> [CountryPost] {
         // NSFW never on Home — R2 adult packs route to Masquerade secrets.
         let base = posts
@@ -1257,14 +1258,34 @@ final class HomeFeedStore {
                 return !PlayPlatformBridge.isWrittenHomePost(post)
             }
         guard !base.isEmpty else { return [] }
-        return base.filter { post in
-            // Pure text/written can resurface; Home image cards (Reddit stills) follow
-            // the same once-seen rule as videos once EngagementTracker marks them.
+
+        var cold: [CountryPost] = []
+        var warmVideos: [CountryPost] = []
+        cold.reserveCapacity(base.count)
+        for post in base {
+            // Pure text/written can resurface.
             if PlayPlatformBridge.isWrittenHomePost(post), !isHomeImageCard(post) {
-                return true
+                cold.append(post)
+                continue
             }
-            return !SparkDiscoveryEngine.isViewed(post)
+            if SparkDiscoveryEngine.isViewed(post) {
+                if !isHomeImageCard(post) {
+                    warmVideos.append(post)
+                }
+                // Viewed image cards stay out (Reddit stills used to loop forever).
+                continue
+            }
+            cold.append(post)
         }
+
+        let coldVideos = cold.reduce(into: 0) { count, post in
+            if !isHomeImageCard(post) { count += 1 }
+        }
+        // Enough unviewed video → drop viewed. Otherwise keep viewed videos at the tail.
+        if coldVideos >= 8 || warmVideos.isEmpty {
+            return cold.isEmpty ? base : cold
+        }
+        return cold + SparkDiscoveryEngine.rankForDiscovery(warmVideos)
     }
 
     /// After a meaningful watch: drop this clip from upcoming Home rows (keep on-screen pin).
@@ -2017,20 +2038,19 @@ final class HomeFeedStore {
 
     /// Called the instant autoplay unlocks — seed sliding preload window at head.
     func warmVideosAfterAutoplayUnlock() {
-        FeedVideoFocus.shared.allowSilentPrewarm()
         guard FeedVideoFocus.shared.allowsFeedAVWarm else { return }
         FeedMediaPlane.shared.seedHead(feed: displayedPosts)
     }
 
-    /// Open / after-paint: Feed Media Plane decode-ahead (full galleries near head) + AV.
+    /// Open / after-paint: thumbs + inventory always; AV only after splash unlock.
     private func warmHead(lite: Bool = false) async {
-        // Instagram open: start muted Bunny edge + AV pool as soon as inventory exists.
-        FeedVideoFocus.shared.allowSilentPrewarm()
         let n = lite ? min(12, posts.count) : min(posts.count, 24)
         FeedMediaPlane.shared.inventoryDidUpdate(
             feed: displayedPosts,
             paintedCount: max(n, 1)
         )
+        // Splash preload + post-enter: seed AV when Feed AV gate is open.
+        guard FeedVideoFocus.shared.allowsFeedAVWarm else { return }
         FeedMediaPlane.shared.seedHead(feed: displayedPosts)
     }
 
@@ -2044,8 +2064,29 @@ final class HomeFeedStore {
         return post.hasVideo && post.playableVideoURL != nil
     }
 
+    /// Sparks / ShortForm first. Unprobed LongForm stays out of the warm queue until
+    /// Bunny probe-OK (404s were the “some videos don’t work” cases in device logs).
     static func feedWarmVideoQueue(from posts: [CountryPost]) -> [CountryPost] {
-        posts.filter(isFeedWarmVideo)
+        let videos = posts.filter(isFeedWarmVideo)
+        var sparks: [CountryPost] = []
+        var hubsOK: [CountryPost] = []
+        sparks.reserveCapacity(videos.count)
+        hubsOK.reserveCapacity(videos.count / 4)
+        for post in videos {
+            let raw = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post)
+            let url = raw.flatMap { MediaURLResolver.bunnyCDNURL(rewriting: $0) ?? $0 }
+            let isLong = url.map { MediaURLResolver.isLongFormPlaybackURL($0) } ?? false
+            if isLong || PlayPlatformBridge.isHubFeedCardVideo(post) {
+                if let url, BunnyHotPathGate.shared.shouldDeferWarm(url: url) {
+                    BunnyHotPathGate.shared.probeURL(url, postID: post.id)
+                    continue
+                }
+                hubsOK.append(post)
+            } else {
+                sparks.append(post)
+            }
+        }
+        return sparks + hubsOK
     }
 
     /// Index in the video-only queue for sliding-window warm. If the visible row is not a

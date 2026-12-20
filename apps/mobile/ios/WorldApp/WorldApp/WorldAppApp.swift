@@ -4,6 +4,7 @@ import UIKit
 @main
 struct WorldAppApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @Environment(\.scenePhase) private var scenePhase
     /// Created after first splash frame — never block cold open on hydrate.
     @State private var appState: AppState?
     @State private var showsLaunchSplash = true
@@ -38,6 +39,15 @@ struct WorldAppApp: App {
             .onOpenURL { url in
                 appState?.handleDeepLink(url)
             }
+            .onChange(of: scenePhase) { _, phase in
+                // Background only. Inactive (sheets / Control Center) must stay soft —
+                // hard hush there stalled Sparks/Feed on every overlay.
+                if phase == .background {
+                    Task { @MainActor in
+                        MediaPlaybackCoordinator.shared.noteResignActiveFromScene()
+                    }
+                }
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
                 Task { @MainActor in
                     CallSessionManager.shared.handleAppWillResignActive()
@@ -71,8 +81,8 @@ struct WorldAppApp: App {
         }
     }
 
-    /// Splash until Feed cache can paint (variable), floor for brand, hard cap so offline never spins forever.
-    /// No AV under splash — autoplay stays locked until dismiss + settle.
+    /// Splash until Feed videos are first-frame ready (product: preload under glow, then enter).
+    /// Audible autoplay stays locked until dismiss + unlock.
     @MainActor
     private func runLaunchSequence() async {
         PerformanceTelemetry.markIfAbsent("process_start")
@@ -93,9 +103,7 @@ struct WorldAppApp: App {
         appState = state
         Keyboard.installDismissOnOutsideTap()
 
-        // Bootstrap in parallel — do NOT block splash dismiss on push/VoIP.
-        // Feed mounts under splash (returning users are session-ready) and paints via
-        // FeedView → beginFreshSession; warmHead stays lite until autoplay unlocks.
+        // Bootstrap in parallel — Feed mounts under splash and beginFreshSession seeds AV.
         let boot = Task { @MainActor in
             await state.bootstrap()
             PerformanceTelemetry.milestoneFromLaunch(
@@ -110,11 +118,16 @@ struct WorldAppApp: App {
 
         await waitForSplashReady(state: state, started: splashStarted)
 
-        withAnimation(.easeOut(duration: 0.28)) {
+        // Attach paused ready layers UNDER the glow — splash lift must never flash void.
+        await paintFeedHeadUnderSplash()
+
+        withAnimation(.easeOut(duration: 0.22)) {
             showsLaunchSplash = false
             state.isLaunchSplashVisible = false
         }
-        // WhisperKit competes with Feed HLS for RAM/CPU at unlock — wait until settle.
+        FeedVideoFocus.shared.setLaunchSplashVisible(false)
+        FeedVideoFocus.shared.armSplashLayerPaint(false)
+        // WhisperKit competes with Feed AV for RAM/CPU at unlock — wait until settle.
         Task(priority: .background) {
             try? await Task.sleep(nanoseconds: 25_000_000_000)
             TranscriptService.warmModelInBackground()
@@ -125,20 +138,69 @@ struct WorldAppApp: App {
             meta: [
                 "didPaint": HomeFeedStore.shared.didPaint ? "1" : "0",
                 "posts": "\(HomeFeedStore.shared.displayedPosts.count)",
+                "ready": "\(BunnyFilmEngine.shared.readyCount())",
             ]
         )
 
-        // Unlock quickly after splash — Feed should warm like Sparks (not wait ~0.5s+).
+        // Unlock audible play — layers already show frame 0 from under-splash mount.
         FeedVideoFocus.shared.unlockAutoplayAfterFirstPaint(delayMs: 0)
         _ = boot
     }
 
-    /// Floor ~0.4s brand glow; wait for Feed paint when authed; hard cap ~3.5s.
+    /// Mount the full first viewport as paused frame-0 while Matterya glow still covers Feed.
+    @MainActor
+    private func paintFeedHeadUnderSplash() async {
+        let videos = HomeFeedStore.feedWarmVideoQueue(from: HomeFeedStore.shared.displayedPosts)
+        guard !videos.isEmpty else { return }
+
+        FeedVideoFocus.shared.armSplashLayerPaint(true)
+        HomeFeedStore.shared.warmVideosAfterAutoplayUnlock()
+
+        let paintCount = min(
+            BunnyFilmBudget.splashViewportPaintCount,
+            videos.count,
+            BunnyFilmBudget.maxSlots(for: .feed)
+        )
+        let headIDs = Array(videos.prefix(paintCount).map(\.id))
+        await BunnyFilmEngine.shared.awaitReady(postIDs: headIDs, timeout: 1.4)
+
+        // Force decoder paint on every ready head buffer (layer attach follows in SwiftUI).
+        for id in headIDs {
+            if let p = BunnyFilmEngine.shared.playerIfReady(id) {
+                BunnyFilmEngine.forcePausedLayerPaint(p)
+            }
+        }
+        NotificationCenter.default.post(name: .feedSplashLayerPaint, object: nil)
+
+        let need = min(paintCount, max(3, paintCount - 1))
+        for _ in 0..<12 {
+            let ready = headIDs.filter { BunnyFilmEngine.shared.isReady($0) }.count
+            if ready >= need {
+                try? await Task.sleep(nanoseconds: 70_000_000)
+                break
+            }
+            HomeFeedStore.shared.warmVideosAfterAutoplayUnlock()
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        // Settle so AVPlayerLayer contents are non-nil before glow lifts.
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        PerformanceTelemetry.milestoneFromLaunch(
+            "splash_layers_painted",
+            surface: "feed",
+            meta: [
+                "ready": "\(BunnyFilmEngine.shared.readyCount())",
+                "viewport": "\(paintCount)",
+            ]
+        )
+    }
+
+    /// Floor ~0.4s brand → inventory → warm full first viewport under glow → enter.
     @MainActor
     private func waitForSplashReady(state: AppState, started: Date) async {
         let floor: TimeInterval = 0.40
-        let paintBudget: TimeInterval = 2.80
-        let hardCap: TimeInterval = 3.50
+        let inventoryBudget: TimeInterval = 3.0
+        let softReadyAt: TimeInterval = 3.2
+        let hardCap: TimeInterval = 8.5
 
         // Brand floor first so the glow always reads once.
         let elapsedFloor = Date().timeIntervalSince(started)
@@ -151,19 +213,86 @@ struct WorldAppApp: App {
             return
         }
 
-        // Wait until Feed painted from cache/network, or budgets expire.
-        while Date().timeIntervalSince(started) < hardCap {
+        // 1) Wait for Feed row inventory (needed before video warm).
+        while Date().timeIntervalSince(started) < inventoryBudget {
             if HomeFeedStore.shared.didPaint || !HomeFeedStore.shared.displayedPosts.isEmpty {
                 PerformanceTelemetry.milestoneFromLaunch("feed_did_paint", surface: "feed")
-                // Tiny yield so first cells can layout under the glow.
-                try? await Task.sleep(nanoseconds: 50_000_000)
-                return
+                break
             }
-            // After paint budget, leave splash even if still empty (offline / cold API).
-            if Date().timeIntervalSince(started) >= paintBudget {
-                return
-            }
-            try? await Task.sleep(nanoseconds: 50_000_000)
+            try? await Task.sleep(nanoseconds: 40_000_000)
         }
+
+        let feed = HomeFeedStore.shared.displayedPosts
+        let videos = HomeFeedStore.feedWarmVideoQueue(from: feed)
+        guard !videos.isEmpty else {
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            return
+        }
+
+        // 2) Tip-first silent AV under Matterya glow (full viewport ahead in parallel).
+        FeedVideoFocus.shared.allowSilentPrewarm()
+        HomeFeedStore.shared.warmVideosAfterAutoplayUnlock()
+
+        let tipID = videos[0].id
+        let target = min(
+            BunnyFilmBudget.splashReadyTarget,
+            videos.count,
+            BunnyFilmBudget.maxSlots(for: .feed)
+        )
+        // Soft path still wants most of the viewport (not tip-only).
+        let softTarget = min(max(3, target - 1), target)
+        let headIDs = Array(videos.prefix(target).map(\.id))
+        var lastReseed = Date()
+
+        // 3) Hold until contiguous first-viewport is frame-0 ready.
+        while Date().timeIntervalSince(started) < hardCap {
+            let tipOK = BunnyFilmEngine.shared.isReady(tipID)
+            let headReady = headIDs.reduce(0) { $0 + (BunnyFilmEngine.shared.isReady($1) ? 1 : 0) }
+            let poolReady = BunnyFilmEngine.shared.readyCount()
+            let elapsed = Date().timeIntervalSince(started)
+
+            if tipOK, headReady >= target {
+                await BunnyFilmEngine.shared.awaitReady(postIDs: headIDs, timeout: 0.45)
+                PerformanceTelemetry.milestoneFromLaunch(
+                    "splash_videos_ready",
+                    surface: "feed",
+                    meta: [
+                        "head": "\(headReady)",
+                        "pool": "\(poolReady)",
+                        "target": "\(target)",
+                    ]
+                )
+                try? await Task.sleep(nanoseconds: 40_000_000)
+                return
+            }
+            // Soft: tip + most of viewport after ~3.2s (weak network).
+            if elapsed >= softReadyAt, tipOK, headReady >= softTarget {
+                await BunnyFilmEngine.shared.awaitReady(
+                    postIDs: Array(headIDs.prefix(softTarget)),
+                    timeout: 0.35
+                )
+                PerformanceTelemetry.milestoneFromLaunch(
+                    "splash_videos_soft",
+                    surface: "feed",
+                    meta: [
+                        "head": "\(headReady)",
+                        "pool": "\(poolReady)",
+                        "target": "\(target)",
+                    ]
+                )
+                return
+            }
+            if headReady < target, Date().timeIntervalSince(lastReseed) >= 0.45 {
+                lastReseed = Date()
+                HomeFeedStore.shared.warmVideosAfterAutoplayUnlock()
+            }
+            try? await Task.sleep(nanoseconds: 40_000_000)
+        }
+
+        PerformanceTelemetry.milestoneFromLaunch(
+            "splash_videos_timeout",
+            surface: "feed",
+            meta: ["ready": "\(BunnyFilmEngine.shared.readyCount())"]
+        )
     }
 }
