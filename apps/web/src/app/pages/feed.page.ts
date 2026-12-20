@@ -929,6 +929,8 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   private usingThinFeed = false;
   private endlessObserver: IntersectionObserver | null = null;
   private loadMoreWalks = 0;
+  /** Brand tap / Try again — allow a full spine replace. Quiet network refresh must not. */
+  private hardRefreshRequested = false;
   /** Min short videos (Sparks/TikTok family) we want woven into Home. */
   private static readonly MIN_HOME_SHORTFORM = 14;
   /** Deep buffer target — iOS minBufferedPool spirit. */
@@ -1130,12 +1132,13 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       // ignore
     }
     this.noteClipWatched(post.id);
-    // iOS: watched leaves the queue → refill from the Sparks/Hubs pool (never starve).
+    // iOS: watched leaves the queue → soft-refill under the live pin (never reshuffle
+    // the card the user is watching).
     const unwatchedVideos = this.posts.filter(
       (p) => this.isVideo(p) && !this.viewedVideoIds.has(p.id)
     ).length;
     if (unwatchedVideos < FeedPageComponent.MIN_HOME_BUFFER) {
-      void this.refillHomeFromPools(true);
+      void this.refillHomeFromPools(false);
     }
   }
 
@@ -1152,6 +1155,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     this.homeSparksSurfaceCursor = null;
     this.sparksRailSession = null;
     this.hubsRailSession = null;
+    this.hardRefreshRequested = true;
     void this.refresh();
   }
 
@@ -1829,8 +1833,8 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
     this.paint();
     this.scheduleAutoplayUnlock();
     void this.warmPostersAfterPaint();
-    // Cache can be Sparks-starved — refill from the big pool immediately.
-    void this.refillHomeFromPools(true);
+    // Cache can be Sparks-starved — soft-refill under the pin (never reshuffle).
+    void this.refillHomeFromPools(false);
     void this.refreshSparksRail(true);
     void this.loadNewOnHubs(true);
     void this.loadRailNews();
@@ -2144,17 +2148,21 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         }
       }
 
-      // Soft-merge ONLY when returning from Sparks (keep scroll place). Fresh Home visits
-      // always replace — soft-merge was pinning poster-only / image heads forever.
-      if (hadCachedPaint && feed.length && (this.returningFromSparks || this.pendingRestoreFocusId)) {
-        const pin = Math.min(this.posts.length, Math.max(8, this.posts.length));
-        this.posts = this.contentCache.softMergePreservingHead(this.posts, feed, pin);
-        this.ratios.clear();
-        this.stickyRatios.clear();
-        this.zeroStreak.clear();
-        this.observedIds.clear();
-        this.focusObserver?.disconnect();
-        this.focusObserver = null;
+      // Never yank a playing video for a quiet background refresh. Full replace only
+      // on cold open or explicit hard refresh (brand tap / Try again).
+      const allowFullReplace =
+        this.hardRefreshRequested || (!hadCachedPaint && !this.focusPostId);
+      this.hardRefreshRequested = false;
+      if (feed.length && hadCachedPaint && !allowFullReplace) {
+        // Keep the live pin (focused card / return-from-Sparks place); merge below.
+        if (this.returningFromSparks || this.pendingRestoreFocusId) {
+          const pin = Math.min(this.posts.length, Math.max(8, this.posts.length));
+          const focus = this.focusPostId;
+          this.posts = this.contentCache.softMergePreservingHead(this.posts, feed, pin);
+          if (focus && this.posts.some((p) => p.id === focus)) this.focusPostId = focus;
+        } else {
+          this.mergeTopUpUnderWatchPin(feed);
+        }
       } else if (feed.length) {
         this.posts = this.weaveHomeMix(this.demoteRecentHead(feed));
         this.focusPostId = null;
@@ -2183,7 +2191,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       // Keep draining Sparks/Hubs after paint when still short / quiet.
       void this.applyVideoTopUpAfterPaint(earlyTopPromise);
       if (!this.posts.length) {
-        void this.refillHomeFromPools(true);
+        void this.refillHomeFromPools(false);
       }
       window.setTimeout(() => {
         void this.freshenFeedHead();
@@ -2212,9 +2220,39 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   }
 
   /**
-   * iOS HomeFeedStore post-paint spark+hub top-up. Thin /v1/feed can be image-lane
-   * only for auth — never leave that photo wall pinned. Re-weave when shortform is
-   * scarce; soft-merge under the live pin when the mix is already healthy.
+   * Merge Sparks/Hubs under the live watch pin. Never reshuffles cards above /
+   * including the focused video — that yanked AV mid-play.
+   */
+  private mergeTopUpUnderWatchPin(extra: CountryPost[]): void {
+    if (!extra.length) return;
+    if (!this.posts.length) {
+      this.posts = this.weaveHomeMix(this.demoteRecentHead(extra));
+      this.persistHomeCache();
+      this.paint();
+      this.scheduleAutoplayUnlock();
+      return;
+    }
+    const focus = this.focusPostId;
+    const focusIdx = focus ? this.posts.findIndex((p) => p.id === focus) : -1;
+    // Pin through the focused card (and a couple above) so the playing clip stays put.
+    const pin = Math.min(
+      this.posts.length,
+      Math.max(focusIdx >= 0 ? focusIdx + 1 : 3, 3)
+    );
+    const merged = this.contentCache.softMergePreservingHead(this.posts, extra, pin);
+    const head = merged.slice(0, pin);
+    const wovenTail = this.weaveHomeMix(merged.slice(pin));
+    this.posts = [...head, ...wovenTail];
+    if (focus && this.posts.some((p) => p.id === focus)) {
+      this.focusPostId = focus;
+    }
+    this.persistHomeCache();
+    this.paint();
+  }
+
+  /**
+   * iOS HomeFeedStore post-paint spark+hub top-up. Soft-merge under the live pin —
+   * never full-reweave while Home already has cards (that refreshed mid-video).
    */
   private async applyVideoTopUpAfterPaint(
     earlyTop: Promise<CountryPost[]>
@@ -2225,48 +2263,13 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         return;
       }
       const extra = await earlyTop;
-      const shortCount = this.posts.filter((p) => {
-        const k = this.homeKind(p);
-        return k === 'shortform' || k === 'tiktok';
-      }).length;
-      const videoCount = this.posts.filter((p) => this.isVideo(p)).length;
-      const imageHeavy =
-        shortCount < FeedPageComponent.MIN_HOME_SHORTFORM ||
-        videoCount < FeedPageComponent.MIN_HOME_SHORTFORM;
       if (extra.length) {
-        if (imageHeavy || !this.posts.length) {
-          const combined = breakAdjacentSameMedia(
-            dedupeHomeFeedContent([...extra, ...this.posts])
-          );
-          this.posts = this.weaveHomeMix(this.demoteRecentHead(combined));
-          this.focusPostId = null;
-          this.ratios.clear();
-          this.stickyRatios.clear();
-          this.zeroStreak.clear();
-          this.observedIds.clear();
-          this.focusObserver?.disconnect();
-          this.focusObserver = null;
-        } else {
-          const pin = Math.min(this.posts.length, 4);
-          const merged = this.contentCache.softMergePreservingHead(
-            this.posts,
-            extra,
-            pin
-          );
-          const head = merged.slice(0, pin);
-          const wovenTail = this.weaveHomeMix(merged.slice(pin));
-          this.posts = [...head, ...wovenTail];
-        }
-        this.persistHomeCache();
-        this.paint();
-        this.scheduleAutoplayUnlock();
+        this.mergeTopUpUnderWatchPin(extra);
       }
-      // Keep draining the big Sparks pool when still short on shortform.
-      void this.refillHomeFromPools(
-        imageHeavy || shortCount < FeedPageComponent.MIN_HOME_SHORTFORM
-      );
+      // Quiet buffer refill under the pin — never force a full reshuffle.
+      void this.refillHomeFromPools(false);
     } catch {
-      void this.refillHomeFromPools(true);
+      void this.refillHomeFromPools(false);
     }
   }
 
@@ -2405,8 +2408,9 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   }
 
   /**
-   * iOS post-paint soft-merge of spark+hub top-ups — always runs so Home keeps
-   * pulling unwatched Sparks from the big pool (not gated on "already have N videos").
+   * iOS post-paint soft-merge of spark+hub top-ups — always under the watch pin.
+   * `force` only means "fetch even if buffers look full" — never a full reshuffle
+   * while the user is on a video.
    */
   private async refillHomeFromPools(force: boolean): Promise<void> {
     try {
@@ -2433,7 +2437,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         hubLimit: force ? 10 : 6,
         maxSparkPages: force ? 3 : 2,
         timeoutMs: force ? 9000 : 8000,
-        allowViewedFallback: true,
+        allowViewedFallback: !this.posts.length,
       });
       if (!extra.length) {
         if (this.feedCursor && this.posts.length < FeedPageComponent.MIN_HOME_BUFFER) {
@@ -2441,39 +2445,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
         }
         return;
       }
-      const focus = this.focusPostId;
-      // Image-poor Home: re-weave the full mix so Sparks/Hubs are not stuck under a photo head.
-      // Use MIN_HOME_SHORTFORM (not half) so a mostly-photo spine still gets a full reshuffle.
-      if (
-        force &&
-        shortCount < FeedPageComponent.MIN_HOME_SHORTFORM
-      ) {
-        const combined = breakAdjacentSameMedia(
-          dedupeHomeFeedContent([...extra, ...this.posts])
-        );
-        this.posts = this.weaveHomeMix(this.demoteRecentHead(combined));
-        this.focusPostId = null;
-        this.ratios.clear();
-        this.stickyRatios.clear();
-        this.zeroStreak.clear();
-        this.observedIds.clear();
-        this.focusObserver?.disconnect();
-        this.focusObserver = null;
-      } else {
-        const pin = Math.min(
-          this.posts.length,
-          Math.max(2, this.posts.findIndex((p) => p.id === focus) + 1 || 3)
-        );
-        // Soft-merge under the live pin (iOS softMergePreservingHead) then weave newcomers.
-        const merged = this.contentCache.softMergePreservingHead(this.posts, extra, pin);
-        const head = merged.slice(0, pin);
-        const wovenTail = this.weaveHomeMix(merged.slice(pin));
-        this.posts = [...head, ...wovenTail];
-        if (focus && this.posts.some((p) => p.id === focus)) this.focusPostId = focus;
-      }
-      this.persistHomeCache();
-      this.paint();
-      void this.freshenFeedHead();
+      this.mergeTopUpUnderWatchPin(extra);
       if (this.posts.length < FeedPageComponent.MIN_HOME_BUFFER && this.feedCursor) {
         void this.loadMore();
       }
@@ -2507,8 +2479,11 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       if (!head.length) return;
       const freshened = await this.playback.freshenPosts(head, 6);
       const byId = new Map(freshened.map((p) => [p.id, p]));
+      const focus = this.focusPostId;
       let changed = false;
       this.posts = this.posts.map((p) => {
+        // Never replace the focused card object mid-play — remount kills AV.
+        if (focus && p.id === focus) return p;
         const next = byId.get(p.id);
         if (!next || next === p) return p;
         changed = true;
@@ -2516,8 +2491,6 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
       });
       if (changed) {
         this.paint();
-        // Freshen swaps media URLs — remount playGate winner if needed.
-        this.scheduleAutoplayUnlock();
       }
     } catch {
       // best-effort
@@ -2896,6 +2869,7 @@ export class FeedPageComponent implements OnInit, AfterViewChecked, OnDestroy {
   }
 
   retryFeed(): void {
+    this.hardRefreshRequested = true;
     void this.refresh();
   }
 
