@@ -819,6 +819,11 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
    * tip paint. Sparks keeps true for swipe autoplay.
    */
   @Input() autoplayWhenVisible = true;
+  /**
+   * Sparks: only the active reel may claim the global play slot / autoplay.
+   * Warm neighbors stay mounted for buffer but must not pause the tip film.
+   */
+  @Input() playbackActive = true;
   /** Intersection ratio to start autoplay (Sparks uses a higher band so off-screen warm slots do not steal). */
   @Input() playWhenVisibleRatio = 0.12;
   @Input() keepVisibleRatio = 0.08;
@@ -1124,6 +1129,16 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     if (changes['startTime'] && !changes['startTime'].firstChange) {
       this.startTimeApplied = false;
       this.applyStartTime(this.videoRef?.nativeElement);
+    }
+    if (changes['playbackActive'] && this.videoRef?.nativeElement) {
+      const v = this.videoRef.nativeElement;
+      if (this.playbackActive) {
+        this.userPaused = false;
+        this.autoPaused = false;
+        this.requestAutoplay(v);
+      } else {
+        this.holdPausedWithoutStealing(v);
+      }
     }
   }
 
@@ -1521,6 +1536,11 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
           detail.ownerId === this.playerInstanceId ||
           (!!postKey && detail.ownerId === postKey);
         if (mine) return;
+        // Warm Sparks neighbors never fight the tip reel for focus.
+        if (!this.playbackActive) {
+          this.holdPausedWithoutStealing(video);
+          return;
+        }
         if (!video.paused && !video.ended) {
           this.autoPaused = true;
           video.pause();
@@ -1530,6 +1550,7 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
       // Session released — do NOT wake every in-view player. That raced two
       // Feed cards into dual autoplay when both shared the viewport. The Feed
       // playGate remount / IntersectionObserver elects the next winner.
+      if (!this.playbackActive) return;
       if (!this.isInView || this.userPaused) return;
       if (!video.paused && !video.ended) return;
       if (this.pauseWhenOutOfView) return;
@@ -1553,6 +1574,11 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
             this.isInView = false;
           }
           // Sticky keep band: between keep–play keep prior in-view state.
+          if (!this.playbackActive) {
+            // Warm/buffer only — never autoplay or hold the global slot.
+            this.holdPausedWithoutStealing(video);
+            continue;
+          }
           if (this.isInView) {
             if (typeof document !== 'undefined' && document.hidden) return;
             if (this.adsEnabled && !this.adDecisionMade) {
@@ -1642,6 +1668,11 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   }
 
   private requestAutoplay(video: HTMLVideoElement): void {
+    // Warm Sparks neighbors: never claim/play — tip reel stays exclusive.
+    if (!this.playbackActive) {
+      this.holdPausedWithoutStealing(video);
+      return;
+    }
     // Feed: paint first frame paused — never steal the play slot for silent autoplay.
     if (!this.autoplayWhenVisible) {
       // Already playing (user tap) or user mid-clip pause — leave alone.
@@ -1660,6 +1691,20 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     if (!video.paused && !video.ended) return;
     if (!this.tryClaimPlaybackSlot()) return;
     this.safePlay(video);
+  }
+
+  /** Pause quietly without releasing/claiming the global content slot. */
+  private holdPausedWithoutStealing(video: HTMLVideoElement): void {
+    try {
+      if (!video.paused && !video.ended) {
+        this.autoPaused = true;
+        video.pause();
+      }
+    } catch {
+      // ignore
+    }
+    // If a warm neighbor somehow held the slot, free it so the tip can play.
+    this.releasePlaybackSlotIfOwner();
   }
 
   /** Seek/hold frame 0 so the card shows film chrome without playing. */

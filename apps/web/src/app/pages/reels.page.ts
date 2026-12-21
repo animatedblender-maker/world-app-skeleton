@@ -112,8 +112,9 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
                 [startTime]="handoffStartTime(post, i)"
                 centerOverlayMode="on-click"
                 [showMute]="false"
-                [playWhenVisibleRatio]="0.55"
-                [keepVisibleRatio]="0.35"
+                [playbackActive]="i === activeIndex"
+                [playWhenVisibleRatio]="0.45"
+                [keepVisibleRatio]="0.2"
                 (viewed)="recordView(post)"
                 (mediaError)="onReelMediaError(post)"
               ></app-video-player>
@@ -1298,11 +1299,11 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
   readonly showsOpenPostAction = false;
 
   /**
-   * Instagram-class warm band: mount tip + next 3, deep-preload next 2.
-   * Bytes come from Bunny slug Range warm — no /v1/playback wait between swipes.
+   * Warm band: mount tip + next 2 for buffer. Only active has playbackActive —
+   * neighbors must not claim the global play slot (was pausing tip mid-play).
    */
-  private static readonly WARM_AHEAD = 3;
-  private static readonly DEEP_AHEAD = 2;
+  private static readonly WARM_AHEAD = 2;
+  private static readonly DEEP_AHEAD = 1;
   private static readonly WARM_BEHIND = 1;
 
   private seeded = false;
