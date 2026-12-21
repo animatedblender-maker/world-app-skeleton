@@ -157,6 +157,7 @@ import { VideoPlayerComponent } from './video-player.component';
             [showMute]="true"
             [preload]="'auto'"
             [autoplayWhenVisible]="false"
+            [blockDownload]="true"
             [centerOverlayMode]="isReel ? 'on-click' : 'always'"
             [tapBehavior]="isReel ? 'emit' : 'toggle'"
             (videoTap)="onVideoTap()"

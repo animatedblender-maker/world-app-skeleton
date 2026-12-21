@@ -44,6 +44,7 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
               [tapToRevealControls]="true"
               [allowsFullscreen]="true"
               [pauseWhenOutOfView]="false"
+              [blockDownload]="true"
               centerOverlayMode="on-click"
               (timeUpdate)="onTime($event)"
               (playState)="onPlayState($event)"

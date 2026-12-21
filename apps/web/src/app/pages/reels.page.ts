@@ -111,11 +111,13 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
                 [preload]="preloadFor(i)"
                 [startTime]="handoffStartTime(post, i)"
                 [loop]="true"
+                [blockDownload]="true"
                 centerOverlayMode="on-click"
                 [showMute]="false"
                 [playbackActive]="i === activeIndex"
-                [playWhenVisibleRatio]="0.45"
-                [keepVisibleRatio]="0.2"
+                [pauseWhenOutOfView]="false"
+                [playWhenVisibleRatio]="0.35"
+                [keepVisibleRatio]="0.12"
                 (viewed)="recordView(post)"
                 (mediaError)="onReelMediaError(post)"
               ></app-video-player>
@@ -1480,8 +1482,8 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       requestAnimationFrame(() => this.resumeActiveReelVideo());
       window.setTimeout(() => this.resumeActiveReelVideo(), 120);
     }
-    // iOS onNearEnd — request next catalog well before the tail.
-    if (idx >= this.videoPosts.length - 8) {
+    // Endless Sparks — pull next pages well before the tail (Instagram-class).
+    if (idx >= this.videoPosts.length - 4 || this.videoPosts.length < 24) {
       void this.loadMoreReels();
     }
   }
@@ -2329,46 +2331,51 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       // In-pager IDs only — viewed ledger on exclude caused the same-clip loop.
       const excludeIds = this.videoPosts.map((p) => p.id).filter(Boolean);
       let walks = 0;
-      while (this.sparksCursor && walks < 14 && this.videoPosts.length < before + 20) {
+      // If cursor died, still try a fresh first page + discover (endless feel).
+      let cursor = this.sparksCursor;
+      while (walks < 16 && this.videoPosts.length < before + 24) {
         walks += 1;
         const surface = await this.surface.fetchSparksPages(40, {
-          startingCursor: this.sparksCursor,
+          startingCursor: cursor || undefined,
           maxPages: 5,
           excludeIds,
           session: this.sparksPlayerSession,
           skipIds: excludeIds,
         });
         this.sparksCursor = surface.nextCursor;
+        cursor = surface.nextCursor;
         if (surface.session) this.sparksPlayerSession = surface.session;
         if (surface.items.length) {
-          // Sync slug stamp — never block loadMore on /v1/playback.
           void this.playback.freshenPosts(surface.items.slice(0, 8), 8).catch(() => undefined);
-          // Prefer unwatched append; allow viewed only when cold set is thin.
           this.appendPlayable(surface.items, {
-            allowViewed: this.videoPosts.length < before + 6,
+            allowViewed: this.videoPosts.length < before + 10,
           });
           this.playback.warmSlugs(surface.items.slice(0, 4), 384 * 1024);
           for (const p of surface.items) {
             if (p?.id) excludeIds.push(p.id);
           }
         }
-        if (!this.sparksCursor) break;
+        if (!cursor) break;
       }
       if (this.videoPosts.length > before) return;
 
-      // Cursor exhausted — GraphQL last resort, then soft-recycle viewed at the tail only.
+      // Cursor exhausted — GraphQL last resort, then soft-recycle viewed at the tail.
       const discovered = await this.postsService
-        .discoverSparks(48, this.videoPosts.map((p) => p.id).slice(0, 48))
+        .discoverSparks(64, this.videoPosts.map((p) => p.id).slice(0, 64))
         .catch(() => [] as CountryPost[]);
       if (discovered.length) {
         void this.playback.freshenPosts(discovered.slice(0, 8), 8).catch(() => undefined);
-        this.appendPlayable(discovered, { allowViewed: false });
+        this.appendPlayable(discovered, { allowViewed: true });
         this.playback.warmSlugs(discovered.slice(0, 4), 384 * 1024);
         if (this.videoPosts.length > before) return;
       }
-      // Soft-recycle only when the deck is truly starved — never as the normal path.
-      if (this.videoPosts.length < 12) {
+      // Soft-recycle viewed clips at the tail so swipe never dead-ends.
+      if (this.videoPosts.length < before + 8) {
         this.appendPlayable(this.posts, { allowViewed: true });
+      }
+      if (this.videoPosts.length < before + 4 && this.viewedPostIds.size) {
+        const recycled = this.posts.filter((p) => this.viewedPostIds.has(p.id));
+        this.appendPlayable(recycled, { allowViewed: true });
       }
     } finally {
       this.loadingMore = false;
@@ -2385,7 +2392,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       this.videoPosts.map((p) => homeFeedContentKey(p)).filter(Boolean)
     );
     const keepHead = this.continuePostId;
-    const allowViewed = !!opts.allowViewed || this.videoPosts.length < 12;
+    const allowViewed = !!opts.allowViewed || this.videoPosts.length < 20;
     const added: CountryPost[] = [];
     let prevKey =
       this.videoPosts.length > 0
@@ -2398,7 +2405,11 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       if (key && seenKeys.has(key)) continue;
       if (this.viewedPostIds.has(post.id) && post.id !== keepHead && !allowViewed) continue;
       if (!this.passesFeedback(post) || isAdultPost(post)) continue;
-      const src = this.playback.resolvedSrc(post) || this.rawVideoUrl(post);
+      // Bunny slug first — never drop endless appends waiting on /v1/playback.
+      const src =
+        bunnyPlayUrl(post.media_url) ||
+        this.playback.resolvedSrc(post) ||
+        this.rawVideoUrl(post);
       if (!src) continue;
       this.resolvedSrc.set(post.id, src);
       // Defer same-media neighbor — never stack identical clips back-to-back.

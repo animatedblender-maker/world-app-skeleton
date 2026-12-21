@@ -38,6 +38,9 @@ import { AdsService, type AdSlotModel } from '../core/services/ads.service';
         [attr.preload]="preload"
         [loop]="loop"
         playsinline
+        [attr.controlsList]="blockDownload ? 'nodownload noplaybackrate noremoteplayback' : null"
+        [attr.disablePictureInPicture]="blockDownload ? '' : null"
+        (contextmenu)="onContextMenu($event)"
         (click)="onVideoTap(videoEl, $event)"
         (timeupdate)="onTimeUpdate(videoEl)"
         (loadedmetadata)="onLoaded(videoEl)"
@@ -803,6 +806,8 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   @Input() preload: 'none' | 'metadata' | 'auto' = 'metadata';
   /** Sparks / iOS Reels — clip repeats until the user swipes away. */
   @Input() loop = false;
+  /** Block browser save/download / PiP-save affordances (Sparks + Feed film). */
+  @Input() blockDownload = false;
   @Input() showMute = true;
   /** iOS/Android Matterya chrome: matte play, scrubber, mute, fullscreen. */
   @Input() showsControls = false;
@@ -1143,6 +1148,12 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
         this.holdPausedWithoutStealing(v);
       }
     }
+  }
+
+  onContextMenu(event: Event): void {
+    if (!this.blockDownload) return;
+    event.preventDefault();
+    event.stopPropagation();
   }
 
   onVideoTap(video: HTMLVideoElement, event: Event): void {
@@ -1595,6 +1606,19 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
             this.holdPausedWithoutStealing(video);
             continue;
           }
+          // Sparks tip reel: IO must never pause mid-swipe (scale/snap dips ratio).
+          // Parent flips playbackActive when the user lands on another Spark.
+          if (!this.pauseWhenOutOfView) {
+            this.isInView = true;
+            if (typeof document !== 'undefined' && document.hidden) return;
+            if (this.adsEnabled && !this.adDecisionMade) {
+              void this.prepareAdIfNeeded(video);
+            } else {
+              this.requestAutoplay(video);
+            }
+            this.autoPaused = false;
+            continue;
+          }
           if (this.isInView) {
             if (typeof document !== 'undefined' && document.hidden) return;
             if (this.adsEnabled && !this.adDecisionMade) {
@@ -1603,7 +1627,7 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
               this.requestAutoplay(video);
             }
             this.autoPaused = false;
-          } else if (this.pauseWhenOutOfView && (wasInView || !video.paused)) {
+          } else if (wasInView || !video.paused) {
             if (!video.paused && !video.ended) {
               this.autoPaused = true;
               video.pause();
@@ -1611,9 +1635,6 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
             // Free the global slot so the next Sparks/Feed winner can autoplay
             // without requiring a manual play tap.
             this.releasePlaybackSlotIfOwner();
-          } else if (!this.pauseWhenOutOfView) {
-            // Stay "in view" for resume/autoplay bookkeeping while scrolled.
-            this.isInView = true;
           }
         }
       },
