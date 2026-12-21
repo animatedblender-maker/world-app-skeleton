@@ -814,6 +814,11 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
    * Hubs watch sets false so scrolling related keeps the film playing (YouTube).
    */
   @Input() pauseWhenOutOfView = true;
+  /**
+   * When false (Feed Home), stay paused on the first decoded frame — Instagram-class
+   * tip paint. Sparks keeps true for swipe autoplay.
+   */
+  @Input() autoplayWhenVisible = true;
   /** Intersection ratio to start autoplay (Sparks uses a higher band so off-screen warm slots do not steal). */
   @Input() playWhenVisibleRatio = 0.12;
   @Input() keepVisibleRatio = 0.08;
@@ -1637,6 +1642,14 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   }
 
   private requestAutoplay(video: HTMLVideoElement): void {
+    // Feed: paint first frame paused — never steal the play slot for silent autoplay.
+    if (!this.autoplayWhenVisible) {
+      // Already playing (user tap) or user mid-clip pause — leave alone.
+      if (!video.paused && !video.ended) return;
+      if (this.userPaused) return;
+      this.paintFirstFramePaused(video);
+      return;
+    }
     if (this.adsEnabled && !this.adDecisionMade) {
       void this.prepareAdIfNeeded(video);
       return;
@@ -1647,6 +1660,46 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     if (!video.paused && !video.ended) return;
     if (!this.tryClaimPlaybackSlot()) return;
     this.safePlay(video);
+  }
+
+  /** Seek/hold frame 0 so the card shows film chrome without playing. */
+  private paintFirstFramePaused(video: HTMLVideoElement): void {
+    try {
+      if (!video.paused && !video.ended) video.pause();
+    } catch {
+      // ignore
+    }
+    this.releasePlaybackSlotIfOwner();
+    const hold = () => {
+      try {
+        if (video.currentTime > 0.05) video.currentTime = 0;
+      } catch {
+        // ignore
+      }
+      try {
+        if (!video.paused) video.pause();
+      } catch {
+        // ignore
+      }
+      this.isPlaying = false;
+      this.autoPaused = true;
+      try {
+        this.cdr.detectChanges();
+      } catch {
+        // destroyed
+      }
+    };
+    if (video.readyState >= 2) {
+      hold();
+      return;
+    }
+    const once = () => {
+      video.removeEventListener('loadeddata', once);
+      video.removeEventListener('canplay', once);
+      hold();
+    };
+    video.addEventListener('loadeddata', once);
+    video.addEventListener('canplay', once);
   }
 
   openAdLink(event: Event): void {

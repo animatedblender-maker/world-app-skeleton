@@ -140,7 +140,8 @@ import { VideoPlayerComponent } from './video-player.component';
             <span class="hubs-label">Hubs</span>
           </button>
 
-          <!-- iOS playGate: only the Feed focus winner mounts AV. Others stay poster + play. -->
+          <!-- iOS playGate: only the Feed focus winner mounts AV. Others stay poster + play.
+               Feed keeps film paused on first frame (Instagram tip paint); Sparks autoplays. -->
           <app-video-player
             *ngIf="playGate && mediaSrc; else posterFloor"
             class="feed-media-player"
@@ -154,8 +155,9 @@ import { VideoPlayerComponent } from './video-player.component';
             [tapToRevealControls]="isLongFormHub"
             [allowsFullscreen]="isLongFormHub"
             [showMute]="true"
-            [preload]="'metadata'"
-            [centerOverlayMode]="isReel ? 'on-click' : 'never'"
+            [preload]="'auto'"
+            [autoplayWhenVisible]="false"
+            [centerOverlayMode]="isReel ? 'on-click' : 'always'"
             [tapBehavior]="isReel ? 'emit' : 'toggle'"
             (videoTap)="onVideoTap()"
             (viewed)="onClipViewed()"
