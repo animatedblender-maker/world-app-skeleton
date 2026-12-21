@@ -31,8 +31,9 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
 
 const SPARKS_VIEWED_KEY = 'matterya.sparks.viewed.v1';
 /** Advance past sticky /v1/sparks page-1 across Sparks opens (API ignores session for head). */
-const SPARKS_PLAYER_CURSOR_KEY = 'matterya.sparks.player.cursor.v2';
-const SPARKS_LAST_HEAD_KEY = 'matterya.sparks.player.lastHead.v1';
+const SPARKS_PLAYER_CURSOR_KEY = 'matterya.sparks.player.cursor.v3';
+const SPARKS_LAST_HEAD_KEY = 'matterya.sparks.player.lastHead.v2';
+const SPARKS_OPEN_COUNT_KEY = 'matterya.sparks.player.openCount.v1';
 import { CountryPost, PostComment } from '../core/models/post.model';
 import { displayText, isAdultPost } from '../core/utils/content-sanitize';
 import {
@@ -93,20 +94,26 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
             [attr.data-index]="i"
           >
             <div class="reel-frame">
-              <!-- Poster-only outside warm window (iOS: no AV until slot claim). -->
-              <img
-                *ngIf="!shouldMountPlayer(i) && posterFor(post)"
+              <!-- Outside warm window: muted metadata film (first frame) — no thumb posters. -->
+              <video
+                *ngIf="!shouldMountPlayer(i) && reelMediaSrc(post)"
+                class="reel-poster reel-poster-film"
+                [src]="reelMediaSrc(post)"
+                muted
+                playsinline
+                preload="metadata"
+                (loadeddata)="onNeighborFilmReady($event)"
+              ></video>
+              <div
+                *ngIf="!shouldMountPlayer(i) && !reelMediaSrc(post)"
                 class="reel-poster"
-                [src]="posterFor(post)!"
-                alt=""
-                loading="lazy"
-              />
-              <div *ngIf="!shouldMountPlayer(i) && !posterFor(post)" class="reel-poster" aria-hidden="true"></div>
+                aria-hidden="true"
+              ></div>
               <app-video-player
                 *ngIf="shouldMountPlayer(i)"
                 class="reel-player controls-hidden"
                 [src]="reelMediaSrc(post)"
-                [poster]="posterFor(post)"
+                [poster]="null"
                 adPlacement="reel"
                 [adCountryCode]="post.country_code ?? countryCode"
                 [adContentCountryCode]="post.country_code ?? countryCode"
@@ -1558,6 +1565,32 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     });
   }
 
+  /** Cold neighbor chrome: decode frame 0 without claiming the tip play slot. */
+  onNeighborFilmReady(ev: Event): void {
+    const video = ev.target as HTMLVideoElement | null;
+    if (!video) return;
+    try {
+      video.muted = true;
+      if (video.currentTime > 0.05) video.currentTime = 0;
+      if (!video.paused) video.pause();
+      if (video.videoWidth === 0) {
+        void video
+          .play()
+          .then(() => {
+            try {
+              video.pause();
+              video.currentTime = 0;
+            } catch {
+              // ignore
+            }
+          })
+          .catch(() => undefined);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   private warmPlaybackWindow(index: number): void {
     const lo = Math.max(0, index - ReelsPageComponent.WARM_BEHIND);
     const hi = Math.min(this.videoPosts.length, index + ReelsPageComponent.WARM_AHEAD + 1);
@@ -1933,7 +1966,10 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
 
   private readSparksPlayerCursor(): string | null {
     try {
-      const raw = sessionStorage.getItem(SPARKS_PLAYER_CURSOR_KEY);
+      // localStorage survives hard refresh — sessionStorage always restarted at sticky page-1.
+      const raw =
+        localStorage.getItem(SPARKS_PLAYER_CURSOR_KEY) ||
+        sessionStorage.getItem(SPARKS_PLAYER_CURSOR_KEY);
       const v = String(raw || '').trim();
       return v || null;
     } catch {
@@ -1943,8 +1979,13 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
 
   private persistSparksPlayerCursor(cursor: string | null): void {
     try {
-      if (cursor) sessionStorage.setItem(SPARKS_PLAYER_CURSOR_KEY, cursor);
-      else sessionStorage.removeItem(SPARKS_PLAYER_CURSOR_KEY);
+      if (cursor) {
+        localStorage.setItem(SPARKS_PLAYER_CURSOR_KEY, cursor);
+        sessionStorage.setItem(SPARKS_PLAYER_CURSOR_KEY, cursor);
+      } else {
+        localStorage.removeItem(SPARKS_PLAYER_CURSOR_KEY);
+        sessionStorage.removeItem(SPARKS_PLAYER_CURSOR_KEY);
+      }
     } catch {
       // ignore
     }
@@ -1956,10 +1997,12 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
 
   private readSparksLastHead(): string[] {
     try {
-      const raw = sessionStorage.getItem(SPARKS_LAST_HEAD_KEY);
+      const raw =
+        localStorage.getItem(SPARKS_LAST_HEAD_KEY) ||
+        sessionStorage.getItem(SPARKS_LAST_HEAD_KEY);
       const parsed = raw ? JSON.parse(raw) : [];
       return Array.isArray(parsed)
-        ? parsed.map(String).filter((id) => /^[0-9a-f-]{36}$/i.test(id)).slice(0, 24)
+        ? parsed.map(String).filter((id) => /^[0-9a-f-]{36}$/i.test(id)).slice(0, 48)
         : [];
     } catch {
       return [];
@@ -1968,11 +2011,31 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
 
   private persistSparksLastHead(ids: string[]): void {
     try {
-      const clean = ids.filter((id) => /^[0-9a-f-]{36}$/i.test(id)).slice(0, 24);
-      sessionStorage.setItem(SPARKS_LAST_HEAD_KEY, JSON.stringify(clean));
+      const clean = ids.filter((id) => /^[0-9a-f-]{36}$/i.test(id)).slice(0, 48);
+      const json = JSON.stringify(clean);
+      localStorage.setItem(SPARKS_LAST_HEAD_KEY, json);
+      sessionStorage.setItem(SPARKS_LAST_HEAD_KEY, json);
     } catch {
       // ignore
     }
+  }
+
+  private nextSparksOpenCount(): number {
+    try {
+      const n = Number(localStorage.getItem(SPARKS_OPEN_COUNT_KEY) || 0) + 1;
+      localStorage.setItem(SPARKS_OPEN_COUNT_KEY, String(n));
+      return n;
+    } catch {
+      return Date.now() % 97;
+    }
+  }
+
+  /** Rotate deck so tip is not always the same ranked head after wrap/page-1. */
+  private rotateDeckForOpen(posts: CountryPost[], openCount: number): CountryPost[] {
+    if (posts.length < 3) return posts;
+    const rot = openCount % Math.min(12, posts.length);
+    if (rot <= 0) return posts;
+    return [...posts.slice(rot), ...posts.slice(0, rot)];
   }
 
   private persistSuppressed(): void {
@@ -2362,8 +2425,12 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       // Prefer unwatched; keep viewed at the tail when cold set is thin (no empty/tiny deck).
       const playable =
         playableCold.length >= 16 ? playableCold : playableAll;
-      this.videoPosts = breakAdjacentSameMedia(this.orderUnwatchedStable(playable));
-      this.persistSparksLastHead(this.videoPosts.slice(0, 12).map((p) => p.id));
+      const openCount = this.nextSparksOpenCount();
+      this.videoPosts = this.rotateDeckForOpen(
+        breakAdjacentSameMedia(this.orderUnwatchedStable(playable)),
+        openCount
+      );
+      this.persistSparksLastHead(this.videoPosts.slice(0, 24).map((p) => p.id));
       if (!this.countryName) {
         this.countryName =
           this.videoPosts.find((p) => p.country_name)?.country_name ||

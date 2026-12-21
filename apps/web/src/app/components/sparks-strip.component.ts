@@ -272,25 +272,27 @@ export class SparksStripComponent implements OnChanges {
   }
 
   /**
-   * Strip thumbs: reject private R2 + dead Bunny frame0 (404 until sync).
-   * Pack-key Sparks stay Theme void until Frame0 lands on CDN — no /v1/poster storm.
+   * Strip tile thumbs: prefer live signed R2 (API thumbs are 206 for ~7d).
+   * Reject expired signatures + dead Bunny frame0. Player/Feed use first-frame film;
+   * the rail stays image-light.
    */
   thumb(p: CountryPost): string | null {
     const id = p?.id;
     if (!id) return null;
 
     const fresh = this.frame0.url(id);
-    if (fresh && !this.isDeadBunnyFrame0(fresh)) return fresh;
+    if (fresh && !this.isDeadBunnyFrame0(fresh) && !isExpiredSignedUrl(fresh)) return fresh;
 
     if (this.brokenThumbs.has(id)) return null;
 
     const raw = String(p.thumb_url || '').trim();
     if (raw && !raw.startsWith('{') && !raw.startsWith('[')) {
-      if (/r2\.cloudflarestorage\.com/i.test(raw)) {
+      if (this.isDeadBunnyFrame0(raw) || isExpiredSignedUrl(raw)) {
         this.brokenThumbs.add(id);
         return null;
       }
-      if (this.isDeadBunnyFrame0(raw)) {
+      // Unsigned bare R2 account host 403s — only accept signed query URLs.
+      if (/r2\.cloudflarestorage\.com/i.test(raw) && !/X-Amz-|Signature=/i.test(raw)) {
         this.brokenThumbs.add(id);
         return null;
       }
@@ -298,7 +300,6 @@ export class SparksStripComponent implements OnChanges {
       if (
         url &&
         !/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(url) &&
-        !/r2\.cloudflarestorage\.com/i.test(url) &&
         !this.isDeadBunnyFrame0(url) &&
         !isExpiredSignedUrl(url)
       ) {
@@ -308,11 +309,6 @@ export class SparksStripComponent implements OnChanges {
       return null;
     }
 
-    // Matterya pack key → skip Frame0 API (Bunny frame0 404). Void tile is fine.
-    if (extractMediaObjectKey(p.media_url)) {
-      this.brokenThumbs.add(id);
-      return null;
-    }
     void this.ensureFrame0(id);
     return null;
   }

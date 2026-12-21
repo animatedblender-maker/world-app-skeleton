@@ -1071,16 +1071,9 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   }
 
   get currentPoster(): string | null {
-    if (this.isAdMode) return null;
-    const p = String(this.poster || '').trim();
-    if (!p) return null;
-    // Private R2 thumbs 403 → Chrome paints a broken-image icon on <video poster>.
-    if (/r2\.cloudflarestorage\.com/i.test(p)) return null;
-    // Bunny frame0_* 404 until synced — same broken glyph over film.
-    if (/media\.matterya\.com/i.test(p) && /frame0_/i.test(p)) return null;
-    if (/\.b-cdn\.net/i.test(p) && /frame0_/i.test(p)) return null;
-    if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(p)) return null;
-    return p;
+    // Product: first-frame pause chrome — never rely on thumb/poster URLs
+    // (R2 signed/expired and Bunny frame0 404 both painted black or glyphs).
+    return null;
   }
 
   get adsEnabled(): boolean {
@@ -1760,6 +1753,14 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     }
     // If a warm neighbor somehow held the slot, free it so the tip can play.
     this.releasePlaybackSlotIfOwner();
+    // Warm Sparks / near Feed: decode frame 0 once so chrome is not black.
+    // Skip when a frame already exists — do not rewind buffered neighbors.
+    try {
+      if (video.videoWidth > 0 && video.readyState >= 2) return;
+    } catch {
+      // ignore
+    }
+    this.paintFirstFramePaused(video);
   }
 
   /** Seek/hold frame 0 so the card shows film chrome without playing. */
@@ -1789,17 +1790,52 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
         // destroyed
       }
     };
-    if (video.readyState >= 2) {
+    /** Force a decoded frame — many browsers stay black at t=0 until a play tick. */
+    const decodeThenHold = () => {
+      try {
+        video.muted = true;
+        this.isMuted = true;
+      } catch {
+        // ignore
+      }
+      const kick = video.play();
+      if (kick && typeof kick.then === 'function') {
+        void kick
+          .then(() => {
+            try {
+              video.pause();
+            } catch {
+              // ignore
+            }
+            try {
+              if (video.currentTime > 0.001) video.currentTime = 0;
+            } catch {
+              // ignore
+            }
+            hold();
+          })
+          .catch(() => hold());
+        return;
+      }
       hold();
+    };
+    if (video.readyState >= 2) {
+      decodeThenHold();
       return;
     }
     const once = () => {
       video.removeEventListener('loadeddata', once);
       video.removeEventListener('canplay', once);
-      hold();
+      decodeThenHold();
     };
     video.addEventListener('loadeddata', once);
     video.addEventListener('canplay', once);
+    // Nudge the element to start buffering when preload alone stalls.
+    try {
+      if (video.readyState < 1) video.load();
+    } catch {
+      // ignore
+    }
   }
 
   openAdLink(event: Event): void {

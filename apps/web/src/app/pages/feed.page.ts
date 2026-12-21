@@ -1368,14 +1368,17 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   /**
-   * iOS playGate — mount AV only for the single Home focus winner.
-   * Mounting every in-frame video made two players fight when cards shared
-   * the viewport. Non-winners stay on Frame0/poster with a play affordance.
+   * Home mounts AV for the focus winner plus near-viewport video cards.
+   * All use autoplayWhenVisible=false (first-frame pause) — no dual-play fight.
+   * Without posters, far cards would stay black until mount; near band paints film.
    */
   shouldMountVideo(post: CountryPost): boolean {
     if (!this.autoplayUnlocked || !this.isVideoPost(post)) return false;
     if (this.hubsPlayback.isActive) return false;
-    return this.focusPostId === post.id;
+    if (this.focusPostId === post.id) return true;
+    const ratio = this.ratios.get(post.id) ?? 0;
+    // Near band: paint first frame; only focus is “the” card for claimFeed.
+    return ratio >= FeedPageComponent.MIN_VISIBLE_TO_KEEP;
   }
 
   onRequestPlay(post: CountryPost): void {
@@ -1975,9 +1978,8 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   posterForRail(post: CountryPost): string | null {
-    // Prefer fresh Frame0 — Sparks API thumb_url is often an expired R2 signed URL.
     const fresh = this.frame0.url(post.id);
-    if (fresh) return fresh;
+    if (fresh && !/media\.matterya\.com.*frame0_/i.test(fresh)) return fresh;
     const raw = String(post.thumb_url || '').trim();
     if (!raw || raw.startsWith('{') || raw.startsWith('[')) {
       void this.frame0.resolve(post.id).then(() => this.paint());
@@ -1988,8 +1990,8 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
       void this.frame0.resolve(post.id).then(() => this.paint());
       return null;
     }
-    // YouTube hqdefault etc. stay; skip expired R2 signatures.
-    if (/r2\.cloudflarestorage\.com/i.test(url) && /X-Amz-/i.test(url)) {
+    // Live signed R2 thumbs are 206 — use them for the People/Sparks rails.
+    if (/r2\.cloudflarestorage\.com/i.test(url) && !/X-Amz-|Signature=/i.test(url)) {
       void this.frame0.resolve(post.id).then(() => this.paint());
       return null;
     }
