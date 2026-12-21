@@ -1450,11 +1450,11 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     const progress = el.scrollTop / h;
     this.scrollProgress = progress;
     const idx = Math.max(0, Math.min(this.videoPosts.length - 1, Math.round(progress)));
-    // Continuous scale breath while swiping (Instagram card size change).
+    // Scale breath via direct DOM — never full detectChanges on every scroll frame.
     if (!this.scrollPaintRaf) {
       this.scrollPaintRaf = requestAnimationFrame(() => {
         this.scrollPaintRaf = 0;
-        this.paint();
+        this.applyReelBreathDom();
       });
     }
     if (idx !== this.activeIndex) {
@@ -1475,6 +1475,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         }
       }
       this.paint();
+      this.applyReelBreathDom();
       // Kick the newly active reel — warm neighbors must not leave it paused.
       requestAnimationFrame(() => this.resumeActiveReelVideo());
       window.setTimeout(() => this.resumeActiveReelVideo(), 120);
@@ -1496,6 +1497,26 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     const dist = Math.abs(index - this.scrollProgress);
     const t = Math.min(1, dist);
     return 1 - t * 0.28;
+  }
+
+  /** Imperative scale/fade — keeps swipe at 60fps without Angular CD. */
+  private applyReelBreathDom(): void {
+    const root = this.feedRef?.nativeElement;
+    if (!root) return;
+    const reels = root.querySelectorAll<HTMLElement>('.reel');
+    const progress = this.scrollProgress;
+    for (const reel of Array.from(reels)) {
+      const i = Number(reel.dataset['index'] ?? NaN);
+      if (!Number.isFinite(i)) continue;
+      const dist = Math.abs(i - progress);
+      const t = Math.min(1, dist);
+      const scale = 1 - t * 0.12;
+      const fade = 1 - t * 0.28;
+      reel.style.setProperty('--reel-scale', String(scale));
+      reel.style.setProperty('--reel-fade', String(fade));
+      if (i === this.activeIndex) reel.classList.add('is-active');
+      else reel.classList.remove('is-active');
+    }
   }
 
   /** Mount AV only for behind + warm ahead (iOS maxSlots band). */

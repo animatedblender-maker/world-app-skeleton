@@ -382,6 +382,7 @@ import {
       .feed-card-slot {
         /* Avoid content-visibility:auto — it zeroed IntersectionObserver ratios in Chrome
            so playGate never mounted and Home looked like a static photo grid. */
+        contain: layout style;
       }
       .feed-endless-sentinel {
         height: 1px;
@@ -1299,18 +1300,29 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
     });
   }
 
-  private observePaintRaf = 0;
-  private paint(): void {
+  private observeBindRaf = 0;
+  private lastObserveBindAt = 0;
+  private paint(opts?: { bindObservers?: boolean }): void {
     // Angular 21 is zoneless here — async state must be pushed into the view.
     try {
       this.cdr.detectChanges();
     } catch {
       // component may be destroyed mid-request
     }
-    // Coalesce observer rebinds — every paint scheduling an rAF fought scroll.
-    if (this.observePaintRaf) return;
-    this.observePaintRaf = requestAnimationFrame(() => {
-      this.observePaintRaf = 0;
+    // Focus paints used to schedule observer rAF every time and fought scroll.
+    // Bind at most ~3×/sec unless a list mutation forces it.
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (opts?.bindObservers || now - this.lastObserveBindAt > 320) {
+      this.lastObserveBindAt = now;
+      this.scheduleObserverBind();
+    }
+  }
+
+  /** Observe new video slots only. */
+  private scheduleObserverBind(): void {
+    if (this.observeBindRaf) return;
+    this.observeBindRaf = requestAnimationFrame(() => {
+      this.observeBindRaf = 0;
       this.ensureFocusObserver();
       this.ensureEndlessObserver();
     });

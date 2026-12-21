@@ -1,11 +1,10 @@
-import { provideZonelessChangeDetection } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
-import { provideRouter } from '@angular/router';
-import { routes } from './app/app.routes';
+import { appConfig } from './app/app.config';
 import { AppComponent } from './app/app';
 
-// Explicit zoneless mode (no zone.js). Pages that set state after await must
-// call ChangeDetectorRef.detectChanges() — Feed/Hubs already do.
-bootstrapApplication(AppComponent, {
-  providers: [provideZonelessChangeDetection(), provideRouter(routes)],
-});
+// Zoneless + TabReuseStrategy + MatteryaPreloadStrategy all come from appConfig.
+// (main previously bootstrapped a bare provideRouter and dropped tab reuse —
+// every Feed↔Hubs tap remounted the page.)
+bootstrapApplication(AppComponent, appConfig).catch((err) =>
+  console.error(err)
+);
