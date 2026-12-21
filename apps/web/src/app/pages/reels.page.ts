@@ -30,6 +30,9 @@ import { HubsCatalogService } from '../hubs/hubs-catalog.service';
 import { HubsPlaybackService } from '../hubs/hubs-playback.service';
 
 const SPARKS_VIEWED_KEY = 'matterya.sparks.viewed.v1';
+/** Advance past sticky /v1/sparks page-1 across Sparks opens (API ignores session for head). */
+const SPARKS_PLAYER_CURSOR_KEY = 'matterya.sparks.player.cursor.v2';
+const SPARKS_LAST_HEAD_KEY = 'matterya.sparks.player.lastHead.v1';
 import { CountryPost, PostComment } from '../core/models/post.model';
 import { displayText, isAdultPost } from '../core/utils/content-sanitize';
 import {
@@ -1928,6 +1931,50 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     }
   }
 
+  private readSparksPlayerCursor(): string | null {
+    try {
+      const raw = sessionStorage.getItem(SPARKS_PLAYER_CURSOR_KEY);
+      const v = String(raw || '').trim();
+      return v || null;
+    } catch {
+      return null;
+    }
+  }
+
+  private persistSparksPlayerCursor(cursor: string | null): void {
+    try {
+      if (cursor) sessionStorage.setItem(SPARKS_PLAYER_CURSOR_KEY, cursor);
+      else sessionStorage.removeItem(SPARKS_PLAYER_CURSOR_KEY);
+    } catch {
+      // ignore
+    }
+  }
+
+  private clearSparksPlayerCursor(): void {
+    this.persistSparksPlayerCursor(null);
+  }
+
+  private readSparksLastHead(): string[] {
+    try {
+      const raw = sessionStorage.getItem(SPARKS_LAST_HEAD_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed)
+        ? parsed.map(String).filter((id) => /^[0-9a-f-]{36}$/i.test(id)).slice(0, 24)
+        : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private persistSparksLastHead(ids: string[]): void {
+    try {
+      const clean = ids.filter((id) => /^[0-9a-f-]{36}$/i.test(id)).slice(0, 24);
+      sessionStorage.setItem(SPARKS_LAST_HEAD_KEY, JSON.stringify(clean));
+    } catch {
+      // ignore
+    }
+  }
+
   private persistSuppressed(): void {
     try {
       localStorage.setItem(SPARKS_FEEDBACK_KEY, JSON.stringify([...this.suppressedIds].slice(-2000)));
@@ -2233,14 +2280,17 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       this.sparksPlayerSession = `sp-${Date.now().toString(36)}-${Math.random()
         .toString(36)
         .slice(2, 8)}`;
-      // In-pager exclude only — never send the viewed ledger (same tiny-pool bug as Home).
-      // Prefer unwatched client-side; walk deep so we don't recycle after a few clips.
+      // /v1/sparks page-1 is sticky across sessions — resume from the saved pager
+      // cursor so every open is not the same 12 clips. Wrap when exhausted.
+      const savedCursor = this.readSparksPlayerCursor();
+      const lastHead = this.readSparksLastHead();
       const surface = await this.withTimeout(
         this.surface.fetchSparksPages(64, {
-          startingCursor: null,
+          startingCursor: savedCursor,
           maxPages: 10,
-          excludeIds: [],
+          excludeIds: lastHead,
           session: this.sparksPlayerSession,
+          skipIds: lastHead,
         }),
         12000,
         'thinSparksPages'
@@ -2249,6 +2299,26 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       let pool: CountryPost[] = surface?.items || [];
       this.sparksCursor = surface?.nextCursor ?? null;
       if (surface?.session) this.sparksPlayerSession = surface.session;
+
+      // Saved cursor was stale/empty — wrap to page-1 once (still exclude last head).
+      if (!pool.length && savedCursor) {
+        this.clearSparksPlayerCursor();
+        const wrap = await this.withTimeout(
+          this.surface.fetchSparksPages(64, {
+            startingCursor: null,
+            maxPages: 10,
+            excludeIds: lastHead,
+            session: this.sparksPlayerSession,
+            skipIds: lastHead,
+          }),
+          10000,
+          'thinSparksWrap'
+        ).catch(() => null);
+        pool = wrap?.items || [];
+        this.sparksCursor = wrap?.nextCursor ?? null;
+        if (wrap?.session) this.sparksPlayerSession = wrap.session;
+      }
+      this.persistSparksPlayerCursor(this.sparksCursor);
 
       // Prefer unwatched; keep enough video if history ate the cold set (floor ~16).
       const cold = pool.filter((p) => p?.id && !this.viewedPostIds.has(p.id));
@@ -2267,7 +2337,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       // GraphQL discoverSparks only when the Sparks surface is empty (last resort).
       if (!pool.length) {
         const discovered = await this.withTimeout(
-          this.postsService.discoverSparks(48, []),
+          this.postsService.discoverSparks(48, lastHead.slice(0, 48)),
           8000,
           'discoverSparks'
         ).catch(() => [] as CountryPost[]);
@@ -2293,6 +2363,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       const playable =
         playableCold.length >= 16 ? playableCold : playableAll;
       this.videoPosts = breakAdjacentSameMedia(this.orderUnwatchedStable(playable));
+      this.persistSparksLastHead(this.videoPosts.slice(0, 12).map((p) => p.id));
       if (!this.countryName) {
         this.countryName =
           this.videoPosts.find((p) => p.country_name)?.country_name ||
@@ -2344,6 +2415,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         });
         this.sparksCursor = surface.nextCursor;
         cursor = surface.nextCursor;
+        this.persistSparksPlayerCursor(this.sparksCursor);
         if (surface.session) this.sparksPlayerSession = surface.session;
         if (surface.items.length) {
           void this.playback.freshenPosts(surface.items.slice(0, 8), 8).catch(() => undefined);

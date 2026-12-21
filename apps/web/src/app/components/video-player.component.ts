@@ -1540,6 +1540,9 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
       if (!detail) return;
       if (detail.active) {
         if (!detail.ownerId || detail.ownerId === this.playerInstanceId) return;
+        // Sparks tip reel: parent owns exclusivity via playbackActive — never pause
+        // for foreign ad claims (detached Feed / Hubs races).
+        if (this.playbackActive && !this.pauseWhenOutOfView) return;
         if (!video.paused && !video.ended) {
           this.autoPaused = true;
           video.pause();
@@ -1568,6 +1571,9 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
           this.holdPausedWithoutStealing(video);
           return;
         }
+        // Sparks tip: ignore Feed TabReuse / MediaSession foreign claims.
+        // Only flipping playbackActive may stop the tip mid-play.
+        if (!this.pauseWhenOutOfView) return;
         if (!video.paused && !video.ended) {
           this.autoPaused = true;
           video.pause();
@@ -1724,6 +1730,18 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     }
     if (!this.isInView) return;
     if (this.userPaused) return;
+    // Sparks tip: force the global slot — detached Feed must not block play.
+    if (!this.pauseWhenOutOfView) {
+      if (!video.paused && !video.ended) return;
+      VideoPlayerComponent.forceReleaseContentPlaybackSlot();
+      if (!this.tryClaimPlaybackSlot()) {
+        // Last resort — still play; content-focus ignore keeps tip alive.
+        this.safePlay(video);
+        return;
+      }
+      this.safePlay(video);
+      return;
+    }
     if (this.isAnotherVideoActive()) return;
     if (!video.paused && !video.ended) return;
     if (!this.tryClaimPlaybackSlot()) return;

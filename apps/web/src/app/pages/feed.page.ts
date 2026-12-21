@@ -10,8 +10,8 @@ import {
   ViewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
-import { Subscription } from 'rxjs';
+import { NavigationEnd, Router } from '@angular/router';
+import { Subscription, filter } from 'rxjs';
 
 import { BottomTabsComponent } from '../components/bottom-tabs.component';
 import { MatteryaPostCardComponent } from '../components/matterya-post-card.component';
@@ -919,6 +919,7 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
   private stickyRatios = new Map<string, number>();
   private zeroStreak = new Map<string, number>();
   private hubsSub?: Subscription;
+  private routerSub?: Subscription;
   private focusRaf = 0;
   private emptySilenceTimer: ReturnType<typeof setTimeout> | null = null;
   private autoplayUnlockTimer: ReturnType<typeof setTimeout> | null = null;
@@ -932,6 +933,9 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
   /** True when returning from Sparks — soft-merge + restore focus, no skeleton flash. */
   private returningFromSparks = false;
   private pendingRestoreFocusId: string | null = null;
+  /** TabReuse: skip duplicate refresh on the very first NavigationEnd after ngOnInit. */
+  private feedBootstrapped = false;
+  private lastFeedRefreshAt = 0;
 
   /** Inline Feed composer (expands in-card — never opens + create menu). */
   composerExpanded = false;
@@ -1002,7 +1006,33 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
     this.paintFromCache();
     this.peekReturnBookmark();
     // Fire-and-forget so a hung network never blocks bootstrap forever.
-    void this.refresh().then(() => this.restoreFeedPlace());
+    void this.refresh().then(() => {
+      this.feedBootstrapped = true;
+      this.lastFeedRefreshAt = Date.now();
+      this.restoreFeedPlace();
+    });
+    // TabReuse keeps this component alive — re-entering Feed must rotate the spine
+    // (ngOnInit does not re-run). Soft-return from Sparks still uses bookmark path.
+    this.routerSub = this.router.events
+      .pipe(filter((e): e is NavigationEnd => e instanceof NavigationEnd))
+      .subscribe((e) => {
+        if (!this.isFeedUrl(e.urlAfterRedirects || e.url)) return;
+        if (!this.feedBootstrapped) return;
+        this.peekReturnBookmark();
+        if (this.returningFromSparks || this.pendingRestoreFocusId) {
+          void this.refresh().then(() => this.restoreFeedPlace());
+          return;
+        }
+        // Rotate Home when coming back from Sparks/Hubs/Masquerade (not a no-op self nav).
+        if (Date.now() - this.lastFeedRefreshAt < 2500) return;
+        this.rememberDisplayedHead();
+        this.contentCache.invalidate('homeFeed');
+        this.homeSparksSurfaceCursor = null;
+        this.hardRefreshRequested = true;
+        void this.refresh().then(() => {
+          this.lastFeedRefreshAt = Date.now();
+        });
+      });
     // Hubs “Repost with quote” lands on Feed with a draft — open composer.
     try {
       const quote = sessionStorage.getItem('matterya.share.quote');
@@ -1047,6 +1077,7 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.hubsSub?.unsubscribe();
+    this.routerSub?.unsubscribe();
     this.focusObserver?.disconnect();
     this.focusObserver = null;
     this.endlessObserver?.disconnect();
@@ -1441,9 +1472,15 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
     }
     // Cold open: never elect AV until unlock fires (~100ms after first paint).
     if (!this.autoplayUnlocked) return;
-    // Feed owns the tab — drop a stuck Sparks claim left after route teardown races.
-    if (this.mediaSession.sparksOwns && !this.hubsPlayback.isActive) {
-      this.mediaSession.releaseSparks();
+    // TabReuse keeps Feed alive under Sparks. Detached Feed must NEVER
+    // releaseSparks / claimFeed — that paused Sparks mid-play via content-focus.
+    if (this.mediaSession.sparksOwns || this.isSparksRouteActive()) {
+      if (this.focusPostId) {
+        this.focusPostId = null;
+        this.focusLockedScrollY = null;
+        this.paint();
+      }
+      return;
     }
     if (this.hubsPlayback.isActive) {
       if (this.focusPostId) {
@@ -1561,6 +1598,21 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
         // ignore
       }
     });
+  }
+
+  /** True while the Sparks player route owns the viewport (Feed may be TabReuse-detached). */
+  private isSparksRouteActive(): boolean {
+    try {
+      const url = this.router.url || '';
+      return /\/sparks(\/|$|\?)/i.test(url) || /\/reels(\/|$|\?)/i.test(url);
+    } catch {
+      return false;
+    }
+  }
+
+  private isFeedUrl(url: string): boolean {
+    const path = String(url || '').split('?')[0] || '';
+    return path === '/' || path === '' || path === '/feed' || path.endsWith('/feed');
   }
 
   private setFocus(postId: string, score = 1): void {
