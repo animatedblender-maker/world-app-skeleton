@@ -697,6 +697,8 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
     window.addEventListener('matterya:open-create', this.openCreateHandler);
     window.addEventListener('matterya:open-post-composer', this.openPostComposerHandler);
     window.addEventListener('matterya:open-hub-composer', this.openHubComposerHandler);
+    // Idle-warm all primary tabs so the first switch never waits on a chunk.
+    this.warmAllTabsIdle();
   }
 
   ngOnDestroy(): void {
@@ -746,32 +748,39 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
       }
       return;
     }
-    void this.router.navigate(['/feed']);
+    this.jumpTab('feed', ['/feed']);
   }
 
   goAnonymous(): void {
     this.createMenuOpen = false;
-    this.prefetchTab('anonymous');
     // Direct route — /masquerade is only a redirect hop.
-    void this.router.navigate(['/anonymous']);
+    this.jumpTab('anonymous', ['/anonymous']);
   }
 
   goHubs(): void {
     this.createMenuOpen = false;
-    this.prefetchTab('hubs');
-    void this.router.navigate(['/hubs']);
+    this.jumpTab('hubs', ['/hubs']);
   }
 
   goMessages(): void {
     this.createMenuOpen = false;
-    this.prefetchTab('messages');
-    void this.router.navigate(['/messages']);
+    this.jumpTab('messages', ['/messages']);
   }
 
   goProfile(): void {
     this.createMenuOpen = false;
-    this.prefetchTab('profile');
-    void this.router.navigate(['/me']);
+    this.jumpTab('profile', ['/me']);
+  }
+
+  /**
+   * Instagram/iOS tab feel: highlight immediately, warm chunk, navigate without
+   * waiting for auth/profile network (guard fast-path handles that).
+   */
+  private jumpTab(tab: TabKey, commands: string[]): void {
+    this.active = tab;
+    this.paint();
+    this.prefetchTab(tab);
+    void this.router.navigate(commands);
   }
 
   /** Warm lazy tab chunks on pointerdown so first switch feels instant. */
@@ -791,6 +800,27 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
     void load.catch(() => {
       this.prefetchedTabs.delete(tab);
     });
+  }
+
+  /** After first paint, warm every primary tab chunk on idle (iOS tab restore). */
+  private warmAllTabsIdle(): void {
+    const run = () => {
+      (['feed', 'hubs', 'anonymous', 'messages', 'profile'] as TabKey[]).forEach((t) =>
+        this.prefetchTab(t)
+      );
+    };
+    try {
+      const ric = (window as any).requestIdleCallback as
+        | ((cb: () => void, opts?: { timeout: number }) => number)
+        | undefined;
+      if (typeof ric === 'function') {
+        ric(run, { timeout: 2500 });
+        return;
+      }
+    } catch {
+      // fall through
+    }
+    window.setTimeout(run, 1200);
   }
 
   toggleCreateMenu(event?: Event): void {

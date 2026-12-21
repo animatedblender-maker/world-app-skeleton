@@ -10,6 +10,8 @@ import {
 @Injectable({ providedIn: 'root' })
 export class AuthService {
   private apiBase = (environment as any).apiBaseUrl || 'https://api.matterya.com';
+  /** Last resolved user — sync peek for Instagram-class tab guards (no await). */
+  private peekedUser: User | null = null;
 
   async login(email: string, password: string): Promise<void> {
     const emailTrim = (email ?? '').trim();
@@ -79,8 +81,20 @@ export class AuthService {
   }
 
   async logout(): Promise<void> {
+    this.peekedUser = null;
+    try {
+      const { clearAuthGuardSession } = await import('../guards/auth.guard');
+      clearAuthGuardSession();
+    } catch {
+      // ignore
+    }
     const { error } = await supabase.auth.signOut();
     if (error) throw error;
+  }
+
+  /** Sync session peek — used by authGuard fast-path on tab switches. */
+  peekUser(): User | null {
+    return this.peekedUser;
   }
 
   /**
@@ -93,10 +107,17 @@ export class AuthService {
         supabase.auth.getUser().then(({ data, error }) => (error ? null : data.user ?? null)),
         new Promise<null>((resolve) => setTimeout(() => resolve(null), Math.max(800, timeoutMs))),
       ]);
-      if (raced) return raced;
-      return this.sessionUser(Math.min(1500, timeoutMs));
+      if (raced) {
+        this.peekedUser = raced;
+        return raced;
+      }
+      const fallback = await this.sessionUser(Math.min(1500, timeoutMs));
+      if (fallback) this.peekedUser = fallback;
+      return fallback;
     } catch {
-      return this.sessionUser(1200);
+      const fallback = await this.sessionUser(1200);
+      if (fallback) this.peekedUser = fallback;
+      return fallback;
     }
   }
 
