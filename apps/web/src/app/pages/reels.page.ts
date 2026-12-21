@@ -110,6 +110,7 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
                 [adPostId]="post.id"
                 [preload]="preloadFor(i)"
                 [startTime]="handoffStartTime(post, i)"
+                [loop]="true"
                 centerOverlayMode="on-click"
                 [showMute]="false"
                 [playbackActive]="i === activeIndex"

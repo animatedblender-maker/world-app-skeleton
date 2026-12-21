@@ -36,6 +36,7 @@ import { AdsService, type AdSlotModel } from '../core/services/ads.service';
         [src]="currentSrc"
         [attr.poster]="currentPoster"
         [attr.preload]="preload"
+        [loop]="loop"
         playsinline
         (click)="onVideoTap(videoEl, $event)"
         (timeupdate)="onTimeUpdate(videoEl)"
@@ -800,6 +801,8 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   @Input() sources: Array<{ id: string; label: string; src: string }> | null = null;
   @Input() poster: string | null = null;
   @Input() preload: 'none' | 'metadata' | 'auto' = 'metadata';
+  /** Sparks / iOS Reels — clip repeats until the user swipes away. */
+  @Input() loop = false;
   @Input() showMute = true;
   /** iOS/Android Matterya chrome: matte play, scrubber, mute, fullscreen. */
   @Input() showsControls = false;
@@ -1432,6 +1435,19 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
       }
       this.finishAd();
       return;
+    }
+    // Native [loop] usually prevents ended; keep a JS fallback for Sparks.
+    if (this.loop && this.playbackActive && !this.userPaused) {
+      const video = this.videoRef?.nativeElement;
+      if (video) {
+        try {
+          video.currentTime = 0;
+        } catch {
+          // ignore
+        }
+        this.safePlay(video);
+        return;
+      }
     }
     this.releaseGlobalActiveContentIfOwner();
     this.isPlaying = false;
