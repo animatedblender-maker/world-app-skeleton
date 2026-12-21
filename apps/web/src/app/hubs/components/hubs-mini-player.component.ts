@@ -681,10 +681,10 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
     });
     // Pause docked film when Feed/Sparks (or idle) steal the media session.
     this.mediaSub = this.mediaSession.changes$.subscribe((session) => {
-      if (!this.state.post || !this.state.playing) return;
+      if (!this.state.post) return;
       if (session.mode === 'hubs') return;
-      this.playback.setPlaying(false);
-      void this.exitBrowserPip();
+      if (this.state.playing) this.playback.setPlaying(false);
+      void this.hardSilenceFilm();
     });
     this.routeSub = this.router.events
       .pipe(filter((e): e is NavigationEnd => e instanceof NavigationEnd))
@@ -728,8 +728,7 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
       document.removeEventListener('visibilitychange', this.visibilityHandler);
       this.visibilityHandler = undefined;
     }
-    this.clearPipActionHandler();
-    void this.exitBrowserPip();
+    void this.hardSilenceFilm().then(() => this.teardownFilm());
     this.persistPosition(true);
     this.sub?.unsubscribe();
     this.routeSub?.unsubscribe();
@@ -779,10 +778,12 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Mount mini <video> only while the dock is visible.
-   * Keeping it alive on /hubs/watch doubles decode with the main player and freezes the tab.
+   * Mount mini <video> while docked, or while OS PiP still holds the element.
+   * Destroying the <video> mid-PiP orphans "playing in video popout" audio.
    */
   get mounted(): boolean {
+    if (this.inBrowserPip) return true;
+    if (typeof document !== 'undefined' && document.pictureInPictureElement) return true;
     return this.show;
   }
 
@@ -851,11 +852,14 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
   expand(): void {
     if (!this.state.post) return;
     this.persistPosition(true);
-    void this.exitBrowserPip();
-    this.catalog.rememberPost(this.state.post);
-    this.playback.expand();
-    void this.router.navigate(['/hubs', 'watch', this.state.post.id], {
-      state: { post: this.state.post, seedPost: this.state.post },
+    const post = this.state.post;
+    // Await PiP exit before watch mounts — otherwise OS popout audio overlaps hubs film.
+    void this.hardSilenceFilm().then(() => {
+      this.catalog.rememberPost(post);
+      this.playback.expand();
+      void this.router.navigate(['/hubs', 'watch', post.id], {
+        state: { post, seedPost: post },
+      });
     });
   }
 
@@ -876,9 +880,10 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
 
   stop(): void {
     this.persistPosition(true);
-    void this.exitBrowserPip();
-    this.teardownFilm();
-    this.playback.stop();
+    void this.hardSilenceFilm().then(() => {
+      this.teardownFilm();
+      this.playback.stop();
+    });
   }
 
   onTime(): void {
@@ -906,9 +911,12 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
 
   onLeaveBrowserPip(): void {
     this.inBrowserPip = false;
-    // Back on Matterya — keep playing in the docked mini if still active.
+    // Back in-page — restore visible film (never leave opacity-dimmed "popout" ghost).
     if (this.show && this.state.playing) {
       this.queueFilmSync();
+    } else if (!this.show) {
+      // Watch/close tore down UI while PiP still held the element — silence now.
+      void this.hardSilenceFilm();
     }
   }
 
@@ -921,10 +929,15 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
       }
       return;
     }
-    // Returned to Matterya — pull film back into the in-page mini.
-    if (document.pictureInPictureElement) {
-      void this.exitBrowserPip();
-    }
+    // Returned to Matterya — always exit OS PiP so film is visible again (not audio-only ghost).
+    void this.exitBrowserPip().then(() => {
+      this.inBrowserPip = false;
+      if (this.show && this.state.playing) {
+        this.queueFilmSync();
+      } else {
+        void this.hardSilenceFilm();
+      }
+    });
   }
 
   /**
@@ -1057,9 +1070,43 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
     this.inBrowserPip = false;
   }
 
+  /**
+   * Exit OS PiP + pause + clear mediaSession. Must run before unmount/expand/stop
+   * so Chrome never leaves a ghost "playing in video popout" audio layer.
+   */
+  private async hardSilenceFilm(): Promise<void> {
+    this.clearPipActionHandler();
+    const video = this.filmRef?.nativeElement;
+    try {
+      if (video && 'autoPictureInPicture' in video) {
+        (video as HTMLVideoElement & { autoPictureInPicture: boolean }).autoPictureInPicture =
+          false;
+      }
+    } catch {
+      // ignore
+    }
+    await this.exitBrowserPip();
+    if (video) {
+      try {
+        video.pause();
+      } catch {
+        // ignore
+      }
+    }
+    try {
+      if (typeof navigator !== 'undefined' && navigator.mediaSession) {
+        navigator.mediaSession.playbackState = 'none';
+        navigator.mediaSession.metadata = null;
+      }
+    } catch {
+      // ignore
+    }
+    this.inBrowserPip = false;
+  }
+
   private syncFilm(): void {
     if (!this.state.post) {
-      this.teardownFilm();
+      void this.hardSilenceFilm().then(() => this.teardownFilm());
       return;
     }
     const video = this.filmRef?.nativeElement;
@@ -1069,10 +1116,16 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
     const src = this.mediaSrc;
     if (!src) return;
 
-    // On full watch the main player owns audio — keep mini film warm but paused (no dual audio).
+    // On full watch the main player owns audio — mini must be fully silent (incl. OS PiP).
     // Also stay silent when Feed/Sparks own MediaSession.
     const sessionAllows = this.mediaSession.mode === 'hubs' || this.mediaSession.mode === 'idle';
     const shouldPlay = this.show && !!this.state.playing && sessionAllows;
+
+    if (!shouldPlay) {
+      // Never keep PiP/audio alive under a hidden mini — that caused dual hubs audio.
+      void this.hardSilenceFilm();
+      return;
+    }
 
     if (this.boundPostId !== postId || this.boundSrc !== src) {
       this.boundPostId = postId;
@@ -1090,19 +1143,15 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
 
     this.syncing = true;
     try {
-      if (shouldPlay) {
-        void video.play().then(
-          () => {
-            this.filmReady = true;
-            this.syncBrowserPipEligibility();
-          },
-          () => {
-            // Autoplay may require muted — keep poster floor visible.
-          }
-        );
-      } else if (!video.paused && document.pictureInPictureElement !== video) {
-        video.pause();
-      }
+      void video.play().then(
+        () => {
+          this.filmReady = true;
+          this.syncBrowserPipEligibility();
+        },
+        () => {
+          // Autoplay may require muted — keep poster floor visible.
+        }
+      );
     } finally {
       this.syncing = false;
     }
@@ -1151,7 +1200,6 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
   }
 
   private teardownFilm(): void {
-    void this.exitBrowserPip();
     this.clearPipActionHandler();
     const video = this.filmRef?.nativeElement;
     if (video) {
@@ -1172,5 +1220,13 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
     this.startApplied = false;
     this.filmReady = false;
     this.inBrowserPip = false;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.mediaSession) {
+        navigator.mediaSession.playbackState = 'none';
+        navigator.mediaSession.metadata = null;
+      }
+    } catch {
+      // ignore
+    }
   }
 }
