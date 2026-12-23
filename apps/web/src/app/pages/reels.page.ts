@@ -484,6 +484,8 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         scroll-behavior: auto;
         overscroll-behavior-y: contain;
         -webkit-overflow-scrolling: touch;
+        /* Let vertical pans reach this scrollport — <video> otherwise eats swipe. */
+        touch-action: pan-y;
         scrollbar-width: none;
       }
       .reels-feed::-webkit-scrollbar {
@@ -528,6 +530,7 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         scroll-snap-stop: always;
         display: grid;
         place-items: center;
+        touch-action: pan-y;
       }
       /*
        * Instagram-style size breath: active card is full; neighbors ease smaller
@@ -545,6 +548,7 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         transform-origin: center center;
         will-change: transform, opacity;
         box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+        touch-action: pan-y;
       }
       .reel.is-active .reel-frame {
         box-shadow: 0 22px 56px rgba(0, 0, 0, 0.34);
@@ -552,6 +556,12 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
       .reel-player {
         width: 100%;
         height: 100%;
+        touch-action: pan-y;
+      }
+      :host ::ng-deep app-video-player.reel-player,
+      :host ::ng-deep app-video-player.reel-player .video-shell,
+      :host ::ng-deep app-video-player.reel-player video {
+        touch-action: pan-y;
       }
       .reel-poster {
         position: absolute;
@@ -613,6 +623,8 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         padding: 10px 12px;
         border-radius: 18px;
         pointer-events: auto;
+        /* Vertical swipe on chrome still advances reels; scrub keeps touch-action: none. */
+        touch-action: pan-y;
         background:
           linear-gradient(180deg, rgba(20, 18, 16, 0.18), rgba(20, 18, 16, 0.28)),
           rgba(20, 18, 16, 0.22);
@@ -1162,7 +1174,9 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
           width: 100%;
           height: 100%;
           border-radius: 0;
-          overflow-x: visible;
+          overflow-x: hidden;
+          overflow-y: auto;
+          touch-action: pan-y;
         }
         .reel {
           background: transparent;
@@ -2444,6 +2458,13 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       this.videoPosts = breakAdjacentSameMedia(
         this.shuffleDeckForOpen(ranked, openCount)
       );
+      // Never open with a single snap — swipe needs ≥2 reels. Soft-recycle viewed.
+      if (this.videoPosts.length < 2) {
+        this.appendPlayable(pool, { allowViewed: true });
+        if (this.videoPosts.length < 2) {
+          this.appendPlayable(playableAll, { allowViewed: true });
+        }
+      }
       this.persistSparksLastHead(this.videoPosts.slice(0, 36).map((p) => p.id));
       if (!this.countryName) {
         this.countryName =
@@ -2466,7 +2487,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       requestAnimationFrame(() => this.resumeActiveReelVideo());
       window.setTimeout(() => this.resumeActiveReelVideo(), 180);
       // Keep paging while the deck is short — deep pool, no viewed recycle yet.
-      if (this.videoPosts.length < 32 && this.sparksCursor) {
+      if (this.videoPosts.length < 32) {
         void this.loadMoreReels();
       }
     } catch (e: any) {

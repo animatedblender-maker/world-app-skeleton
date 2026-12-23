@@ -227,9 +227,11 @@ import { AdsService, type AdSlotModel } from '../core/services/ads.service';
       }
       :host(.reel-player) {
         height: 100%;
+        touch-action: pan-y;
       }
       :host(.reel-player) .video-shell {
         height: 100%;
+        touch-action: pan-y;
       }
       :host(.reel-player) .ad-layer {
         z-index: 60;
@@ -249,12 +251,16 @@ import { AdsService, type AdSlotModel } from '../core/services/ads.service';
         bottom: 16px;
         right: 16px;
       }
-      /* Sparks: aspect-fit — cover was zooming every clip (heads/sides cut off). */
+      /*
+       * Sparks: aspect-fit (cover was zooming every clip).
+       * touch-action: pan-y — default <video> gesture capture blocks parent snap-scroll.
+       */
       :host(.reel-player) video {
         height: 100%;
         max-height: none;
         object-fit: contain !important;
         object-position: center center;
+        touch-action: pan-y;
       }
       /* iOS Sparks: flat matte play/pause glyph — no round capsule. */
       :host(.reel-player) .center-play {
