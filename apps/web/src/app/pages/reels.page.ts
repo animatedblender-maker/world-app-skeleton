@@ -2016,12 +2016,38 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     }
   }
 
-  /** Rotate deck so tip is not always the same ranked head after wrap/page-1. */
-  private rotateDeckForOpen(posts: CountryPost[], openCount: number): CountryPost[] {
+  /**
+   * iOS beginFreshSparksSession shuffle — seeded Fisher–Yates so every open
+   * is a new tip, not sticky page-1 rotated by a tiny openCount%12.
+   */
+  private shuffleDeckForOpen(posts: CountryPost[], openCount: number): CountryPost[] {
     if (posts.length < 3) return posts;
-    const rot = openCount % Math.min(12, posts.length);
-    if (rot <= 0) return posts;
-    return [...posts.slice(rot), ...posts.slice(0, rot)];
+    const out = posts.slice();
+    let seed = (openCount + 1) * 2654435761 >>> 0;
+    const rnd = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1));
+      const tmp = out[i];
+      out[i] = out[j];
+      out[j] = tmp;
+    }
+    return out;
+  }
+
+  /** Demote last session tip IDs to the tail (iOS demote / skipViewed spirit). */
+  private demoteLastHead(posts: CountryPost[], lastHead: string[]): CountryPost[] {
+    if (!posts.length || !lastHead.length) return posts;
+    const head = new Set(lastHead);
+    const fresh: CountryPost[] = [];
+    const seen: CountryPost[] = [];
+    for (const p of posts) {
+      if (p?.id && head.has(p.id)) seen.push(p);
+      else fresh.push(p);
+    }
+    return fresh.length ? [...fresh, ...seen] : posts;
   }
 
   private persistSuppressed(): void {
@@ -2321,53 +2347,63 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         this.error = `${MatteryaCopy.sparks} is taking too long. Try again.`;
       }
       this.paint();
-    }, 12000);
+    }, 16000);
 
     try {
-      // iOS beginFreshSparksSession surface spine: multi-page /v1/sparks, skip viewed.
-      // Fresh MIND session every open so the player pool ≠ sticky Home strip / last open.
+      // iOS PostsService.beginFreshSparksSession — every open starts at cursor null,
+      // walks /v1/sparks while skipping viewed on device, mixes discoverSparks, then
+      // shuffles. Resuming a saved cursor left hard-refresh on the same sticky head
+      // (near-head cursors still return page-1; rotateDeck%12 only spun that tip).
       this.sparksPlayerSession = `sp-${Date.now().toString(36)}-${Math.random()
         .toString(36)
         .slice(2, 8)}`;
-      // /v1/sparks page-1 is sticky across sessions — resume from the saved pager
-      // cursor so every open is not the same 12 clips. Wrap when exhausted.
-      const savedCursor = this.readSparksPlayerCursor();
       const lastHead = this.readSparksLastHead();
+      // Client skipViewed — do NOT put the full viewed ledger on the wire exclude
+      // (that starved Sparks into a tiny recycle pool). Wire exclude = last head only.
+      const skipViewed = new Set<string>([
+        ...lastHead,
+        ...[...this.viewedPostIds].slice(-400),
+      ]);
+
       const surface = await this.withTimeout(
-        this.surface.fetchSparksPages(64, {
-          startingCursor: savedCursor,
+        this.surface.fetchSparksPages(120, {
+          startingCursor: null,
           maxPages: 10,
           excludeIds: lastHead,
           session: this.sparksPlayerSession,
-          skipIds: lastHead,
+          skipIds: skipViewed,
         }),
-        12000,
+        14000,
         'thinSparksPages'
       ).catch(() => null);
 
       let pool: CountryPost[] = surface?.items || [];
       this.sparksCursor = surface?.nextCursor ?? null;
       if (surface?.session) this.sparksPlayerSession = surface.session;
-
-      // Saved cursor was stale/empty — wrap to page-1 once (still exclude last head).
-      if (!pool.length && savedCursor) {
-        this.clearSparksPlayerCursor();
-        const wrap = await this.withTimeout(
-          this.surface.fetchSparksPages(64, {
-            startingCursor: null,
-            maxPages: 10,
-            excludeIds: lastHead,
-            session: this.sparksPlayerSession,
-            skipIds: lastHead,
-          }),
-          10000,
-          'thinSparksWrap'
-        ).catch(() => null);
-        pool = wrap?.items || [];
-        this.sparksCursor = wrap?.nextCursor ?? null;
-        if (wrap?.session) this.sparksPlayerSession = wrap.session;
-      }
       this.persistSparksPlayerCursor(this.sparksCursor);
+
+      // iOS: several discoverSparks windows every open (not only when empty).
+      const seen = new Set(pool.map((p) => p.id).filter(Boolean));
+      for (const id of lastHead) if (id) seen.add(id);
+      for (let i = 0; i < 3; i++) {
+        const exclude = [...seen].slice(0, 48);
+        const discovered = await this.withTimeout(
+          this.postsService.discoverSparks(60, exclude),
+          7000,
+          `discoverSparks_${i}`
+        ).catch(() => [] as CountryPost[]);
+        let added = 0;
+        for (const p of discovered || []) {
+          if (!p?.id || seen.has(p.id)) continue;
+          if (this.viewedPostIds.has(p.id) && pool.length >= 40) continue;
+          seen.add(p.id);
+          pool.push(p);
+          added += 1;
+          if (added >= 40) break;
+        }
+        if (added === 0) break;
+        if (pool.length >= 120) break;
+      }
 
       // Prefer unwatched; keep enough video if history ate the cold set (floor ~16).
       const cold = pool.filter((p) => p?.id && !this.viewedPostIds.has(p.id));
@@ -2378,20 +2414,9 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
           : (() => {
               const ids = pool.filter((p) => !!p?.id);
               const warm = ids.filter((p) => this.viewedPostIds.has(p.id));
-              return cold.length
-                ? [...cold, ...warm]
-                : ids;
+              return cold.length ? [...cold, ...warm] : ids;
             })();
 
-      // GraphQL discoverSparks only when the Sparks surface is empty (last resort).
-      if (!pool.length) {
-        const discovered = await this.withTimeout(
-          this.postsService.discoverSparks(48, lastHead.slice(0, 48)),
-          8000,
-          'discoverSparks'
-        ).catch(() => [] as CountryPost[]);
-        pool = (discovered || []).filter((p) => !!p?.id);
-      }
       // Same underlying clip once — never stack original + re-shares (iOS content key).
       pool = breakAdjacentSameMedia(dedupeHomeFeedContent(pool));
 
@@ -2408,15 +2433,18 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         (p) => !!this.reelMediaSrc(p) && this.passesFeedback(p) && !isAdultPost(p)
       );
       const playableCold = playableAll.filter((p) => !this.viewedPostIds.has(p.id));
-      // Prefer unwatched; keep viewed at the tail when cold set is thin (no empty/tiny deck).
       const playable =
         playableCold.length >= 16 ? playableCold : playableAll;
       const openCount = this.nextSparksOpenCount();
-      this.videoPosts = this.rotateDeckForOpen(
-        breakAdjacentSameMedia(this.orderUnwatchedStable(playable)),
-        openCount
+      // Unviewed first, demote last tip, then shuffle so open ≠ sticky page-1.
+      const ranked = this.demoteLastHead(
+        this.orderUnwatchedStable(playable),
+        lastHead
       );
-      this.persistSparksLastHead(this.videoPosts.slice(0, 24).map((p) => p.id));
+      this.videoPosts = breakAdjacentSameMedia(
+        this.shuffleDeckForOpen(ranked, openCount)
+      );
+      this.persistSparksLastHead(this.videoPosts.slice(0, 36).map((p) => p.id));
       if (!this.countryName) {
         this.countryName =
           this.videoPosts.find((p) => p.country_name)?.country_name ||
@@ -2428,7 +2456,11 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       }
       this.tryScrollToPending();
       const first = this.videoPosts[0];
-      if (first) this.mediaSession.claimSparks(first.id);
+      if (first) {
+        this.mediaSession.claimSparks(first.id);
+        // iOS markWatched on settle — don't wait for 0.5s viewed emit.
+        this.recordView(first);
+      }
       this.warmPlaybackWindow(this.activeIndex);
       if (first) this.postWarm.onSparksDwell(first);
       requestAnimationFrame(() => this.resumeActiveReelVideo());
