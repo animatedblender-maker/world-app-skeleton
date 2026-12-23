@@ -650,6 +650,7 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
   /** True while the mini <video> is in the OS/browser Picture-in-Picture window. */
   inBrowserPip = false;
   private visibilityHandler?: () => void;
+  private muteListener?: (event: Event) => void;
   private pipActionRegistered = false;
 
   @ViewChild('film') filmRef?: ElementRef<HTMLVideoElement>;
@@ -666,6 +667,29 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
     this.onWatchRoute = this.isWatchUrl(this.router.url);
     this.dockInChat = this.playback.dockInChat || this.isMessagesThreadUrl(this.router.url);
     this.syncDockHostClass();
+    // Inherit session mute from Feed/Sparks (one mute → all muted).
+    try {
+      if ((window as any).__videoMuted === true && !this.playback.muted) {
+        this.playback.setMuted(true);
+      } else if ((window as any).__videoMuted === false && this.playback.muted) {
+        this.playback.setMuted(false);
+      }
+    } catch {
+      // ignore
+    }
+    this.muteListener = (event: Event) => {
+      const muted = !!(event as CustomEvent<boolean>).detail;
+      if (this.playback.muted !== muted) this.playback.setMuted(muted);
+      const video = this.filmRef?.nativeElement;
+      if (video) {
+        try {
+          video.muted = muted;
+        } catch {
+          // ignore
+        }
+      }
+    };
+    window.addEventListener('video-player-mute', this.muteListener);
     this.sub = this.playback.changes$.subscribe((s) => {
       const prevId = this.state.post?.id;
       this.state = s;
@@ -729,6 +753,10 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
     if (this.visibilityHandler) {
       document.removeEventListener('visibilitychange', this.visibilityHandler);
       this.visibilityHandler = undefined;
+    }
+    if (this.muteListener) {
+      window.removeEventListener('video-player-mute', this.muteListener);
+      this.muteListener = undefined;
     }
     void this.hardSilenceFilm().then(() => this.teardownFilm());
     this.persistPosition(true);
@@ -872,6 +900,7 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
   toggleMute(): void {
     this.playback.toggleMute();
     const muted = this.playback.muted;
+    // Broadcast so Feed + Sparks players share the same mute state.
     try {
       (window as any).__videoMuted = muted;
       window.dispatchEvent(new CustomEvent('video-player-mute', { detail: muted }));

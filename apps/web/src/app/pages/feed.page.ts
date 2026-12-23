@@ -1280,13 +1280,6 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
         this.autoplayUnlocked = true;
         this.paint();
       }
-      // Prefer sound when focus AV mounts (browser may remute on NotAllowedError).
-      try {
-        (window as any).__videoMuted = false;
-        window.dispatchEvent(new CustomEvent('video-player-mute', { detail: false }));
-      } catch {
-        // ignore
-      }
       this.ensureFirstVideoFocus();
       this.kickFocusElection();
     };

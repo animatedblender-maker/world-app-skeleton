@@ -1379,19 +1379,8 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     // Sparks owns the single app-wide session — silence hubs mini while open.
     if (this.hubsPlayback.isActive) this.hubsPlayback.setPlaying(false);
     this.mediaSession.claimSparks();
-    // Prefer sound on open — sticky __videoMuted from Feed autoplay-policy
-    // retries left Sparks tip silent with no unmute affordance.
-    this.reelMuted = false;
-    try {
-      (window as any).__videoMuted = false;
-    } catch {
-      // ignore
-    }
-    try {
-      window.dispatchEvent(new CustomEvent('video-player-mute', { detail: false }));
-    } catch {
-      // ignore
-    }
+    // One session mute flag for Feed + Sparks + Hubs — inherit, never reset on open.
+    this.reelMuted = this.readGlobalMute();
     this.loadFeedbackState();
     this.muteListener = (event: Event) => {
       this.reelMuted = !!(event as CustomEvent<boolean>).detail;

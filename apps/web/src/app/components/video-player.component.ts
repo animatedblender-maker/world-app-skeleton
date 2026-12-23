@@ -1194,16 +1194,8 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
       }
       this.userPaused = false;
       this.autoPaused = false;
-      // User gesture — prefer sound even if a prior autoplay policy muted globally.
-      if (video.muted || VideoPlayerComponent.globalMuted) {
-        VideoPlayerComponent.globalMuted = false;
-        this.applyGlobalMute(video, false);
-        try {
-          window.dispatchEvent(new CustomEvent('video-player-mute', { detail: false }));
-        } catch {
-          // ignore
-        }
-      }
+      // Honor session mute — play/pause never flips global mute; mute toggle does.
+      this.applyGlobalMute(video, VideoPlayerComponent.globalMuted);
       this.safePlay(video);
     } else {
       this.userPaused = true;
@@ -1709,7 +1701,9 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     }
   }
 
+  /** Session-wide mute — Feed, Sparks, and Hubs all share this flag. */
   private applyGlobalMute(video: HTMLVideoElement, muted: boolean): void {
+    VideoPlayerComponent.globalMuted = muted;
     video.muted = muted;
     this.isMuted = muted;
     try {
