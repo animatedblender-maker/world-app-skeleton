@@ -639,6 +639,8 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
   private mediaSub?: Subscription;
   private boundPostId: string | null = null;
   private boundSrc = '';
+  /** Tracks the live <video> node — *ngIf remounts a new element after expand→watch→mini. */
+  private boundFilmEl: HTMLVideoElement | null = null;
   /** Fresh /v1/playback URL when catalog Bunny LongForm 404s. */
   private resolvedPlaySrc = '';
   private resolveSeq = 0;
@@ -1124,10 +1126,23 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
     if (!shouldPlay) {
       // Never keep PiP/audio alive under a hidden mini — that caused dual hubs audio.
       void this.hardSilenceFilm();
+      // Expand destroys this <video> via *ngIf — drop bind so collapse remounts src.
+      if (!this.show && !this.inBrowserPip) {
+        this.boundFilmEl = null;
+        this.boundPostId = null;
+        this.boundSrc = '';
+        this.startApplied = false;
+        this.filmReady = false;
+      }
       return;
     }
 
-    if (this.boundPostId !== postId || this.boundSrc !== src) {
+    // Remount after watch→mini creates a fresh element with empty src while
+    // boundPostId still matches — always rebind when the node or src changed.
+    const elChanged = this.boundFilmEl !== video;
+    const srcMissing = !video.getAttribute('src') && !video.currentSrc;
+    if (elChanged || srcMissing || this.boundPostId !== postId || this.boundSrc !== src) {
+      this.boundFilmEl = video;
       this.boundPostId = postId;
       this.boundSrc = src;
       this.startApplied = false;
@@ -1215,6 +1230,7 @@ export class HubsMiniPlayerComponent implements OnInit, OnDestroy {
         // ignore
       }
     }
+    this.boundFilmEl = null;
     this.boundPostId = null;
     this.boundSrc = '';
     this.startApplied = false;

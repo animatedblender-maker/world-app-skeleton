@@ -1071,9 +1071,16 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   }
 
   get currentPoster(): string | null {
-    // Product: first-frame pause chrome — never rely on thumb/poster URLs
-    // (R2 signed/expired and Bunny frame0 404 both painted black or glyphs).
-    return null;
+    if (this.isAdMode) return null;
+    const p = String(this.poster || '').trim();
+    if (!p) return null;
+    // Private R2 thumbs 403 → Chrome paints a broken-image icon on <video poster>.
+    if (/r2\.cloudflarestorage\.com/i.test(p)) return null;
+    // Bunny frame0_* 404 until synced — same broken glyph over film.
+    if (/media\.matterya\.com/i.test(p) && /frame0_/i.test(p)) return null;
+    if (/\.b-cdn\.net/i.test(p) && /frame0_/i.test(p)) return null;
+    if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(p)) return null;
+    return p;
   }
 
   get adsEnabled(): boolean {

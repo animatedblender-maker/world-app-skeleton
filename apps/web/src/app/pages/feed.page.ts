@@ -1368,17 +1368,14 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   /**
-   * Home mounts AV for the focus winner plus near-viewport video cards.
-   * All use autoplayWhenVisible=false (first-frame pause) — no dual-play fight.
-   * Without posters, far cards would stay black until mount; near band paints film.
+   * iOS playGate — mount AV only for the single Home focus winner.
+   * Far cards stay on img poster + play (no metadata-video storm).
+   * Focus uses first-frame pause via autoplayWhenVisible=false.
    */
   shouldMountVideo(post: CountryPost): boolean {
     if (!this.autoplayUnlocked || !this.isVideoPost(post)) return false;
     if (this.hubsPlayback.isActive) return false;
-    if (this.focusPostId === post.id) return true;
-    const ratio = this.ratios.get(post.id) ?? 0;
-    // Near band: paint first frame; only focus is “the” card for claimFeed.
-    return ratio >= FeedPageComponent.MIN_VISIBLE_TO_KEEP;
+    return this.focusPostId === post.id;
   }
 
   onRequestPlay(post: CountryPost): void {

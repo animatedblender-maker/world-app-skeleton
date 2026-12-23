@@ -140,14 +140,14 @@ import { VideoPlayerComponent } from './video-player.component';
             <span class="hubs-label">Hubs</span>
           </button>
 
-          <!-- First-frame pause chrome (no thumb posters). Near/focus cards mount the player;
-               far cards use a lightweight muted metadata video so Home is never a black floor. -->
+          <!-- iOS playGate: only the Feed focus winner mounts AV. Others stay poster + play.
+               Focus keeps film paused on first frame; far cards never mount metadata videos. -->
           <app-video-player
             *ngIf="playGate && mediaSrc; else posterFloor"
             class="feed-media-player"
             [class.reel-player]="isReel"
             [src]="mediaSrc"
-            [poster]="null"
+            [poster]="poster"
             [adPlacement]="null"
             [adCountryCode]="post.country_code || null"
             [adPostId]="post.id"
@@ -165,16 +165,15 @@ import { VideoPlayerComponent } from './video-player.component';
           ></app-video-player>
           <ng-template #posterFloor>
             <button type="button" class="poster-floor" (click)="onPosterTap()" aria-label="Play">
-              <video
-                *ngIf="mediaSrc"
-                class="poster-img poster-film"
-                [src]="mediaSrc"
-                muted
-                playsinline
-                preload="metadata"
-                (loadeddata)="onFloorFilmReady($event)"
-                (error)="onFloorFilmError($event)"
-              ></video>
+              <img
+                *ngIf="poster"
+                class="poster-img"
+                [src]="poster"
+                alt=""
+                loading="lazy"
+                decoding="async"
+                (error)="onPosterImgError($event)"
+              />
               <span class="poster-play" aria-hidden="true">
                 <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor">
                   <path d="M8.2 5.6v12.8l10.2-6.4L8.2 5.6z" />
@@ -574,16 +573,9 @@ import { VideoPlayerComponent } from './video-player.component';
         object-fit: cover;
         display: block;
       }
-      .poster-film {
-        pointer-events: none;
-        background: #000;
-      }
       .media.video .poster-img {
         object-fit: contain;
         background: #000;
-      }
-      .media.reel .poster-film {
-        object-fit: cover;
       }
       .poster-play {
         position: absolute;
@@ -1267,45 +1259,6 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
     img.style.display = 'none';
     this.frame0Poster = null;
     void this.resolveFrame0();
-  }
-
-  /** Far-card floor: nudge a decoded frame so Home is never a black rectangle. */
-  onFloorFilmReady(ev: Event): void {
-    const video = ev.target as HTMLVideoElement | null;
-    if (!video) return;
-    try {
-      video.muted = true;
-      if (video.currentTime > 0.05) video.currentTime = 0;
-      if (!video.paused) video.pause();
-      // Some engines stay black at t=0 until a muted play tick.
-      if (video.videoWidth === 0) {
-        void video
-          .play()
-          .then(() => {
-            try {
-              video.pause();
-              video.currentTime = 0;
-            } catch {
-              // ignore
-            }
-          })
-          .catch(() => undefined);
-      }
-    } catch {
-      // ignore
-    }
-  }
-
-  onFloorFilmError(ev: Event): void {
-    const video = ev.target as HTMLVideoElement | null;
-    if (!video) return;
-    video.removeAttribute('src');
-    try {
-      video.load();
-    } catch {
-      // ignore
-    }
-    video.style.display = 'none';
   }
 
   onClipViewed(): void {

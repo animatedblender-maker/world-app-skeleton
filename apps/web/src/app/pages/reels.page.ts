@@ -94,18 +94,16 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
             [attr.data-index]="i"
           >
             <div class="reel-frame">
-              <!-- Outside warm window: muted metadata film (first frame) — no thumb posters. -->
-              <video
-                *ngIf="!shouldMountPlayer(i) && reelMediaSrc(post)"
-                class="reel-poster reel-poster-film"
-                [src]="reelMediaSrc(post)"
-                muted
-                playsinline
-                preload="metadata"
-                (loadeddata)="onNeighborFilmReady($event)"
-              ></video>
+              <!-- Outside warm window: img poster or dark floor — never N metadata MP4s. -->
+              <img
+                *ngIf="!shouldMountPlayer(i) && posterFor(post)"
+                class="reel-poster"
+                [src]="posterFor(post)!"
+                alt=""
+                loading="lazy"
+              />
               <div
-                *ngIf="!shouldMountPlayer(i) && !reelMediaSrc(post)"
+                *ngIf="!shouldMountPlayer(i) && !posterFor(post)"
                 class="reel-poster"
                 aria-hidden="true"
               ></div>
@@ -113,7 +111,7 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
                 *ngIf="shouldMountPlayer(i)"
                 class="reel-player controls-hidden"
                 [src]="reelMediaSrc(post)"
-                [poster]="null"
+                [poster]="posterFor(post)"
                 adPlacement="reel"
                 [adCountryCode]="post.country_code ?? countryCode"
                 [adContentCountryCode]="post.country_code ?? countryCode"
@@ -1563,32 +1561,6 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     void this.ensurePlayable(post, true).finally(() => {
       window.setTimeout(() => this.recoveringIds.delete(post.id), 4000);
     });
-  }
-
-  /** Cold neighbor chrome: decode frame 0 without claiming the tip play slot. */
-  onNeighborFilmReady(ev: Event): void {
-    const video = ev.target as HTMLVideoElement | null;
-    if (!video) return;
-    try {
-      video.muted = true;
-      if (video.currentTime > 0.05) video.currentTime = 0;
-      if (!video.paused) video.pause();
-      if (video.videoWidth === 0) {
-        void video
-          .play()
-          .then(() => {
-            try {
-              video.pause();
-              video.currentTime = 0;
-            } catch {
-              // ignore
-            }
-          })
-          .catch(() => undefined);
-      }
-    } catch {
-      // ignore
-    }
   }
 
   private warmPlaybackWindow(index: number): void {
