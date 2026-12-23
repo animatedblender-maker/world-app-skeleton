@@ -1143,6 +1143,9 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
       if (this.playbackActive) {
         this.userPaused = false;
         this.autoPaused = false;
+        // Tip swipe reuses a warm neighbor instance that may still be muted
+        // from first-frame paint — restore session mute preference first.
+        this.applyGlobalMute(v, VideoPlayerComponent.globalMuted);
         this.requestAutoplay(v);
       } else {
         this.holdPausedWithoutStealing(v);
@@ -1191,6 +1194,16 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
       }
       this.userPaused = false;
       this.autoPaused = false;
+      // User gesture — prefer sound even if a prior autoplay policy muted globally.
+      if (video.muted || VideoPlayerComponent.globalMuted) {
+        VideoPlayerComponent.globalMuted = false;
+        this.applyGlobalMute(video, false);
+        try {
+          window.dispatchEvent(new CustomEvent('video-player-mute', { detail: false }));
+        } catch {
+          // ignore
+        }
+      }
       this.safePlay(video);
     } else {
       this.userPaused = true;
@@ -1527,7 +1540,10 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     }
     const video = this.videoRef.nativeElement;
     const windowMuted = typeof window !== 'undefined' ? (window as any).__videoMuted : undefined;
-    const globalMuted = windowMuted === true ? true : VideoPlayerComponent.globalMuted;
+    // Prefer explicit window flag (Feed/Sparks reset to false on open) over a
+    // sticky static left by a prior NotAllowedError muted retry.
+    const globalMuted =
+      windowMuted === true ? true : windowMuted === false ? false : VideoPlayerComponent.globalMuted;
     VideoPlayerComponent.globalMuted = globalMuted;
     this.applyGlobalMute(video, globalMuted);
     this.muteHandler = (event: Event) => {
@@ -1716,9 +1732,8 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
       this.holdPausedWithoutStealing(video);
       return;
     }
-    // Feed: paint first frame paused — never steal the play slot for silent autoplay.
+    // Opt-out path (rare): hold a decoded frame without starting audio.
     if (!this.autoplayWhenVisible) {
-      // Already playing (user tap) or user mid-clip pause — leave alone.
       if (!video.paused && !video.ended) return;
       if (this.userPaused) return;
       this.paintFirstFramePaused(video);
@@ -1730,6 +1745,8 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     }
     if (!this.isInView) return;
     if (this.userPaused) return;
+    // Clear sticky mute left by neighbor first-frame paint / prior muted retry.
+    this.applyGlobalMute(video, VideoPlayerComponent.globalMuted);
     // Sparks tip: force the global slot — detached Feed must not block play.
     if (!this.pauseWhenOutOfView) {
       if (!video.paused && !video.ended) return;
@@ -1778,6 +1795,7 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
       // ignore
     }
     this.releasePlaybackSlotIfOwner();
+    const preferMuted = VideoPlayerComponent.globalMuted;
     const hold = () => {
       try {
         if (video.currentTime > 0.05) video.currentTime = 0;
@@ -1789,6 +1807,8 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
       } catch {
         // ignore
       }
+      // Never sticky-mute the player preference — tip swipe reuses this instance.
+      this.applyGlobalMute(video, preferMuted);
       this.isPlaying = false;
       this.autoPaused = true;
       try {
@@ -1801,7 +1821,6 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     const decodeThenHold = () => {
       try {
         video.muted = true;
-        this.isMuted = true;
       } catch {
         // ignore
       }

@@ -121,7 +121,7 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
                 [loop]="true"
                 [blockDownload]="true"
                 centerOverlayMode="on-click"
-                [showMute]="false"
+                [showMute]="true"
                 [playbackActive]="i === activeIndex"
                 [pauseWhenOutOfView]="false"
                 [playWhenVisibleRatio]="0.35"
@@ -569,7 +569,12 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
         object-position: center center;
       }
       :host ::ng-deep app-video-player.reel-player .mute-toggle {
-        display: none !important;
+        /* Visible — autoplay policy may mute; user must be able to restore sound. */
+        display: flex !important;
+        position: absolute;
+        top: max(12px, env(safe-area-inset-top, 0px));
+        right: 12px;
+        z-index: 6;
       }
       .reel-gradient {
         position: absolute;
@@ -1374,7 +1379,19 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     // Sparks owns the single app-wide session — silence hubs mini while open.
     if (this.hubsPlayback.isActive) this.hubsPlayback.setPlaying(false);
     this.mediaSession.claimSparks();
-    this.reelMuted = this.readGlobalMute();
+    // Prefer sound on open — sticky __videoMuted from Feed autoplay-policy
+    // retries left Sparks tip silent with no unmute affordance.
+    this.reelMuted = false;
+    try {
+      (window as any).__videoMuted = false;
+    } catch {
+      // ignore
+    }
+    try {
+      window.dispatchEvent(new CustomEvent('video-player-mute', { detail: false }));
+    } catch {
+      // ignore
+    }
     this.loadFeedbackState();
     this.muteListener = (event: Event) => {
       this.reelMuted = !!(event as CustomEvent<boolean>).detail;
@@ -1629,7 +1646,9 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     const attempt = () => {
       if (video.ended) return;
       try {
-        video.muted = this.reelMuted || video.muted;
+        // Prefer session mute flag only — do not OR sticky mute from neighbor
+        // first-frame paint (that left tip silent after every swipe).
+        video.muted = !!this.reelMuted;
       } catch {
         // ignore
       }
@@ -1637,6 +1656,12 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         try {
           video.muted = true;
           this.reelMuted = true;
+          try {
+            (window as any).__videoMuted = true;
+          } catch {
+            // ignore
+          }
+          window.dispatchEvent(new CustomEvent('video-player-mute', { detail: true }));
         } catch {
           // ignore
         }

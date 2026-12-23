@@ -1280,6 +1280,13 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
         this.autoplayUnlocked = true;
         this.paint();
       }
+      // Prefer sound when focus AV mounts (browser may remute on NotAllowedError).
+      try {
+        (window as any).__videoMuted = false;
+        window.dispatchEvent(new CustomEvent('video-player-mute', { detail: false }));
+      } catch {
+        // ignore
+      }
       this.ensureFirstVideoFocus();
       this.kickFocusElection();
     };
@@ -1375,7 +1382,7 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
   /**
    * iOS playGate — mount AV only for the single Home focus winner.
    * Far cards stay on img poster + play (no metadata-video storm).
-   * Focus uses first-frame pause via autoplayWhenVisible=false.
+   * Focus autoplays with sound (autoplayWhenVisible=true).
    */
   shouldMountVideo(post: CountryPost): boolean {
     if (!this.autoplayUnlocked || !this.isVideoPost(post)) return false;

@@ -140,8 +140,8 @@ import { VideoPlayerComponent } from './video-player.component';
             <span class="hubs-label">Hubs</span>
           </button>
 
-          <!-- iOS playGate: only the Feed focus winner mounts AV. Others stay poster + play.
-               Focus keeps film paused on first frame; far cards never mount metadata videos. -->
+          <!-- iOS playGate: only the Feed focus winner mounts AV and autoplays with sound.
+               Far cards stay poster + play; browser may mute until gesture, then unmute UI. -->
           <app-video-player
             *ngIf="playGate && mediaSrc; else posterFloor"
             class="feed-media-player"
@@ -156,7 +156,7 @@ import { VideoPlayerComponent } from './video-player.component';
             [allowsFullscreen]="isLongFormHub"
             [showMute]="true"
             [preload]="'auto'"
-            [autoplayWhenVisible]="false"
+            [autoplayWhenVisible]="true"
             [blockDownload]="true"
             [centerOverlayMode]="isReel ? 'on-click' : 'always'"
             [tapBehavior]="isReel ? 'emit' : 'toggle'"
