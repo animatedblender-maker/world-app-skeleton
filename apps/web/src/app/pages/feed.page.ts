@@ -1026,9 +1026,14 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
         // Rotate Home when coming back from Sparks/Hubs/Masquerade (not a no-op self nav).
         if (Date.now() - this.lastFeedRefreshAt < 2500) return;
         this.rememberDisplayedHead();
-        this.contentCache.invalidate('homeFeed');
         this.homeSparksSurfaceCursor = null;
-        this.hardRefreshRequested = true;
+        // Keep painted spine + ContentCache when cards are already up. Invalidate +
+        // hardRefresh forced a full replace + 6-page Sparks top-up on every tab return
+        // and made Home feel slow even though MIND /v1/feed is ~0.7s.
+        if (!this.posts.length) {
+          this.contentCache.invalidate('homeFeed');
+          this.hardRefreshRequested = true;
+        }
         void this.refresh().then(() => {
           this.lastFeedRefreshAt = Date.now();
         });
@@ -2091,11 +2096,12 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
         this.returningFromSparks
           ? Promise.resolve([] as CountryPost[])
           : this.mergeSparksHubsTopUp([], {
-              sparkLimit: 36,
-              hubLimit: 12,
+              sparkLimit: hadCachedPaint ? 24 : 36,
+              hubLimit: hadCachedPaint ? 8 : 12,
               forceSparkPagerReset: false,
-              maxSparkPages: 6,
-              timeoutMs: 9000,
+              // Warm return: shallow walk — demoteRecentHead already rotates the head.
+              maxSparkPages: hadCachedPaint ? 2 : 6,
+              timeoutMs: hadCachedPaint ? 3500 : 9000,
               // Only fall back without viewed excludes when Home would otherwise be empty.
               allowViewedFallback: !hadCachedPaint,
             });
