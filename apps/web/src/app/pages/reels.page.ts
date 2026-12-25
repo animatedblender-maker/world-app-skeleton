@@ -2364,25 +2364,23 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     }, 16000);
 
     try {
-      // iOS PostsService.beginFreshSparksSession — every open starts at cursor null,
-      // walks /v1/sparks while skipping viewed on device, mixes discoverSparks, then
-      // shuffles. Resuming a saved cursor left hard-refresh on the same sticky head
-      // (near-head cursors still return page-1; rotateDeck%12 only spun that tip).
+      // Exact iOS PostsService.beginFreshSparksSession:
+      // cursor null · skipViewed true → retry false if thin · 4× discoverSparks ·
+      // unviewed-only deck (never park watched at tip). Wire exclude = lastHead only
+      // (full viewed ledger on exclude starved the pool into the same tip forever).
       this.sparksPlayerSession = `sp-${Date.now().toString(36)}-${Math.random()
         .toString(36)
         .slice(2, 8)}`;
       const lastHead = this.readSparksLastHead();
-      // Client skipViewed — do NOT put the full viewed ledger on the wire exclude
-      // (that starved Sparks into a tiny recycle pool). Wire exclude = last head only.
       const skipViewed = new Set<string>([
         ...lastHead,
         ...[...this.viewedPostIds].slice(-400),
       ]);
 
-      const surface = await this.withTimeout(
+      let surface = await this.withTimeout(
         this.surface.fetchSparksPages(120, {
           startingCursor: null,
-          maxPages: 10,
+          maxPages: 8,
           excludeIds: lastHead,
           session: this.sparksPlayerSession,
           skipIds: skipViewed,
@@ -2391,15 +2389,33 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         'thinSparksPages'
       ).catch(() => null);
 
+      // iOS: if skipViewed ate the window (<40), walk again without skipViewed.
+      if ((surface?.items?.length || 0) < 40) {
+        const retry = await this.withTimeout(
+          this.surface.fetchSparksPages(120, {
+            startingCursor: null,
+            maxPages: 6,
+            excludeIds: lastHead,
+            session: this.sparksPlayerSession,
+            skipIds: lastHead,
+          }),
+          12000,
+          'thinSparksPagesRetry'
+        ).catch(() => null);
+        if ((retry?.items?.length || 0) > (surface?.items?.length || 0)) {
+          surface = retry;
+        }
+      }
+
       let pool: CountryPost[] = surface?.items || [];
       this.sparksCursor = surface?.nextCursor ?? null;
       if (surface?.session) this.sparksPlayerSession = surface.session;
       this.persistSparksPlayerCursor(this.sparksCursor);
 
-      // iOS: several discoverSparks windows every open (not only when empty).
+      // iOS: 4× discoverSparks every open (random DB windows, not sticky page-1).
       const seen = new Set(pool.map((p) => p.id).filter(Boolean));
       for (const id of lastHead) if (id) seen.add(id);
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < 4; i++) {
         const exclude = [...seen].slice(0, 48);
         const discovered = await this.withTimeout(
           this.postsService.discoverSparks(60, exclude),
@@ -2409,7 +2425,8 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         let added = 0;
         for (const p of discovered || []) {
           if (!p?.id || seen.has(p.id)) continue;
-          if (this.viewedPostIds.has(p.id) && pool.length >= 40) continue;
+          // Drop already-watched from discover while we still have cold inventory.
+          if (this.viewedPostIds.has(p.id)) continue;
           seen.add(p.id);
           pool.push(p);
           added += 1;
@@ -2418,18 +2435,6 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         if (added === 0) break;
         if (pool.length >= 120) break;
       }
-
-      // Prefer unwatched; keep enough video if history ate the cold set (floor ~16).
-      const cold = pool.filter((p) => p?.id && !this.viewedPostIds.has(p.id));
-      const SPARKS_COLD_FLOOR = 16;
-      pool =
-        cold.length >= SPARKS_COLD_FLOOR
-          ? cold
-          : (() => {
-              const ids = pool.filter((p) => !!p?.id);
-              const warm = ids.filter((p) => this.viewedPostIds.has(p.id));
-              return cold.length ? [...cold, ...warm] : ids;
-            })();
 
       // Same underlying clip once — never stack original + re-shares (iOS content key).
       pool = breakAdjacentSameMedia(dedupeHomeFeedContent(pool));
@@ -2446,24 +2451,20 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       const playableAll = pool.filter(
         (p) => !!this.reelMediaSrc(p) && this.passesFeedback(p) && !isAdultPost(p)
       );
-      const playableCold = playableAll.filter((p) => !this.viewedPostIds.has(p.id));
-      const playable =
-        playableCold.length >= 16 ? playableCold : playableAll;
+      // iOS hard rule: Sparks player = unviewed only. No SPARKS_COLD_FLOOR warm mix
+      // that parked the same watched tip at index 0 every open.
+      const playable = playableAll.filter((p) => !this.viewedPostIds.has(p.id));
       const openCount = this.nextSparksOpenCount();
-      // Unviewed first, demote last tip, then shuffle so open ≠ sticky page-1.
-      const ranked = this.demoteLastHead(
-        this.orderUnwatchedStable(playable),
-        lastHead
-      );
+      const ranked = this.demoteLastHead(playable, lastHead);
       this.videoPosts = breakAdjacentSameMedia(
         this.shuffleDeckForOpen(ranked, openCount)
       );
-      // Never open with a single snap — swipe needs ≥2 reels. Soft-recycle viewed.
+      // Absolute empty only — never soft-recycle viewed into the open tip.
       if (this.videoPosts.length < 2) {
-        this.appendPlayable(pool, { allowViewed: true });
-        if (this.videoPosts.length < 2) {
-          this.appendPlayable(playableAll, { allowViewed: true });
-        }
+        this.appendPlayable(playableAll, { allowViewed: false });
+      }
+      if (this.videoPosts.length < 2) {
+        this.appendPlayable(playableAll, { allowViewed: true });
       }
       this.persistSparksLastHead(this.videoPosts.slice(0, 36).map((p) => p.id));
       if (!this.countryName) {
@@ -2525,9 +2526,8 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         if (surface.session) this.sparksPlayerSession = surface.session;
         if (surface.items.length) {
           void this.playback.freshenPosts(surface.items.slice(0, 8), 8).catch(() => undefined);
-          this.appendPlayable(surface.items, {
-            allowViewed: this.videoPosts.length < before + 10,
-          });
+          // iOS loadMore: unviewed first. Only allow viewed when this walk added nothing.
+          this.appendPlayable(surface.items, { allowViewed: false });
           this.playback.warmSlugs(surface.items.slice(0, 4), 384 * 1024);
           for (const p of surface.items) {
             if (p?.id) excludeIds.push(p.id);
@@ -2537,23 +2537,19 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       }
       if (this.videoPosts.length > before) return;
 
-      // Cursor exhausted — GraphQL last resort, then soft-recycle viewed at the tail.
+      // Cursor exhausted — GraphQL discover (still unviewed-only).
       const discovered = await this.postsService
         .discoverSparks(64, this.videoPosts.map((p) => p.id).slice(0, 64))
         .catch(() => [] as CountryPost[]);
       if (discovered.length) {
         void this.playback.freshenPosts(discovered.slice(0, 8), 8).catch(() => undefined);
-        this.appendPlayable(discovered, { allowViewed: true });
+        this.appendPlayable(discovered, { allowViewed: false });
         this.playback.warmSlugs(discovered.slice(0, 4), 384 * 1024);
         if (this.videoPosts.length > before) return;
       }
-      // Soft-recycle viewed clips at the tail so swipe never dead-ends.
-      if (this.videoPosts.length < before + 8) {
+      // Soft-recycle viewed at the absolute tail only when unviewed inventory is gone.
+      if (this.videoPosts.length < 2) {
         this.appendPlayable(this.posts, { allowViewed: true });
-      }
-      if (this.videoPosts.length < before + 4 && this.viewedPostIds.size) {
-        const recycled = this.posts.filter((p) => this.viewedPostIds.has(p.id));
-        this.appendPlayable(recycled, { allowViewed: true });
       }
     } finally {
       this.loadingMore = false;
@@ -2570,7 +2566,8 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       this.videoPosts.map((p) => homeFeedContentKey(p)).filter(Boolean)
     );
     const keepHead = this.continuePostId;
-    const allowViewed = !!opts.allowViewed || this.videoPosts.length < 20;
+    // iOS: never silently widen to viewed — caller opts in only when empty.
+    const allowViewed = !!opts.allowViewed;
     const added: CountryPost[] = [];
     let prevKey =
       this.videoPosts.length > 0

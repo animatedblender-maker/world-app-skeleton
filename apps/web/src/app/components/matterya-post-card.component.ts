@@ -904,8 +904,8 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
       this.overflowOpen = false;
       this.frame0Poster = this.frame0.url(this.post.id);
       // Bunny Frame0 paths 404 until synced — skip /v1/poster storms on R2 packs.
-      // Film paints from Bunny slug; card chrome stays Theme void until first frame
-      // (or YouTube hqdefault for LongForm via posterFromThumb).
+      // Prefer YouTube hqdefault from ShortForm/LongForm pack path; else Theme void
+      // until focus playGate paints the first film frame.
       if (
         this.isVideo &&
         !this.posterFromThumb() &&
@@ -1137,8 +1137,10 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   private posterFromThumb(): string | null {
-    // LongForm → YouTube hqdefault (instant public poster).
-    const yt = this.longFormYouTubePoster();
+    // YouTube-sourced packs (ShortForm + LongForm) → public hqdefault.
+    // Private R2 thumb_url is 403 and Bunny frame0_* is often 404 — without this
+    // most Feed cards stay black (#0c0a09 posterFloor) forever.
+    const yt = this.youtubePackPoster();
     if (yt) return yt;
     const raw = String(this.post?.thumb_url || '').trim();
     if (!raw) return null;
@@ -1165,17 +1167,20 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
     return looksLikeBunnyCDNUrl(u) && /frame0_/i.test(u);
   }
 
-  private longFormYouTubePoster(): string | null {
+  /** iOS-style YouTube list poster from pack path (ShortForm + LongForm). */
+  private youtubePackPoster(): string | null {
     const blob =
       typeof this.post?.media_url === 'object' && this.post?.media_url
         ? JSON.stringify(this.post.media_url)
         : String(this.post?.media_url || this.post?.thumb_url || '');
-    if (!/LongForm\//i.test(blob)) return null;
+    if (!blob) return null;
     const m =
-      blob.match(/LongForm\/[^/"'\s]+\/([a-zA-Z0-9_-]{11})\//i) ||
+      blob.match(/(?:ShortForm|LongForm)\/[^/"'\s]+\/([a-zA-Z0-9_-]{11})\//i) ||
       blob.match(/\/([a-zA-Z0-9_-]{11})\/video\.mp4/i);
     const id = m?.[1];
-    return id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : null;
+    // TikTok-style numeric ids are not YouTube — skip those.
+    if (!id || /^\d{10,}$/.test(id)) return null;
+    return `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
   }
 
   private async resolveFrame0(): Promise<void> {

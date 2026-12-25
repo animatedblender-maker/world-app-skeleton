@@ -1662,6 +1662,21 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     );
     this.observer.observe(video);
 
+    // Feed playGate: parent already elected this card. Do not wait on the first
+    // IntersectionObserver tick — that left focus winners black forever when IO
+    // was slow / ratio stuck under playMin (user: black even when stopped).
+    if (this.playbackActive) {
+      const kickFocus = () => {
+        if (!this.playbackActive || this.userPaused) return;
+        if (typeof document !== 'undefined' && document.hidden) return;
+        this.isInView = true;
+        this.requestAutoplay(video);
+      };
+      requestAnimationFrame(kickFocus);
+      window.setTimeout(kickFocus, 120);
+      window.setTimeout(kickFocus, 400);
+    }
+
     // Tab leave / minimize — silence like iOS MediaPlaybackCoordinator.noteResignActive.
     this.visibilityHandler = () => {
       if (typeof document === 'undefined') return;
@@ -1747,21 +1762,14 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     if (this.userPaused) return;
     // Clear sticky mute left by neighbor first-frame paint / prior muted retry.
     this.applyGlobalMute(video, VideoPlayerComponent.globalMuted);
-    // Sparks tip: force the global slot — detached Feed must not block play.
-    if (!this.pauseWhenOutOfView) {
-      if (!video.paused && !video.ended) return;
-      VideoPlayerComponent.forceReleaseContentPlaybackSlot();
-      if (!this.tryClaimPlaybackSlot()) {
-        // Last resort — still play; content-focus ignore keeps tip alive.
-        this.safePlay(video);
-        return;
-      }
+    // Sparks tip + Feed playGate: steal the global slot. A stale neighbor/vp-N
+    // holding activeContentPlayerId used to make Feed focus return early → black.
+    if (!video.paused && !video.ended) return;
+    VideoPlayerComponent.forceReleaseContentPlaybackSlot();
+    if (!this.tryClaimPlaybackSlot()) {
       this.safePlay(video);
       return;
     }
-    if (this.isAnotherVideoActive()) return;
-    if (!video.paused && !video.ended) return;
-    if (!this.tryClaimPlaybackSlot()) return;
     this.safePlay(video);
   }
 

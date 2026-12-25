@@ -272,13 +272,15 @@ export class SparksStripComponent implements OnChanges {
   }
 
   /**
-   * Strip tile thumbs: prefer live signed R2 (API thumbs are 206 for ~7d).
-   * Reject expired signatures + dead Bunny frame0. Player/Feed use first-frame film;
-   * the rail stays image-light.
+   * Strip tile thumbs: YouTube hqdefault from pack path first (private R2 403 /
+   * Bunny frame0 404). Then live signed R2. Rail stays image-light.
    */
   thumb(p: CountryPost): string | null {
     const id = p?.id;
     if (!id) return null;
+
+    const yt = this.youtubePackPoster(p);
+    if (yt) return yt;
 
     const fresh = this.frame0.url(id);
     if (fresh && !this.isDeadBunnyFrame0(fresh) && !isExpiredSignedUrl(fresh)) return fresh;
@@ -311,6 +313,20 @@ export class SparksStripComponent implements OnChanges {
 
     void this.ensureFrame0(id);
     return null;
+  }
+
+  private youtubePackPoster(p: CountryPost): string | null {
+    const blob =
+      typeof p?.media_url === 'object' && p?.media_url
+        ? JSON.stringify(p.media_url)
+        : String(p?.media_url || p?.thumb_url || '');
+    if (!blob) return null;
+    const m =
+      blob.match(/(?:ShortForm|LongForm)\/[^/"'\s]+\/([a-zA-Z0-9_-]{11})\//i) ||
+      blob.match(/\/([a-zA-Z0-9_-]{11})\/video\.mp4/i);
+    const ytId = m?.[1];
+    if (!ytId || /^\d{10,}$/.test(ytId)) return null;
+    return `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
   }
 
   onThumbError(p: CountryPost, ev: Event): void {
