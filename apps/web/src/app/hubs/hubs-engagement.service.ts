@@ -205,7 +205,7 @@ export class HubsEngagementService {
       return comment;
     }
     try {
-      return await this.posts.addComment(post.id, text);
+      return await this.posts.addComment(post.id, text, author.parent_id ?? null);
     } catch {
       return null;
     }

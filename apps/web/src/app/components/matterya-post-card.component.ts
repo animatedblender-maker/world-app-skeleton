@@ -200,9 +200,18 @@ import { VideoPlayerComponent } from './video-player.component';
       <p
         class="body"
         *ngIf="feedCaptionHtml"
-        (click)="openPost()"
+        [class.expanded]="captionExpanded"
+        (click)="onCaptionClick($event)"
         [innerHTML]="feedCaptionHtml"
       ></p>
+      <button
+        type="button"
+        class="caption-more"
+        *ngIf="feedCaptionHtml && !captionExpanded && captionLikelyClamped"
+        (click)="captionExpanded = true; $event.stopPropagation()"
+      >
+        more
+      </button>
 
       <!-- Actions — iOS FacebookPostCard: heart / bubble.right / arrowshape.turn.up.right / bookmark -->
       <div class="actions">
@@ -697,6 +706,23 @@ import { VideoPlayerComponent } from './video-player.component';
         overflow: hidden;
         cursor: pointer;
       }
+      .body.expanded {
+        display: block;
+        -webkit-line-clamp: unset;
+        overflow: visible;
+      }
+      .caption-more {
+        display: block;
+        margin: 0 var(--m-feed-text-inset, 16px) 4px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: var(--m-ink-muted, #948b82);
+        font-size: var(--m-text-sm, 14px);
+        font-weight: 650;
+        cursor: pointer;
+        text-align: left;
+      }
       .body strong {
         font-weight: 700;
         color: inherit;
@@ -787,17 +813,31 @@ import { VideoPlayerComponent } from './video-player.component';
         z-index: 12000;
         display: grid;
         place-items: center;
-        padding: 24px;
+        padding:
+          max(16px, env(safe-area-inset-top, 0px))
+          max(16px, env(safe-area-inset-right, 0px))
+          max(16px, env(safe-area-inset-bottom, 0px))
+          max(16px, env(safe-area-inset-left, 0px));
         background: rgba(12, 10, 9, 0.92);
         cursor: zoom-out;
         /* Survives teleport to document.body (emulated attrs stay on the node). */
         width: 100vw;
         height: 100dvh;
+        height: 100svh;
         box-sizing: border-box;
       }
       .photo-lightbox img {
-        max-width: min(96vw, 1200px);
-        max-height: min(92dvh, 100%);
+        max-width: min(
+          96vw,
+          calc(100vw - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)),
+          1200px
+        );
+        max-height: calc(
+          100dvh - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)
+        );
+        max-height: calc(
+          100svh - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)
+        );
         width: auto;
         height: auto;
         object-fit: contain;
@@ -817,6 +857,7 @@ import { VideoPlayerComponent } from './video-player.component';
         font-size: 28px;
         line-height: 1;
         cursor: pointer;
+        z-index: 1;
       }
     `,
   ],
@@ -845,6 +886,8 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
   saved = false;
   /** iOS expandsCommentsInline — stay on the feed card */
   commentsExpanded = false;
+  /** Expand clamped caption in-card (IG/X “more”). */
+  captionExpanded = false;
   /** iOS MatteryaPhotoLightbox */
   lightboxUrl: string | null = null;
   private lightboxHost: HTMLElement | null = null;
@@ -901,6 +944,7 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
       this.saved = this.catalog.isSaved(this.post.id);
       this.photoFrameH = null;
       this.commentsExpanded = false;
+      this.captionExpanded = false;
       this.overflowOpen = false;
       this.frame0Poster = this.frame0.url(this.post.id);
       // Bunny Frame0 paths 404 until synced — skip /v1/poster storms on R2 packs.
@@ -1052,6 +1096,22 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
     const caption = this.feedCaption;
     if (!caption) return null;
     return this.sanitizer.bypassSecurityTrustHtml(formatInlineBold(caption));
+  }
+
+  /** Heuristic: long captions are clamped to 5 lines — show “more”. */
+  get captionLikelyClamped(): boolean {
+    const caption = this.feedCaption;
+    if (!caption) return false;
+    return caption.length > 220 || caption.split('\n').length > 5;
+  }
+
+  onCaptionClick(event: Event): void {
+    if (!this.captionExpanded && this.captionLikelyClamped) {
+      event.stopPropagation();
+      this.captionExpanded = true;
+      return;
+    }
+    this.openPost();
   }
 
   get hasMedia(): boolean {
@@ -1297,8 +1357,12 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
     } catch {
       // destroyed
     }
-    // Card uses overflow:hidden — move overlay to body so it covers the viewport.
-    queueMicrotask(() => this.attachLightboxToBody());
+    // Card uses overflow:hidden — move overlay to body before paint so the
+    // first frame is full-viewport (avoid one-frame in-card clip).
+    this.attachLightboxToBody();
+    if (!this.lightboxHost) {
+      queueMicrotask(() => this.attachLightboxToBody());
+    }
   }
 
   closePhotoLightbox(): void {

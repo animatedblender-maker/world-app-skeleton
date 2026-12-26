@@ -1308,7 +1308,8 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
   private lastWarmIndex = -1;
   /** Dock scrub progress 0–100 (iOS SparksTimelineBar). */
   sparkProgressPct = 0;
-  reelMuted = false;
+  /** Platform standard: muted until the user unmutes. */
+  reelMuted = true;
   meId: string | null = null;
   likeBusy: Record<string, boolean> = {};
   postActionError: Record<string, string> = {};
@@ -1729,15 +1730,19 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         // ignore
       }
       void video.play().catch(() => {
+        // Autoplay blocked while unmuted: mute this attempt. Only rewrite the
+        // session flag when sound was actually requested (honest UI).
         try {
           video.muted = true;
-          this.reelMuted = true;
-          try {
-            (window as any).__videoMuted = true;
-          } catch {
-            // ignore
+          if (!this.reelMuted) {
+            this.reelMuted = true;
+            try {
+              (window as any).__videoMuted = true;
+            } catch {
+              // ignore
+            }
+            window.dispatchEvent(new CustomEvent('video-player-mute', { detail: true }));
           }
-          window.dispatchEvent(new CustomEvent('video-player-mute', { detail: true }));
         } catch {
           // ignore
         }
@@ -2565,6 +2570,19 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         this.appendPlayable(playableAll, { allowViewed: true });
         this.sparksRecyclePass = 1;
       }
+      // Harden: if still thin after local pad, await one network top-up before
+      // settling so the first paint is never a single-snap dead gesture.
+      if (
+        this.videoPosts.length < 2 ||
+        this.aheadRemaining() < ReelsPageComponent.MIN_QUEUE_AHEAD
+      ) {
+        await this.loadMoreReels();
+        this.topUpAheadLocally(ReelsPageComponent.MIN_QUEUE_AHEAD, false);
+      }
+      if (this.videoPosts.length < 2) {
+        this.topUpAheadLocally(ReelsPageComponent.MIN_QUEUE_AHEAD, true);
+        this.sparksRecyclePass = Math.max(this.sparksRecyclePass, 1);
+      }
       this.persistSparksLastHead(this.videoPosts.slice(0, 36).map((p) => p.id));
       if (!this.countryName) {
         this.countryName =
@@ -2586,7 +2604,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       if (first) this.postWarm.onSparksDwell(first);
       requestAnimationFrame(() => this.resumeActiveReelVideo());
       window.setTimeout(() => this.resumeActiveReelVideo(), 180);
-      // Network top-up while ahead thin — still unviewed-only until exhausted.
+      // Keep draining while ahead thin — still unviewed-only until exhausted.
       if (this.aheadRemaining() < ReelsPageComponent.MIN_QUEUE_AHEAD) {
         void this.loadMoreReels();
       }
@@ -2943,9 +2961,11 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
 
   private readGlobalMute(): boolean {
     try {
-      return (window as any).__videoMuted === true;
+      const flag = (window as any).__videoMuted;
+      // undefined → muted (platform default); only explicit false is unmuted.
+      return flag !== false;
     } catch {
-      return false;
+      return true;
     }
   }
 

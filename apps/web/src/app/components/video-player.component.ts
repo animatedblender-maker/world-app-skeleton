@@ -796,7 +796,8 @@ import { AdsService, type AdSlotModel } from '../core/services/ads.service';
   ],
 })
 export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy {
-  private static globalMuted = false;
+  /** Platform standard: muted autoplay until the user unmutes (IG/TikTok/X). */
+  private static globalMuted = true;
   private static nextInstanceId = 1;
   private static activeAdPlayerId: string | null = null;
   private static activeContentPlayerId: string | null = null;
@@ -1567,10 +1568,13 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     }
     const video = this.videoRef.nativeElement;
     const windowMuted = typeof window !== 'undefined' ? (window as any).__videoMuted : undefined;
-    // Prefer explicit window flag (Feed/Sparks reset to false on open) over a
-    // sticky static left by a prior NotAllowedError muted retry.
+    // Explicit window flag wins; undefined → muted (platform default).
     const globalMuted =
-      windowMuted === true ? true : windowMuted === false ? false : VideoPlayerComponent.globalMuted;
+      windowMuted === false
+        ? false
+        : windowMuted === true
+          ? true
+          : VideoPlayerComponent.globalMuted;
     VideoPlayerComponent.globalMuted = globalMuted;
     this.applyGlobalMute(video, globalMuted);
     this.muteHandler = (event: Event) => {
@@ -2082,17 +2086,21 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     playAttempt.catch((error: any) => {
       const name = String(error?.name ?? '');
       if (name === 'AbortError') return;
-      // Browser autoplay policy: mute + retry (Feed playGate is not a user gesture).
+      // Browser autoplay policy: mute this element + retry. Prefer muted-first
+      // so this path is rare; when it fires, sync session mute honestly (sound
+      // was not allowed) without treating it as a separate "user muted" action.
       if (name === 'NotAllowedError' && allowMutedRetry) {
         video.muted = true;
         this.isMuted = true;
-        VideoPlayerComponent.globalMuted = true;
-        try {
-          window.dispatchEvent(
-            new CustomEvent('video-player-mute', { detail: true })
-          );
-        } catch {
-          // ignore
+        if (!VideoPlayerComponent.globalMuted) {
+          this.applyGlobalMute(video, true);
+          try {
+            window.dispatchEvent(
+              new CustomEvent('video-player-mute', { detail: true })
+            );
+          } catch {
+            // ignore
+          }
         }
         this.safePlay(video, false);
         return;

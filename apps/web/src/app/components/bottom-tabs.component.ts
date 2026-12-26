@@ -1011,26 +1011,8 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
     this.active = 'feed';
   }
 
-  private handleScroll(event: Event): void {
-    if (typeof window !== 'undefined' && window.innerWidth >= 900) {
-      this.tabsHidden = false;
-      return;
-    }
-    const target = event.target as HTMLElement | Document | Window | null;
-    let current = 0;
-    if (target && (target as HTMLElement).scrollTop != null) {
-      current = (target as HTMLElement).scrollTop;
-    } else {
-      current = window.scrollY || document.documentElement.scrollTop || 0;
-    }
-    const delta = current - this.lastScrollTop;
-    if (Math.abs(delta) < 6) return;
-    if (delta > 0 && current > 20) {
-      this.tabsHidden = true;
-      this.createMenuOpen = false;
-    } else if (delta < 0) {
-      this.tabsHidden = false;
-    }
-    this.lastScrollTop = current;
+  private handleScroll(_event: Event): void {
+    // IG-style: keep bottom tabs visible while scrolling (no hide-on-scroll-down).
+    if (this.tabsHidden) this.tabsHidden = false;
   }
 }

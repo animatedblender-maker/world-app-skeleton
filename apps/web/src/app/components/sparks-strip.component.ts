@@ -82,6 +82,12 @@ import {
               decoding="async"
               (error)="onThumbError(p, $event)"
             />
+            <span class="tile-fallback" *ngIf="!thumb(p)" aria-hidden="true">{{ tileInitial(p) }}</span>
+            <span class="tile-play" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18">
+                <path fill="currentColor" d="M8 5.5v13l11-6.5L8 5.5z" />
+              </svg>
+            </span>
           </button>
         </div>
       </div>
@@ -184,6 +190,33 @@ import {
         object-fit: cover;
         display: block;
       }
+      .tile-fallback {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        background: linear-gradient(160deg, #2c2825 0%, #171412 100%);
+        color: rgba(255, 255, 255, 0.72);
+        font-size: 28px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+      }
+      .tile-play {
+        position: absolute;
+        left: 8px;
+        bottom: 8px;
+        width: 28px;
+        height: 28px;
+        border-radius: 999px;
+        background: rgba(12, 10, 9, 0.55);
+        color: #fff;
+        display: grid;
+        place-items: center;
+        pointer-events: none;
+      }
+      .tile-play svg {
+        margin-left: 2px;
+      }
       @media (min-width: 900px) {
         .sparks-strip {
           padding: 4px 0 8px;
@@ -237,6 +270,15 @@ export class SparksStripComponent implements OnChanges {
     private frame0: Frame0PosterService,
     private cdr: ChangeDetectorRef
   ) {}
+
+  tileInitial(p: CountryPost): string {
+    const name =
+      p?.author?.display_name ||
+      p?.author?.username ||
+      p?.country_name ||
+      'M';
+    return String(name).trim().slice(0, 1).toUpperCase() || 'M';
+  }
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['posts'] && this.posts?.length) {

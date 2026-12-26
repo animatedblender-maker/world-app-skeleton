@@ -198,8 +198,6 @@ import {
 
           <div class="feed-rank-bar" *ngIf="feedSurface">
             <span class="feed-rank-title">For you</span>
-            <span class="feed-rank-meta" *ngIf="feedModelVersion">{{ feedModelVersion }}</span>
-            <span class="feed-rank-meta" *ngIf="feedMixLabel">{{ feedMixLabel }}</span>
           </div>
 
 
@@ -868,10 +866,12 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
   /** Rotates Home Sparks strip /v1/sparks — separate from Sparks player session (iOS). */
   private sparksRailSession: string | null = null;
   /**
-   * iOS homeSparksSurfaceCursor — walk /v1/sparks pages for Home top-up so we
-   * drain the big Sparks pool instead of replaying page-1 forever.
+   * Walk /v1/sparks pages for Home *top-up* so we drain the pool instead of
+   * replaying page-1. Separate from the Sparks strip rail cursor.
    */
   private homeSparksSurfaceCursor: string | null = null;
+  /** Sparks strip pager — must not share cursor with Home top-up (strip ≠ cards). */
+  private homeSparksRailCursor: string | null = null;
   /** True while Home is paging /v1/feed (or sparks fallback with a usable cursor). */
   private usingThinFeed = false;
   private endlessObserver: IntersectionObserver | null = null;
@@ -880,14 +880,19 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
   private hardRefreshRequested = false;
   /** Scroll Y when focus was claimed — steal only after the user actually scrolls. */
   private focusLockedScrollY: number | null = null;
-  private static readonly FOCUS_LOCK_SCROLL_PX = 120;
-  /** Min short videos (Sparks/TikTok family) we want woven into Home. */
+  private static readonly FOCUS_LOCK_SCROLL_PX = 56;
+  /** Min short videos (Sparks/TikTok family) we want on Home. */
   private static readonly MIN_HOME_SHORTFORM = 16;
   /**
    * Prefer-unwatched video floor — iOS liveOnlyPosts ~20 spirit.
    * Below this, keep viewed videos at the tail instead of a photo wall.
    */
-  private static readonly HOME_VIDEO_FLOOR = 16;
+  private static readonly HOME_VIDEO_FLOOR = 20;
+  /**
+   * When thin `/v1/feed` already has this many videos, skip Sparks/Hubs
+   * injection into the Home spine (keep For You distinct from Sparks).
+   */
+  private static readonly MIN_THIN_VIDEOS_SKIP_TOPUP = 12;
   /** Deep buffer target — iOS minBufferedPool spirit. */
   private static readonly MIN_HOME_BUFFER = 28;
   /** Sparks Home strip thumbs — more variety without sticky page-1. */
@@ -1023,16 +1028,16 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
           void this.refresh().then(() => this.restoreFeedPlace());
           return;
         }
-        // Rotate Home when coming back from Sparks/Hubs/Masquerade (not a no-op self nav).
-        if (Date.now() - this.lastFeedRefreshAt < 2500) return;
+        // Rotate Home when coming back from Sparks/Hubs/Masquerade.
+        // Short debounce only guards double NavigationEnd, not a multi-second no-op.
+        if (Date.now() - this.lastFeedRefreshAt < 800) return;
         this.rememberDisplayedHead();
         this.homeSparksSurfaceCursor = null;
-        // Keep painted spine + ContentCache when cards are already up. Invalidate +
-        // hardRefresh forced a full replace + 6-page Sparks top-up on every tab return
-        // and made Home feel slow even though MIND /v1/feed is ~0.7s.
+        this.homeSparksRailCursor = null;
+        // Force demoted spine replace so tab return is not yesterday's head.
+        this.hardRefreshRequested = true;
         if (!this.posts.length) {
           this.contentCache.invalidate('homeFeed');
-          this.hardRefreshRequested = true;
         }
         void this.refresh().then(() => {
           this.lastFeedRefreshAt = Date.now();
@@ -1140,6 +1145,7 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
     // Drop sticky cache so refresh pulls a new mix from the Sparks/Hubs pools.
     this.contentCache.invalidate('homeFeed');
     this.homeSparksSurfaceCursor = null;
+    this.homeSparksRailCursor = null;
     this.sparksRailSession = null;
     this.hubsRailSession = null;
     this.hardRefreshRequested = true;
@@ -2178,11 +2184,12 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
       feed = breakAdjacentSameMedia(dedupeHomeFeedContent(feed));
 
       // Auth home_for_you can be image-lane-only. When empty or photo-heavy, AWAIT
-      // Sparks/Hubs for first paint (no short race that resolves to []).
+      // Sparks/Hubs for first paint. When thin already has enough videos, keep
+      // MIND order — do not flood Home with Sparks leftovers.
       const thinVideos = feed.filter((p) => this.isVideo(p)).length;
       const needsMixBeforePaint =
         !this.returningFromSparks &&
-        (!feed.length || thinVideos < FeedPageComponent.MIN_HOME_SHORTFORM);
+        (!feed.length || thinVideos < FeedPageComponent.MIN_THIN_VIDEOS_SKIP_TOPUP);
       if (needsMixBeforePaint) {
         const topped = await earlyTopPromise.catch(() => [] as CountryPost[]);
         if (topped.length) {
@@ -2192,8 +2199,9 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
             this.usingThinFeed = true;
             if (this.homeSparksSurfaceCursor) this.feedCursor = this.homeSparksSurfaceCursor;
           } else {
+            // Append fillers under thin — preserve MIND head order.
             feed = breakAdjacentSameMedia(
-              dedupeHomeFeedContent([...topped, ...feed])
+              dedupeHomeFeedContent([...feed, ...topped])
             );
           }
           // Re-apply floor after Sparks/Hubs mix so photo heads stay rare.
@@ -2205,9 +2213,8 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
       // Demote last session head on every spine path (soft + full) so opens rotate.
       feed = this.demoteRecentHead(feed);
 
-      // Soft-merge was pinning the same cached head forever → "still same content".
       // Soft-merge ONLY when returning from Sparks / restoring scroll place.
-      // Every other Home refresh fully replaces with demoted+woven spine.
+      // Full replace trusts MIND thin order (light adjacent break) — no weave reshuffle.
       const restoringPlace =
         this.returningFromSparks || !!this.pendingRestoreFocusId;
       const doSoftMerge = restoringPlace && hadCachedPaint && !this.hardRefreshRequested;
@@ -2218,7 +2225,8 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
         this.posts = this.contentCache.softMergePreservingHead(this.posts, feed, pin);
         if (focus && this.posts.some((p) => p.id === focus)) this.focusPostId = focus;
       } else if (feed.length) {
-        this.posts = this.weaveHomeMix(feed);
+        // Trust server ranking; only break adjacent same-media clumps.
+        this.posts = breakAdjacentSameMedia(dedupeHomeFeedContent(feed));
         this.focusPostId = null;
         this.ratios.clear();
         this.stickyRatios.clear();
@@ -2334,9 +2342,20 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
         void this.refillHomeFromPools(false);
         return;
       }
-      const extra = await earlyTop;
-      if (extra.length) {
-        this.mergeTopUpUnderWatchPin(extra);
+      const videoCount = this.posts.filter((p) => this.isVideo(p)).length;
+      const shortCount = this.posts.filter((p) => {
+        const k = this.homeKind(p);
+        return k === 'shortform' || k === 'tiktok';
+      }).length;
+      // Thin already rich → do not dump Sparks into Home; only refill if short.
+      const thinRich =
+        videoCount >= FeedPageComponent.MIN_THIN_VIDEOS_SKIP_TOPUP &&
+        shortCount >= FeedPageComponent.MIN_HOME_SHORTFORM;
+      if (!thinRich) {
+        const extra = await earlyTop;
+        if (extra.length) {
+          this.mergeTopUpUnderWatchPin(extra);
+        }
       }
       // Quiet buffer refill under the pin — never force a full reshuffle.
       void this.refillHomeFromPools(false);
@@ -2361,12 +2380,12 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
     const coldVideos = cold.filter((p) => this.isVideo(p)).length;
     const floor = FeedPageComponent.HOME_VIDEO_FLOOR;
     if (coldVideos >= floor || !warm.length) {
-      // Still prefer cold when thick enough; if cold is empty, fall back to full.
+      // Prefer cold when thick enough; if cold is empty, fall back to full.
       return cold.length ? cold : posts;
     }
-    // Append warm until video floor met (unwatched first, then LRV viewed).
+    // Append least-recently-viewed warm until video floor met (never photo-only).
     const need = Math.max(0, floor - coldVideos);
-    return [...cold, ...warm.slice(0, Math.max(need, warm.length))];
+    return [...cold, ...warm.slice(0, need)];
   }
 
   /**
@@ -2489,13 +2508,23 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
         const k = this.homeKind(p);
         return k === 'shortform' || k === 'tiktok';
       }).length;
+      const videoCount = this.posts.filter((p) => this.isVideo(p)).length;
       const unwatchedVideos = this.posts.filter(
         (p) => this.isVideo(p) && !this.viewedVideoIds.has(p.id)
       ).length;
       if (
         !force &&
         shortCount >= FeedPageComponent.MIN_HOME_SHORTFORM &&
+        videoCount >= FeedPageComponent.MIN_THIN_VIDEOS_SKIP_TOPUP &&
         unwatchedVideos >= FeedPageComponent.MIN_HOME_BUFFER
+      ) {
+        return;
+      }
+      // Thin already video-rich and not forced — leave For You alone.
+      if (
+        !force &&
+        videoCount >= FeedPageComponent.HOME_VIDEO_FLOOR &&
+        shortCount >= FeedPageComponent.MIN_HOME_SHORTFORM
       ) {
         return;
       }
@@ -2613,17 +2642,17 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
       const prevIds = this.readRailExclude('matterya.sparksRail.shown.v1');
       let pool: CountryPost[] = [];
       if (network) {
-        // Same /v1/sparks pager as Sparks player — advance past sticky page-1.
+        // Separate rail cursor from Home top-up — strip must not echo in-feed cards.
         // Do not put viewed ledger on exclude (tiny recycle pool).
         if (!this.sparksRailSession) this.sparksRailSession = newIdempotencyKey();
         const exclude = compactExcludeIds([
           ...prevIds.slice(-24),
           ...this.sparksRail.map((p) => p.id),
+          ...this.posts.filter((p) => this.postsService.isSpark(p)).map((p) => p.id).slice(0, 24),
         ]);
         const page = await this.withTimeout(
           this.surface.fetchSparksPages(36, {
-            // Advance past sticky page-1 using Home Sparks pager when available.
-            startingCursor: this.homeSparksSurfaceCursor,
+            startingCursor: this.homeSparksRailCursor,
             maxPages: 8,
             excludeIds: exclude,
             session: this.sparksRailSession,
@@ -2633,7 +2662,7 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
           'sparksRail'
         ).catch(() => null);
         if (page?.session) this.sparksRailSession = page.session;
-        if (page?.nextCursor != null) this.homeSparksSurfaceCursor = page.nextCursor;
+        if (page?.nextCursor != null) this.homeSparksRailCursor = page.nextCursor;
         pool = (page?.items || []).filter(
           (p) => !!p?.id && this.postsService.isSpark(p) && !isAdultPost(p)
         );

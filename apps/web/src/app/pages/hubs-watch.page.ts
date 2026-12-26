@@ -473,7 +473,7 @@ import { HubsPlaybackService } from '../hubs/hubs-playback.service';
         position: relative;
         width: calc(100% - 24px);
         max-width: none;
-        margin: 10px auto 0;
+        margin: max(10px, env(safe-area-inset-top, 0px)) auto 0;
         background: #0a0908;
         aspect-ratio: 16 / 9;
         height: auto;
@@ -2232,15 +2232,28 @@ export class HubsWatchPageComponent implements OnInit, OnDestroy {
     void this.submitComment();
   }
 
-  toggleCommentLike(c: PostComment): void {
+  async toggleCommentLike(c: PostComment): Promise<void> {
+    const prev = c;
     const liked = !c.liked_by_me;
-    const next: PostComment = {
+    const optimistic: PostComment = {
       ...c,
       liked_by_me: liked,
       like_count: Math.max(0, (c.like_count || 0) + (liked ? 1 : -1)),
     };
-    this.comments = this.comments.map((x) => (x.id === c.id ? next : x));
+    this.comments = this.comments.map((x) => (x.id === c.id ? optimistic : x));
     this.paint();
+    try {
+      const updated = liked
+        ? await this.posts.likeComment(c.id)
+        : await this.posts.unlikeComment(c.id);
+      this.comments = this.comments.map((x) =>
+        x.id === c.id ? { ...x, ...updated } : x
+      );
+      this.paint();
+    } catch {
+      this.comments = this.comments.map((x) => (x.id === c.id ? prev : x));
+      this.paint();
+    }
   }
 
   goHubs(): void {
