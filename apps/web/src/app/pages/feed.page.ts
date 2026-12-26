@@ -1605,6 +1605,7 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
     // Detached TabReuse nodes still hold live <video> that keep emitting audio.
     this.pauseAllFeedVideos();
     try {
+      VideoPlayerComponent.hardSilenceAll();
       VideoPlayerComponent.forceReleaseContentPlaybackSlot();
     } catch {
       // ignore

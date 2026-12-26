@@ -827,6 +827,8 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   private static nextInstanceId = 1;
   private static activeAdPlayerId: string | null = null;
   private static activeContentPlayerId: string | null = null;
+  /** Live players (incl. TabReuse-detached) — document.querySelector misses these. */
+  private static readonly livePlayers = new Set<VideoPlayerComponent>();
 
   /** Sparks/Feed: clear a stuck content slot so the active reel can autoplay. */
   static forceReleaseContentPlaybackSlot(): void {
@@ -844,6 +846,59 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
       );
     } catch {
       // ignore
+    }
+  }
+
+  /**
+   * Hard-stop every mounted player (Feed/Sparks/Hubs/Masquerade), including
+   * TabReuse-detached trees. Does NOT flip the session mute preference.
+   */
+  static hardSilenceAll(exceptInstanceId?: string | null): void {
+    for (const player of [...VideoPlayerComponent.livePlayers]) {
+      if (exceptInstanceId && player.playerInstanceId === exceptInstanceId) continue;
+      player.silenceLocalHard();
+    }
+    if (typeof document !== 'undefined') {
+      document.querySelectorAll('video').forEach((node) => {
+        const video = node as HTMLVideoElement;
+        try {
+          if (!video.paused) video.pause();
+          // Element mute only — keep session unmuted for the next tip.
+          video.muted = true;
+        } catch {
+          // ignore
+        }
+      });
+    }
+    VideoPlayerComponent.activeContentPlayerId = null;
+    VideoPlayerComponent.activeAdPlayerId = null;
+    try {
+      window.dispatchEvent(
+        new CustomEvent('matterya-hard-silence', { detail: { exceptInstanceId: exceptInstanceId || null } })
+      );
+    } catch {
+      // ignore
+    }
+  }
+
+  /** Pause every other <video> before this one plays — kills overlapping voices. */
+  static pauseOthersBeforePlay(keep: HTMLVideoElement | null): void {
+    if (typeof document !== 'undefined') {
+      document.querySelectorAll('video').forEach((node) => {
+        const video = node as HTMLVideoElement;
+        if (keep && video === keep) return;
+        try {
+          if (!video.paused) video.pause();
+          video.muted = true;
+        } catch {
+          // ignore
+        }
+      });
+    }
+    for (const player of [...VideoPlayerComponent.livePlayers]) {
+      const el = player.videoRef?.nativeElement;
+      if (!el || (keep && el === keep)) continue;
+      player.silenceLocalHard();
     }
   }
   private static adDebugEnabled: boolean | null = null;
@@ -1632,6 +1687,7 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   }
 
   ngAfterViewInit(): void {
+    VideoPlayerComponent.livePlayers.add(this);
     this.rebuildQualityOptions();
     // iOS Hubs feed: chrome starts hidden until hover/touch.
     if (this.tapToRevealControls) {
@@ -1811,6 +1867,8 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   }
 
   ngOnDestroy(): void {
+    VideoPlayerComponent.livePlayers.delete(this);
+    this.silenceLocalHard();
     this.observer?.disconnect();
     this.observer = null;
     this.clearAdCountdown();
@@ -1836,6 +1894,21 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
       document.removeEventListener('visibilitychange', this.visibilityHandler);
       this.visibilityHandler = null;
     }
+  }
+
+  /** Local pause without rewriting the session mute flag. */
+  private silenceLocalHard(): void {
+    const video = this.videoRef?.nativeElement;
+    if (!video) return;
+    try {
+      if (!video.paused) video.pause();
+      video.muted = true;
+    } catch {
+      // ignore
+    }
+    this.isPlaying = false;
+    this.autoPaused = true;
+    this.releasePlaybackSlotIfOwner();
   }
 
   /** Session-wide mute — Feed, Sparks, and Hubs all share this flag. */
@@ -2164,6 +2237,13 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   }
 
   private safePlay(video: HTMLVideoElement, allowMutedRetry = true): void {
+    // One audible stream only — hush every other player before this tip plays.
+    VideoPlayerComponent.pauseOthersBeforePlay(video);
+    try {
+      video.muted = !!VideoPlayerComponent.globalMuted;
+    } catch {
+      // ignore
+    }
     const playAttempt = video.play();
     if (!playAttempt || typeof playAttempt.catch !== 'function') return;
     playAttempt.catch((error: any) => {

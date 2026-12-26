@@ -5,10 +5,12 @@ import { filter } from 'rxjs';
 
 import { CallService, IncomingCall } from './core/services/call.service';
 import { AuthService } from './core/services/auth.service';
+import { MediaSessionService } from './core/services/media-session.service';
 import { NotificationEventsService } from './core/services/notification-events.service';
 import { NotificationsUiService } from './core/services/notifications-ui.service';
 import { RemoteConfigService } from './core/services/remote-config.service';
 import { NotificationsOverlayComponent } from './components/notifications-overlay.component';
+import { VideoPlayerComponent } from './components/video-player.component';
 import { HubsMiniPlayerComponent } from './hubs/components/hubs-mini-player.component';
 import { HubsPlaybackService } from './hubs/hubs-playback.service';
 import { environment } from '../envirnoments/envirnoment';
@@ -138,6 +140,8 @@ export class AppComponent {
   showTravelButton = false;
   private meId: string | null = null;
 
+  private hushFollowUp: ReturnType<typeof setTimeout> | null = null;
+
   constructor(
     private callService: CallService,
     private router: Router,
@@ -145,7 +149,8 @@ export class AppComponent {
     private notificationEvents: NotificationEventsService,
     private notificationsUi: NotificationsUiService,
     private remoteConfig: RemoteConfigService,
-    private hubsPlayback: HubsPlaybackService
+    private hubsPlayback: HubsPlaybackService,
+    private mediaSession: MediaSessionService
   ) {
     // Keep buildId referenced so production hashes change when it bumps (CDN bust).
     try {
@@ -176,11 +181,70 @@ export class AppComponent {
     });
     this.updateRouteFlags(this.router.url);
     this.syncRootBackground(this.router.url);
-    this.router.events.pipe(filter((event) => event instanceof NavigationEnd)).subscribe(() => {
-      this.updateRouteFlags(this.router.url);
-      this.syncRootBackground(this.router.url);
+    this.router.events.pipe(filter((event) => event instanceof NavigationEnd)).subscribe((event) => {
+      const nav = event as NavigationEnd;
+      this.updateRouteFlags(nav.urlAfterRedirects || nav.url);
+      this.syncRootBackground(nav.urlAfterRedirects || nav.url);
+      // TabReuse leaves Feed/Sparks/Masquerade <video> alive — hard hush on every hop
+      // so overlapping voices cannot follow the user across the app.
+      this.hushAllAvForNavigation(nav.urlAfterRedirects || nav.url);
     });
     void this.initNotificationBadge();
+  }
+
+  /**
+   * iOS MediaPlaybackCoordinator tab hush — pause every player + hubs mini.
+   * Immediate hush clears the previous surface; follow-up only on non-AV tabs
+   * so Feed/Sparks tip autoplay is not killed 180ms after mount.
+   */
+  private hushAllAvForNavigation(url: string): void {
+    const path = String(url || '').split('?')[0] || '';
+    const onHubsWatch = /\/hubs\/watch\//i.test(path);
+    const onSparks = /\/sparks|\/reels/i.test(path);
+    const onFeed =
+      path === '/' || path === '' || path === '/feed' || path.endsWith('/feed');
+    const enteringAvSurface = onFeed || onSparks || onHubsWatch;
+    try {
+      VideoPlayerComponent.hardSilenceAll();
+    } catch {
+      // ignore
+    }
+    // Pause continuous Hubs unless we landed on the watch page itself.
+    if (!onHubsWatch) {
+      try {
+        this.hubsPlayback.setPlaying(false);
+      } catch {
+        // ignore
+      }
+    }
+    // Clear stale ownership so a detached tip cannot re-claim under Masquerade.
+    try {
+      if (!onFeed) this.mediaSession.releaseFeed();
+      if (!onSparks) this.mediaSession.releaseSparks();
+      if (!onHubsWatch && !/\/hubs(\/|$)/i.test(path)) this.mediaSession.releaseHubs();
+    } catch {
+      // ignore
+    }
+    if (this.hushFollowUp) {
+      clearTimeout(this.hushFollowUp);
+      this.hushFollowUp = null;
+    }
+    if (enteringAvSurface) return;
+    queueMicrotask(() => {
+      try {
+        VideoPlayerComponent.hardSilenceAll();
+      } catch {
+        // ignore
+      }
+    });
+    this.hushFollowUp = setTimeout(() => {
+      this.hushFollowUp = null;
+      try {
+        VideoPlayerComponent.hardSilenceAll();
+      } catch {
+        // ignore
+      }
+    }, 180);
   }
 
   private updateRouteFlags(url: string): void {
