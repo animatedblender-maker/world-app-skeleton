@@ -11,12 +11,15 @@ export class NotificationsService {
       `
       select
         n.*,
-        jsonb_build_object(
-          'user_id', pr.user_id,
-          'display_name', pr.display_name,
-          'username', pr.username,
-          'avatar_url', pr.avatar_url
-        ) as actor
+        case
+          when pr.user_id is null then null
+          else jsonb_build_object(
+            'user_id', pr.user_id,
+            'display_name', pr.display_name,
+            'username', pr.username,
+            'avatar_url', pr.avatar_url
+          )
+        end as actor
       from public.notifications n
       left join public.profiles pr on pr.user_id = n.actor_id
       where n.user_id = $1
@@ -27,7 +30,26 @@ export class NotificationsService {
       params
     );
 
-    return rows;
+    // Normalize for GraphQL String! fields — pg Dates / null-filled actor objects
+    // used to make the iOS decoder fail the whole list (empty Notifications panel).
+    return rows.map((row) => ({
+      ...row,
+      id: String(row.id),
+      user_id: String(row.user_id),
+      actor_id: row.actor_id != null ? String(row.actor_id) : null,
+      entity_id: row.entity_id != null ? String(row.entity_id) : null,
+      read_at:
+        row.read_at instanceof Date
+          ? row.read_at.toISOString()
+          : row.read_at != null
+            ? String(row.read_at)
+            : null,
+      created_at:
+        row.created_at instanceof Date
+          ? row.created_at.toISOString()
+          : String(row.created_at ?? ''),
+      actor: row.actor && row.actor.user_id ? row.actor : null,
+    }));
   }
 
   async unreadCount(userId) {

@@ -50,11 +50,6 @@ struct MainTabView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .sharePostSheet(appState: appState)
-                .overlay {
-                    // Notifications only — AppMenu lives in the outer ZStack above BottomTabBar
-                    // so Log out is never covered by the tab strip.
-                    NotificationsOverlay()
-                }
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(appState.navigationPath.isEmpty ? .hidden : .visible, for: .navigationBar)
                 .toolbarBackground(.hidden, for: .navigationBar)
@@ -128,6 +123,11 @@ struct MainTabView: View {
             // Side menu above the tab bar so Log out / rows are never underlaid by tabs.
             AppMenuOverlay()
                 .zIndex(90)
+
+            // Notifications above mini player / tab bar — was inside NavigationStack and
+            // could sit under GlobalHubPlaybackLayer (zIndex 55–280).
+            NotificationsOverlay()
+                .zIndex(200)
 
             // Sparks: instant overlay (not fullScreenCover) — same frame as hubs expand.
             if let context = appState.reelsViewerContext {

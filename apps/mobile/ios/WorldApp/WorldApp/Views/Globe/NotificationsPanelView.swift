@@ -27,7 +27,11 @@ struct NotificationsPanelView: View {
                 .foregroundStyle(Theme.accentBright)
             }
 
-            if appState.notifications.isEmpty {
+            if appState.notificationsLoading {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 28)
+            } else if appState.notifications.isEmpty {
                 Text("No notifications yet.")
                     .font(.subheadline)
                     .foregroundStyle(Theme.inkMuted)

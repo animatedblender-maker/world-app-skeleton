@@ -8,7 +8,7 @@ final class NotificationsService {
     private init() {}
 
     func list(limit: Int = 40) async -> [NotificationItem] {
-        struct Response: Decodable { let notifications: [GraphQLNotification] }
+        struct Response: Decodable { let notifications: [FlexibleNotification]? }
         let query = """
         query Notifications($limit: Int) {
           notifications(limit: $limit) {
@@ -18,9 +18,15 @@ final class NotificationsService {
         }
         """
         do {
-            let result: Response = try await gql.authenticatedRequest(query: query, variables: ["limit": limit])
-            return result.notifications.map(\.toModel)
+            let result: Response = try await gql.authenticatedRequest(
+                query: query,
+                variables: ["limit": limit]
+            )
+            return (result.notifications ?? []).compactMap(\.toModel)
         } catch {
+            #if DEBUG
+            print("[Notifications] list failed: \(error.localizedDescription)")
+            #endif
             return []
         }
     }
@@ -32,6 +38,9 @@ final class NotificationsService {
             let result: Response = try await gql.authenticatedRequest(query: query)
             return result.notificationsUnreadCount
         } catch {
+            #if DEBUG
+            print("[Notifications] unreadCount failed: \(error.localizedDescription)")
+            #endif
             return 0
         }
     }
@@ -47,7 +56,8 @@ final class NotificationsService {
     }
 }
 
-private struct GraphQLNotification: Decodable {
+/// Lenient decode — one bad actor row must not wipe the whole Notifications panel.
+private struct FlexibleNotification: Decodable {
     let id: String
     let userID: String
     let actorID: String?
@@ -56,7 +66,7 @@ private struct GraphQLNotification: Decodable {
     let entityID: String?
     let readAt: String?
     let createdAt: String
-    let actor: GraphQLNotificationActor?
+    let actor: FlexibleNotificationActor?
 
     enum CodingKeys: String, CodingKey {
         case id, type, actor
@@ -68,8 +78,22 @@ private struct GraphQLNotification: Decodable {
         case createdAt = "created_at"
     }
 
-    var toModel: NotificationItem {
-        NotificationItem(
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try FlexibleNotification.decodeID(c, forKey: .id)
+        userID = try FlexibleNotification.decodeID(c, forKey: .userID)
+        actorID = try FlexibleNotification.decodeOptionalID(c, forKey: .actorID)
+        type = (try? c.decode(String.self, forKey: .type)) ?? ""
+        entityType = try? c.decodeIfPresent(String.self, forKey: .entityType)
+        entityID = try FlexibleNotification.decodeOptionalID(c, forKey: .entityID)
+        readAt = try FlexibleNotification.decodeOptionalTimestamp(c, forKey: .readAt)
+        createdAt = (try FlexibleNotification.decodeOptionalTimestamp(c, forKey: .createdAt)) ?? ""
+        actor = try? c.decodeIfPresent(FlexibleNotificationActor.self, forKey: .actor)
+    }
+
+    var toModel: NotificationItem? {
+        guard !id.isEmpty, !userID.isEmpty, !type.isEmpty, !createdAt.isEmpty else { return nil }
+        return NotificationItem(
             id: id,
             userID: userID,
             actorID: actorID,
@@ -81,10 +105,41 @@ private struct GraphQLNotification: Decodable {
             actor: actor?.toModel
         )
     }
+
+    private static func decodeID(_ c: KeyedDecodingContainer<CodingKeys>, forKey key: CodingKeys) throws -> String {
+        if let s = try? c.decode(String.self, forKey: key) { return s }
+        if let i = try? c.decode(Int.self, forKey: key) { return String(i) }
+        throw DecodingError.keyNotFound(key, .init(codingPath: c.codingPath, debugDescription: "Missing \(key.stringValue)"))
+    }
+
+    private static func decodeOptionalID(
+        _ c: KeyedDecodingContainer<CodingKeys>,
+        forKey key: CodingKeys
+    ) throws -> String? {
+        if c.contains(key), try c.decodeNil(forKey: key) { return nil }
+        if let s = try? c.decode(String.self, forKey: key) {
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : t
+        }
+        if let i = try? c.decode(Int.self, forKey: key) { return String(i) }
+        return nil
+    }
+
+    private static func decodeOptionalTimestamp(
+        _ c: KeyedDecodingContainer<CodingKeys>,
+        forKey key: CodingKeys
+    ) throws -> String? {
+        if c.contains(key), try c.decodeNil(forKey: key) { return nil }
+        if let s = try? c.decode(String.self, forKey: key) { return s }
+        if let d = try? c.decode(Double.self, forKey: key) {
+            return ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: d))
+        }
+        return nil
+    }
 }
 
-private struct GraphQLNotificationActor: Decodable {
-    let userID: String
+private struct FlexibleNotificationActor: Decodable {
+    let userID: String?
     let displayName: String?
     let username: String?
     let avatarURL: String?
@@ -96,8 +151,25 @@ private struct GraphQLNotificationActor: Decodable {
         case avatarURL = "avatar_url"
     }
 
-    var toModel: PostAuthor {
-        PostAuthor(
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let s = try? c.decode(String.self, forKey: .userID) {
+            userID = s
+        } else if let i = try? c.decode(Int.self, forKey: .userID) {
+            userID = String(i)
+        } else {
+            userID = nil
+        }
+        displayName = try? c.decodeIfPresent(String.self, forKey: .displayName)
+        username = try? c.decodeIfPresent(String.self, forKey: .username)
+        avatarURL = try? c.decodeIfPresent(String.self, forKey: .avatarURL)
+    }
+
+    var toModel: PostAuthor? {
+        guard let userID, !userID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return PostAuthor(
             userID: userID,
             displayName: displayName,
             username: username,

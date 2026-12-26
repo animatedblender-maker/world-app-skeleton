@@ -45,6 +45,7 @@ final class AppState {
     var messagesUnreadCount = 0
     var notificationsUnreadCount = 0
     var notifications: [NotificationItem] = []
+    var notificationsLoading = false
     /// Masquerade alerts + Masquerade Inbox DMs — drives the Masquerade tab red dot.
     var masqueradeUnreadCount = 0
 
@@ -827,6 +828,8 @@ final class AppState {
     }
 
     func refreshNotifications() async {
+        notificationsLoading = true
+        defer { notificationsLoading = false }
         async let listTask = notificationsService.list(limit: 80)
         async let notifCountTask = notificationsService.unreadCount()
         async let messagesCountTask = MessagesService.shared.messagesUnreadCount()
