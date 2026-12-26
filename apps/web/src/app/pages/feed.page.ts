@@ -198,15 +198,10 @@ import {
             </div>
           </section>
 
-          <div class="feed-rank-bar" *ngIf="feedSurface">
-            <span class="feed-rank-title">For you</span>
-          </div>
-
-
-          <!-- iOS FeedView: Sparks for you horizontal strip -->
+          <!-- Sparks horizontal strip (title is just “Sparks” — no “for you”). -->
           <app-sparks-strip
             *ngIf="sparksRail.length"
-            [title]="copy.sparksForYou"
+            [title]="copy.sparks"
             subtitle="Swipe the world on Matterya"
             [posts]="sparksRail"
             [showsBrand]="false"

@@ -7,7 +7,7 @@ export const MatteryaCopy = {
   sparks: 'Sparks',
   spark: 'Spark',
   matteryaSparks: `Matterya${NBSP}Sparks`,
-  sparksForYou: 'Sparks for you',
+  sparksForYou: 'Sparks',
   newSpark: 'New spark',
   newVideo: 'New video',
   publishSpark: 'Publish spark',

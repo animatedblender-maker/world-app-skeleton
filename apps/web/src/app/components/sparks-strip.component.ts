@@ -255,7 +255,7 @@ import {
 })
 export class SparksStripComponent implements OnChanges {
   @Input() posts: CountryPost[] = [];
-  @Input() title = MatteryaCopy.sparksForYou;
+  @Input() title = MatteryaCopy.sparks;
   @Input() subtitle = 'Swipe the world on Matterya';
   @Input() showsBrand = true;
   @Output() open = new EventEmitter<CountryPost>();
