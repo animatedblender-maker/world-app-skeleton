@@ -1224,32 +1224,16 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
 
   private rememberDisplayedHead(): void {
     try {
-      const head = this.posts.slice(0, 24);
+      // iOS demote head = latest open prefix only (~36). Accumulating 120+ across
+      // tab hops starved fresh video and left image cards owning the return head.
+      const head = this.posts.slice(0, 36);
       const ids = head.map((p) => p.id).filter(Boolean);
       const keys = head.map((p) => homeFeedContentKey(p)).filter(Boolean);
       if (!ids.length) return;
-      const prev = this.readLastHeadIds();
-      const prevKeys = this.readLastHeadKeys();
-      const merged: string[] = [];
-      const seen = new Set<string>();
-      for (const id of [...ids, ...prev]) {
-        if (seen.has(id)) continue;
-        seen.add(id);
-        merged.push(id);
-        if (merged.length >= 120) break;
-      }
-      const mergedKeys: string[] = [];
-      const seenKeys = new Set<string>();
-      for (const key of [...keys, ...prevKeys]) {
-        if (seenKeys.has(key)) continue;
-        seenKeys.add(key);
-        mergedKeys.push(key);
-        if (mergedKeys.length >= 120) break;
-      }
-      sessionStorage.setItem(FeedPageComponent.HOME_LAST_HEAD_KEY, JSON.stringify(merged));
+      sessionStorage.setItem(FeedPageComponent.HOME_LAST_HEAD_KEY, JSON.stringify(ids));
       sessionStorage.setItem(
         FeedPageComponent.HOME_LAST_HEAD_KEY + '.keys',
-        JSON.stringify(mergedKeys)
+        JSON.stringify(keys)
       );
     } catch {
       // ignore
@@ -1262,7 +1246,9 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
       if (!raw) return new Set();
       const parsed = JSON.parse(raw) as unknown;
       if (!Array.isArray(parsed)) return new Set();
-      return new Set(parsed.map((x) => String(x)).filter(Boolean));
+      return new Set(
+        parsed.map((x) => String(x)).filter(Boolean).slice(0, 36)
+      );
     } catch {
       return new Set();
     }
@@ -1274,7 +1260,9 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
       if (!raw) return new Set();
       const parsed = JSON.parse(raw) as unknown;
       if (!Array.isArray(parsed)) return new Set();
-      return new Set(parsed.map((x) => String(x)).filter(Boolean));
+      return new Set(
+        parsed.map((x) => String(x)).filter(Boolean).slice(0, 36)
+      );
     } catch {
       return new Set();
     }
@@ -2282,20 +2270,33 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
 
       // Demote last session head on every spine path (soft + full) so opens rotate.
       feed = this.demoteRecentHead(feed);
+      // After demote, unviewed images can own the tip (they never enter viewed ledger).
+      // Weave restores video density + caps photos in the first 12 (iOS Home mix).
+      const headImages = feed
+        .slice(0, 12)
+        .filter((p) => this.isImage(p) && !this.isVideo(p)).length;
+      const headVideos = feed.slice(0, 12).filter((p) => this.isVideo(p)).length;
+      if (headImages >= 3 || headVideos < 6) {
+        feed = this.weaveHomeMix(feed);
+      }
 
       // Soft-merge ONLY when returning from Sparks / restoring scroll place.
-      // Full replace trusts MIND thin order (light adjacent break) — no weave reshuffle.
+      // Full replace weaves when the tip went photo-heavy after demote.
       const restoringPlace =
         this.returningFromSparks || !!this.pendingRestoreFocusId;
       const doSoftMerge = restoringPlace && hadCachedPaint && !this.hardRefreshRequested;
       this.hardRefreshRequested = false;
       if (feed.length && doSoftMerge) {
-        const pin = Math.min(this.posts.length, Math.max(8, this.posts.length));
+        const pin = Math.min(6, this.posts.length);
         const focus = this.focusPostId;
-        this.posts = this.contentCache.softMergePreservingHead(this.posts, feed, pin);
+        const merged = this.contentCache.softMergePreservingHead(this.posts, feed, pin);
+        // Re-weave under a short pin so a photo-heavy cached head cannot stick.
+        this.posts = [
+          ...merged.slice(0, pin),
+          ...this.weaveHomeMix(merged.slice(pin)),
+        ];
         if (focus && this.posts.some((p) => p.id === focus)) this.focusPostId = focus;
       } else if (feed.length) {
-        // Trust server ranking; only break adjacent same-media clumps.
         this.posts = breakAdjacentSameMedia(dedupeHomeFeedContent(feed));
         this.focusPostId = null;
         this.ratios.clear();
@@ -2438,6 +2439,8 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
    * iOS liveOnlyPosts spirit: prefer unwatched videos, but if stripping viewed
    * leaves Home below HOME_VIDEO_FLOOR, keep viewed videos at the tail.
    * Never return a photo-only / empty spine when warm videos exist.
+   * Images never get onClipViewed — keep them after videos inside the cold band
+   * so tab-return demote cannot surface a photo wall above warm video backfill.
    */
   private preferUnwatchedKeepingVideoFloor(posts: CountryPost[]): CountryPost[] {
     if (!posts.length) return posts;
@@ -2447,15 +2450,27 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
       if (this.viewedVideoIds.has(p.id) && this.isVideo(p)) warm.push(p);
       else cold.push(p);
     }
-    const coldVideos = cold.filter((p) => this.isVideo(p)).length;
+    const orderColdVideosFirst = (rows: CountryPost[]): CountryPost[] => {
+      const videos: CountryPost[] = [];
+      const written: CountryPost[] = [];
+      const images: CountryPost[] = [];
+      for (const p of rows) {
+        if (this.isVideo(p) || this.postsService.isSpark(p)) videos.push(p);
+        else if (this.isImage(p)) images.push(p);
+        else written.push(p);
+      }
+      return [...videos, ...written, ...images];
+    };
+    const coldOrdered = orderColdVideosFirst(cold);
+    const coldVideos = coldOrdered.filter((p) => this.isVideo(p)).length;
     const floor = FeedPageComponent.HOME_VIDEO_FLOOR;
     if (coldVideos >= floor || !warm.length) {
       // Prefer cold when thick enough; if cold is empty, fall back to full.
-      return cold.length ? cold : posts;
+      return coldOrdered.length ? coldOrdered : posts;
     }
     // Append least-recently-viewed warm until video floor met (never photo-only).
     const need = Math.max(0, floor - coldVideos);
-    return [...cold, ...warm.slice(0, need)];
+    return [...coldOrdered, ...warm.slice(0, need)];
   }
 
   /**
