@@ -17,6 +17,7 @@ import { BottomTabsComponent } from '../components/bottom-tabs.component';
 import { MatteryaPostCardComponent } from '../components/matterya-post-card.component';
 import { MatteryaTopbarComponent } from '../components/matterya-topbar.component';
 import { SparksStripComponent } from '../components/sparks-strip.component';
+import { VideoPlayerComponent } from '../components/video-player.component';
 import { MatteryaCopy } from '../core/copy/matterya-copy';
 import { AuthService } from '../core/services/auth.service';
 import { NotificationsUiService } from '../core/services/notifications-ui.service';
@@ -1019,10 +1020,15 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
     });
     // TabReuse keeps this component alive — re-entering Feed must rotate the spine
     // (ngOnInit does not re-run). Soft-return from Sparks still uses bookmark path.
+    // Leaving Feed must hard-hush AV: detached <video> keeps playing under other tabs.
     this.routerSub = this.router.events
       .pipe(filter((e): e is NavigationEnd => e instanceof NavigationEnd))
       .subscribe((e) => {
-        if (!this.isFeedUrl(e.urlAfterRedirects || e.url)) return;
+        const url = e.urlAfterRedirects || e.url;
+        if (!this.isFeedUrl(url)) {
+          this.hushFeedForOtherTab();
+          return;
+        }
         if (!this.feedBootstrapped) return;
         this.peekReturnBookmark();
         if (this.returningFromSparks || this.pendingRestoreFocusId) {
@@ -1491,12 +1497,14 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
     if (!this.autoplayUnlocked) return;
     // TabReuse keeps Feed alive under Sparks. Detached Feed must NEVER
     // releaseSparks / claimFeed — that paused Sparks mid-play via content-focus.
+    // Still hard-pause Feed <video> so audio cannot leak under Sparks.
     if (this.mediaSession.sparksOwns || this.isSparksRouteActive()) {
-      if (this.focusPostId) {
-        this.focusPostId = null;
-        this.focusLockedScrollY = null;
-        this.paint();
-      }
+      this.silenceFeedForHiddenTab();
+      return;
+    }
+    // Same for Hubs / Masquerade / Messages while this component stays detached.
+    if (!this.isFeedUrl(this.router.url || '')) {
+      this.silenceFeedForHiddenTab();
       return;
     }
     if (this.hubsPlayback.isActive) {
@@ -1606,15 +1614,58 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
   private silenceFeedForHiddenTab(): void {
     this.clearFocusImmediate();
     // Pause any lingering feed videos (playGate may still be tearing down).
-    const root = this.feedBody?.nativeElement;
-    if (!root) return;
-    root.querySelectorAll('video').forEach((video) => {
-      try {
-        if (!video.paused) video.pause();
-      } catch {
-        // ignore
-      }
-    });
+    // Detached TabReuse nodes still hold live <video> that keep emitting audio.
+    this.pauseAllFeedVideos();
+    try {
+      VideoPlayerComponent.forceReleaseContentPlaybackSlot();
+    } catch {
+      // ignore
+    }
+  }
+
+  /**
+   * iOS tab/push away from Feed: hush now + follow-up (~0 / +180ms) so late
+   * opacity-0 playGate kicks cannot leak under Masquerade / Hubs / Messages.
+   */
+  private hushFeedForOtherTab(): void {
+    this.silenceFeedForHiddenTab();
+    if (this.emptySilenceTimer) {
+      clearTimeout(this.emptySilenceTimer);
+      this.emptySilenceTimer = null;
+    }
+    // Immediate microtask + delayed pass (iOS MediaPlaybackCoordinator).
+    queueMicrotask(() => this.silenceFeedForHiddenTab());
+    this.emptySilenceTimer = window.setTimeout(() => {
+      this.emptySilenceTimer = null;
+      this.silenceFeedForHiddenTab();
+    }, 180);
+  }
+
+  private pauseAllFeedVideos(): void {
+    const roots: Array<ParentNode | null | undefined> = [
+      this.feedBody?.nativeElement,
+      typeof document !== 'undefined' ? document : null,
+    ];
+    const seen = new Set<HTMLVideoElement>();
+    for (const root of roots) {
+      if (!root) continue;
+      const scope =
+        root === document
+          ? document.querySelectorAll('app-feed-page video, .feed-body video, .post-card video')
+          : root.querySelectorAll('video');
+      scope.forEach((node) => {
+        const video = node as HTMLVideoElement;
+        if (seen.has(video)) return;
+        seen.add(video);
+        try {
+          if (!video.paused) video.pause();
+          // Mute while detached so a late play() cannot leak sound.
+          video.muted = true;
+        } catch {
+          // ignore
+        }
+      });
+    }
   }
 
   /** True while the Sparks player route owns the viewport (Feed may be TabReuse-detached). */

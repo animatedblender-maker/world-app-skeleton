@@ -2728,10 +2728,11 @@ export class AnonymousPageComponent implements OnInit, AfterViewChecked, OnDestr
       this.feedMixLabel = null;
     }
     this.paint();
+    // Smaller first page for fast paint; endless sentinel tops up immediately after.
     const res = await this.anon.feed({
       sort: 'for_you',
       cursor: reset ? null : this.feedCursor,
-      limit: 24,
+      limit: reset ? 12 : 24,
     });
     this.feedLoading = false;
     if ((res as AnonymousApiError).ok === false) {
@@ -2778,7 +2779,12 @@ export class AnonymousPageComponent implements OnInit, AfterViewChecked, OnDestr
     }
     this.persistShellSnapshot();
     this.paint();
-    requestAnimationFrame(() => this.maybeLoadMoreFromScroll());
+    // Immediately top up so first paint stays light without a short feed cliff.
+    if (reset && this.feedPosts.length && this.feedPosts.length < 20) {
+      void this.loadMoreFeed();
+    } else {
+      requestAnimationFrame(() => this.maybeLoadMoreFromScroll());
+    }
   }
 
   /**

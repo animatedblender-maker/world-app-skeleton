@@ -118,11 +118,11 @@ export async function getFeed(opts: {
   }
 
   const isForYou = sort === 'for_you';
-  // Wide enough to rotate; capped so first paint stays light/fast (was 480 and felt heavy).
+  // Keep the candidate pool lean — oversized scans + random() explore made first paint feel stuck.
   const fetchLimit = useSocial
     ? isForYou
-      ? Math.min(Math.max(limit * 6, 180), 260)
-      : Math.min(limit * 5, 160)
+      ? Math.min(Math.max(limit * 4, 72), 120)
+      : Math.min(limit * 4, 100)
     : limit + 1;
   params.push(fetchLimit);
 
@@ -136,14 +136,12 @@ export async function getFeed(opts: {
     params
   );
 
-  // First For you page: also sample older inventory so ledger can serve beyond the newest slice.
-  // Do NOT order explore by raw Reddit score — 50k–100k viral posts otherwise re-flood every page.
+  // First For you page: one cheap older-hot sample (no ORDER BY random() — that scanned ages).
   let rows = recentRows as any[];
   if (isForYou && !cursorCreatedAt && recentRows.length) {
     const oldest = recentRows[recentRows.length - 1]?.created_at;
     if (oldest) {
-      const exploreLimit = Math.min(240, fetchLimit);
-      const half = Math.max(40, Math.floor(exploreLimit / 2));
+      const exploreLimit = Math.min(60, fetchLimit);
       try {
         const { rows: olderHot } = await pool.query<any>(
           `
@@ -152,20 +150,10 @@ export async function getFeed(opts: {
           order by ln(2 + greatest(p.score, 0)) desc, p.created_at desc
           limit $3
           `,
-          [opts.profile.id, oldest, half]
-        );
-        // TABLESAMPLE-ish via random offset into older inventory (avoids same viral head).
-        const { rows: olderRand } = await pool.query<any>(
-          `
-          ${FEED_SELECT}
-            and p.created_at < $2::timestamptz
-          order by random()
-          limit $3
-          `,
-          [opts.profile.id, oldest, half]
+          [opts.profile.id, oldest, exploreLimit]
         );
         const seen = new Set(rows.map((r: any) => String(r.id)));
-        for (const r of [...olderRand, ...olderHot]) {
+        for (const r of olderHot) {
           if (seen.has(String(r.id))) continue;
           seen.add(String(r.id));
           rows.push(r);
