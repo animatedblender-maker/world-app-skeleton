@@ -46,11 +46,13 @@ export const authGuard: CanActivateFn = async (_route, state) => {
   }
 
   // Hard budget so a hung Supabase call never freezes every tab navigation.
-  const user = await auth.getUser(2500);
+  // Prefer local session (AuthService.getUser) so slow phones do not false-logout.
+  const user = await auth.getUser(4500);
   if (!user) {
     sessionProfileOk = false;
     sessionUserId = null;
-    return router.parseUrl('/auth');
+    const next = AuthService.safeNextPath(url, '/feed');
+    return router.parseUrl(`/auth?next=${encodeURIComponent(next)}`);
   }
 
   if (url.startsWith('/profile-setup')) return true;

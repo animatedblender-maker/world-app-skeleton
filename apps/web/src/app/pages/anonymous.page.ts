@@ -2482,8 +2482,22 @@ export class AnonymousPageComponent implements OnInit, AfterViewChecked, OnDestr
     this.phase = 'loading';
     this.error = '';
     this.paint();
-    const res = await this.anon.session();
+    let res = await this.anon.session();
     if (this.destroyed) return;
+    // Phone Safari: token race can 401 while the app session is still valid — retry once.
+    if (
+      res &&
+      (res as AnonymousApiError).ok === false &&
+      ((res as AnonymousApiError).code === 'unauthenticated' ||
+        (res as AnonymousApiError).status === 401)
+    ) {
+      const stillIn = this.auth.peekUser() || (await this.auth.getUser(4500));
+      if (stillIn) {
+        await new Promise((r) => setTimeout(r, 350));
+        res = await this.anon.session();
+        if (this.destroyed) return;
+      }
+    }
     if (!res || (res as AnonymousApiError).ok === false) {
       const err = res as AnonymousApiError;
       this.error = this.anon.errorMessage(err);

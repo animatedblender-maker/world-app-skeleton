@@ -1,7 +1,7 @@
-import { Component, ChangeDetectorRef, NgZone } from '@angular/core';
+import { Component, ChangeDetectorRef, NgZone, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { AuthService } from '../core/services/auth.service';
 import { ProfileService } from '../core/services/profile.service';
 import {
@@ -232,7 +232,7 @@ import {
     .link:hover{ opacity:0.85; }
   `],
 })
-export class AuthPageComponent {
+export class AuthPageComponent implements OnInit {
   tab: 'login' | 'register' = 'login';
   email = '';
   password = '';
@@ -254,9 +254,25 @@ export class AuthPageComponent {
     private auth: AuthService,
     private profiles: ProfileService,
     private router: Router,
+    private route: ActivatedRoute,
     private cdr: ChangeDetectorRef,
     private zone: NgZone
   ) {}
+
+  ngOnInit(): void {
+    // Already signed in (false-logout bounce from a slow phone guard) → honor next.
+    void this.resumeIfAlreadySignedIn();
+  }
+
+  private async resumeIfAlreadySignedIn(): Promise<void> {
+    try {
+      const user = await this.auth.getUser(3500);
+      if (!user) return;
+      await this.navigateAfterAuth();
+    } catch {
+      // stay on auth form
+    }
+  }
 
   private forceUi(): void {
     this.zone.run(() => this.cdr.detectChanges());
@@ -298,7 +314,13 @@ export class AuthPageComponent {
     } catch {
       // Guard will still catch incomplete profiles on next navigation.
     }
-    await this.router.navigateByUrl('/feed');
+    const rawNext =
+      this.route.snapshot.queryParamMap.get('next') ||
+      (typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search).get('next')
+        : null);
+    const dest = AuthService.safeNextPath(rawNext, '/feed');
+    await this.router.navigateByUrl(dest);
   }
 
   clearMsgs(): void {

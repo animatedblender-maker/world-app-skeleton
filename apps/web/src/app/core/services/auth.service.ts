@@ -18,11 +18,13 @@ export class AuthService {
     if (!emailTrim) throw new Error('Email is required. Enter your email address.');
     const present = validatePasswordPresent(password);
     if (!present.ok) throw new Error(present.message);
-    const { error } = await supabase.auth.signInWithPassword({
+    const { data, error } = await supabase.auth.signInWithPassword({
       email: emailTrim,
       password,
     });
     if (error) throw error;
+    // Seed peek immediately so the next tab (Masquerade) does not race a cold getUser.
+    this.peekedUser = data.user ?? null;
   }
 
   /**
@@ -99,37 +101,65 @@ export class AuthService {
 
   /**
    * Never hang navigation on a slow Auth round-trip.
-   * Prefer getUser; on timeout/error fall back to cached session user.
+   * Prefer local session first — phone Safari often makes network getUser miss a
+   * short race and used to look "logged out", bouncing Masquerade → /auth forever.
    */
-  async getUser(timeoutMs = 2500): Promise<User | null> {
+  async getUser(timeoutMs = 4000): Promise<User | null> {
+    if (this.peekedUser) return this.peekedUser;
     try {
+      // Local persisted session first (no network). Give Safari storage time to unlock.
+      const local = await this.sessionUser(Math.max(2500, timeoutMs));
+      if (local) {
+        this.peekedUser = local;
+        // Soft network validate in the background — never clear peek on transient failure.
+        void supabase.auth.getUser().then(({ data, error }) => {
+          if (!error && data.user) this.peekedUser = data.user;
+        });
+        return local;
+      }
       const raced = await Promise.race([
         supabase.auth.getUser().then(({ data, error }) => (error ? null : data.user ?? null)),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), Math.max(800, timeoutMs))),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), Math.max(1200, timeoutMs))),
       ]);
       if (raced) {
         this.peekedUser = raced;
         return raced;
       }
-      const fallback = await this.sessionUser(Math.min(1500, timeoutMs));
+      const fallback = await this.sessionUser(Math.max(2000, timeoutMs));
       if (fallback) this.peekedUser = fallback;
       return fallback;
     } catch {
-      const fallback = await this.sessionUser(1200);
+      const fallback = await this.sessionUser(2500);
       if (fallback) this.peekedUser = fallback;
       return fallback;
     }
   }
 
-  async getAccessToken(timeoutMs = 2500): Promise<string | null> {
+  async getAccessToken(timeoutMs = 4000): Promise<string | null> {
     try {
       const session = await Promise.race([
         supabase.auth.getSession().then(({ data }) => data.session ?? null),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), Math.max(800, timeoutMs))),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), Math.max(1200, timeoutMs))),
       ]);
-      return session?.access_token ?? null;
+      if (session?.access_token) {
+        if (session.user) this.peekedUser = session.user;
+        return session.access_token;
+      }
+      // Timeout/null race must not mean logged-out — retry local session once.
+      const retry = await this.sessionUser(Math.max(2000, timeoutMs));
+      if (retry) this.peekedUser = retry;
+      const again = await supabase.auth.getSession();
+      const token = again.data.session?.access_token ?? null;
+      if (again.data.session?.user) this.peekedUser = again.data.session.user;
+      return token;
     } catch {
-      return null;
+      try {
+        const again = await supabase.auth.getSession();
+        if (again.data.session?.user) this.peekedUser = again.data.session.user;
+        return again.data.session?.access_token ?? null;
+      } catch {
+        return null;
+      }
     }
   }
 
@@ -137,12 +167,20 @@ export class AuthService {
     try {
       const session = await Promise.race([
         supabase.auth.getSession().then(({ data }) => data.session ?? null),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), Math.max(500, timeoutMs))),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), Math.max(800, timeoutMs))),
       ]);
       return session?.user ?? null;
     } catch {
       return null;
     }
+  }
+
+  /** Safe in-app return path from `/auth?next=…` (same-origin path only). */
+  static safeNextPath(raw: string | null | undefined, fallback = '/feed'): string {
+    const next = String(raw || '').trim();
+    if (!next.startsWith('/') || next.startsWith('//')) return fallback;
+    if (next.startsWith('/auth') || next.startsWith('/reset-password')) return fallback;
+    return next;
   }
 
   /**
