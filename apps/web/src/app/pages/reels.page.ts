@@ -1335,6 +1335,8 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
   private static readonly WARM_AHEAD = 2;
   private static readonly DEEP_AHEAD = 1;
   private static readonly WARM_BEHIND = 1;
+  /** iOS SparksQueueBudget.minQueueAhead — never leave a single-snap deck. */
+  private static readonly MIN_QUEUE_AHEAD = 12;
 
   private seeded = false;
   private routeSub?: Subscription;
@@ -1511,7 +1513,17 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       window.setTimeout(() => this.resumeActiveReelVideo(), 120);
     }
     // Endless Sparks — pull next pages well before the tail (Instagram-class).
-    if (idx >= this.videoPosts.length - 4 || this.videoPosts.length < 24) {
+    // Also top-up from memory immediately when ahead is thin (single-snap stuck).
+    if (this.aheadRemaining() < ReelsPageComponent.MIN_QUEUE_AHEAD) {
+      this.topUpAheadLocally(ReelsPageComponent.MIN_QUEUE_AHEAD, false);
+      this.topUpAheadLocally(ReelsPageComponent.MIN_QUEUE_AHEAD, true);
+      if (this.aheadRemaining() < 4) this.rotateQueueForEndless();
+      this.paint();
+    }
+    if (
+      idx >= this.videoPosts.length - 4 ||
+      this.aheadRemaining() < ReelsPageComponent.MIN_QUEUE_AHEAD
+    ) {
       void this.loadMoreReels();
     }
   }
@@ -2451,18 +2463,17 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       const playableAll = pool.filter(
         (p) => !!this.reelMediaSrc(p) && this.passesFeedback(p) && !isAdultPost(p)
       );
-      // iOS hard rule: Sparks player = unviewed only. No SPARKS_COLD_FLOOR warm mix
-      // that parked the same watched tip at index 0 every open.
+      // iOS tip rule: unviewed at index 0. Pad the TAIL so swipe always has snaps
+      // (user: stuck with only the tip — gesture does nothing when deck length === 1).
       const playable = playableAll.filter((p) => !this.viewedPostIds.has(p.id));
       const openCount = this.nextSparksOpenCount();
       const ranked = this.demoteLastHead(playable, lastHead);
       this.videoPosts = breakAdjacentSameMedia(
         this.shuffleDeckForOpen(ranked, openCount)
       );
-      // Absolute empty only — never soft-recycle viewed into the open tip.
-      if (this.videoPosts.length < 2) {
-        this.appendPlayable(playableAll, { allowViewed: false });
-      }
+      // iOS topUpAheadLocally — fill ahead from pool (unviewed first, then recycle).
+      this.topUpAheadLocally(ReelsPageComponent.MIN_QUEUE_AHEAD, false);
+      this.topUpAheadLocally(ReelsPageComponent.MIN_QUEUE_AHEAD, true);
       if (this.videoPosts.length < 2) {
         this.appendPlayable(playableAll, { allowViewed: true });
       }
@@ -2487,8 +2498,8 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       if (first) this.postWarm.onSparksDwell(first);
       requestAnimationFrame(() => this.resumeActiveReelVideo());
       window.setTimeout(() => this.resumeActiveReelVideo(), 180);
-      // Keep paging while the deck is short — deep pool, no viewed recycle yet.
-      if (this.videoPosts.length < 32) {
+      // Keep paging while ahead is thin — never leave a single-snap deck.
+      if (this.aheadRemaining() < ReelsPageComponent.MIN_QUEUE_AHEAD) {
         void this.loadMoreReels();
       }
     } catch (e: any) {
@@ -2500,25 +2511,35 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     }
   }
 
-  /** iOS ReelsVerticalFeed.loadMoreReels — walk more /v1/sparks pages (big pool). */
+  /**
+   * iOS ReelsVerticalFeed.ensureBulkQueueAhead / loadMoreReels —
+   * keep ≥ MIN_QUEUE_AHEAD snaps below the tip so swipe never dead-ends.
+   */
   private async loadMoreReels(): Promise<void> {
     if (this.loadingMore || this.loading) return;
     this.loadingMore = true;
     const before = this.videoPosts.length;
+    const target = before + Math.max(24, ReelsPageComponent.MIN_QUEUE_AHEAD);
     try {
+      // Instant memory fill first (iOS topUpAheadLocally before network).
+      this.topUpAheadLocally(ReelsPageComponent.MIN_QUEUE_AHEAD, false);
+
       // In-pager IDs only — viewed ledger on exclude caused the same-clip loop.
       const excludeIds = this.videoPosts.map((p) => p.id).filter(Boolean);
       let walks = 0;
-      // If cursor died, still try a fresh first page + discover (endless feel).
       let cursor = this.sparksCursor;
-      while (walks < 16 && this.videoPosts.length < before + 24) {
+      let skipViewedPass = true;
+      while (walks < 16 && this.videoPosts.length < target) {
         walks += 1;
+        const skipIds = skipViewedPass
+          ? [...excludeIds, ...[...this.viewedPostIds].slice(-200)]
+          : excludeIds;
         const surface = await this.surface.fetchSparksPages(40, {
           startingCursor: cursor || undefined,
           maxPages: 5,
           excludeIds,
           session: this.sparksPlayerSession,
-          skipIds: excludeIds,
+          skipIds,
         });
         this.sparksCursor = surface.nextCursor;
         cursor = surface.nextCursor;
@@ -2526,18 +2547,29 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         if (surface.session) this.sparksPlayerSession = surface.session;
         if (surface.items.length) {
           void this.playback.freshenPosts(surface.items.slice(0, 8), 8).catch(() => undefined);
-          // iOS loadMore: unviewed first. Only allow viewed when this walk added nothing.
-          this.appendPlayable(surface.items, { allowViewed: false });
+          this.appendPlayable(surface.items, { allowViewed: !skipViewedPass });
           this.playback.warmSlugs(surface.items.slice(0, 4), 384 * 1024);
           for (const p of surface.items) {
             if (p?.id) excludeIds.push(p.id);
           }
+        } else if (skipViewedPass) {
+          // iOS: unviewed filter ate the window — walk again without skipViewed.
+          skipViewedPass = false;
+          continue;
         }
-        if (!cursor) break;
+        if (!cursor) {
+          if (skipViewedPass) {
+            skipViewedPass = false;
+            cursor = null;
+            continue;
+          }
+          break;
+        }
       }
-      if (this.videoPosts.length > before) return;
 
-      // Cursor exhausted — GraphQL discover (still unviewed-only).
+      if (this.aheadRemaining() >= ReelsPageComponent.MIN_QUEUE_AHEAD) return;
+
+      // Cursor exhausted — GraphQL discover, then recycle + rotate like iOS.
       const discovered = await this.postsService
         .discoverSparks(64, this.videoPosts.map((p) => p.id).slice(0, 64))
         .catch(() => [] as CountryPost[]);
@@ -2545,15 +2577,53 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         void this.playback.freshenPosts(discovered.slice(0, 8), 8).catch(() => undefined);
         this.appendPlayable(discovered, { allowViewed: false });
         this.playback.warmSlugs(discovered.slice(0, 4), 384 * 1024);
-        if (this.videoPosts.length > before) return;
       }
-      // Soft-recycle viewed at the absolute tail only when unviewed inventory is gone.
-      if (this.videoPosts.length < 2) {
-        this.appendPlayable(this.posts, { allowViewed: true });
+      this.topUpAheadLocally(ReelsPageComponent.MIN_QUEUE_AHEAD, true);
+      if (this.aheadRemaining() < ReelsPageComponent.MIN_QUEUE_AHEAD) {
+        this.rotateQueueForEndless();
       }
     } finally {
       this.loadingMore = false;
       this.paint();
+    }
+  }
+
+  /** Snaps below the active tip (iOS ahead remaining). */
+  private aheadRemaining(): number {
+    return Math.max(0, this.videoPosts.length - this.activeIndex - 1);
+  }
+
+  /**
+   * iOS topUpAheadLocally — pad the TAIL from in-memory catalog.
+   * Never reshuffles the tip; recycle only appends after live clips.
+   */
+  private topUpAheadLocally(want: number, allowRecycle: boolean): number {
+    const aheadBefore = this.aheadRemaining();
+    if (aheadBefore >= want) return aheadBefore;
+    // Pad the TAIL from the open-session catalog (iOS sparksCatalogSnapshot).
+    this.appendPlayable(this.posts, { allowViewed: allowRecycle });
+    return this.aheadRemaining();
+  }
+
+  /**
+   * iOS rotateQueueForEndless — move far-behind clips to the tail so swipe
+   * never stalls when the network has nothing new.
+   */
+  private rotateQueueForEndless(): void {
+    const n = this.videoPosts.length;
+    if (n < 8) return;
+    const liveIndex = Math.max(0, Math.min(this.activeIndex, n - 1));
+    const ahead = Math.max(0, n - liveIndex - 1);
+    const keepBehind = ahead < 8 ? 6 : 24;
+    const dropCount = Math.max(0, liveIndex - keepBehind);
+    if (dropCount < 4) return;
+    const liveId = this.videoPosts[liveIndex]?.id;
+    const moved = this.videoPosts.slice(0, dropCount);
+    const keep = this.videoPosts.slice(dropCount);
+    this.videoPosts = [...keep, ...moved];
+    if (liveId) {
+      const next = this.videoPosts.findIndex((p) => p.id === liveId);
+      if (next >= 0) this.activeIndex = next;
     }
   }
 
