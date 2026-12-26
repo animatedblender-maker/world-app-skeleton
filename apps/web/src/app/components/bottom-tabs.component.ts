@@ -780,7 +780,7 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
 
   goProfile(): void {
     this.createMenuOpen = false;
-    this.jumpTab('profile', ['/me']);
+    this.jumpTab('profile', ['/profile']);
   }
 
   /**
@@ -807,7 +807,7 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
             ? import('../pages/anonymous.page')
             : tab === 'messages'
               ? import('../pages/messages.page')
-              : import('../pages/me.page');
+              : import('../pages/owner-profile.page');
     void load.catch(() => {
       this.prefetchedTabs.delete(tab);
     });
@@ -989,7 +989,11 @@ export class BottomTabsComponent implements OnInit, OnDestroy {
       this.active = 'messages';
       return;
     }
-    if (pathname.startsWith('/me') || pathname.startsWith('/user')) {
+    if (
+      pathname.startsWith('/me') ||
+      pathname.startsWith('/profile') ||
+      pathname.startsWith('/user')
+    ) {
       this.active = 'profile';
       return;
     }

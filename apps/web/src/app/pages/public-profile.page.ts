@@ -161,7 +161,13 @@ import { HubsCatalogService } from '../hubs/hubs-catalog.service';
               *ngFor="let post of posts; trackBy: trackById"
               (click)="openPost(post)"
             >
-              <img *ngIf="postThumb(post) as thumb" [src]="thumb" alt="" />
+              <img
+                *ngIf="postThumb(post) as thumb"
+                [src]="thumb"
+                alt=""
+                loading="lazy"
+                (error)="onThumbError($event)"
+              />
               <div class="post-tile-fallback" *ngIf="!postThumb(post)">
                 <span>{{ postExcerpt(post) }}</span>
               </div>
@@ -726,12 +732,15 @@ export class PublicProfilePageComponent implements OnInit {
   postThumb(post: CountryPost): string | null {
     const thumb = resolveMediaUrl(post.thumb_url || '');
     if (thumb) return thumb;
+    const media = resolveMediaUrl(post.media_url || '');
     const t = String(post.media_type || '').toLowerCase();
-    if (t === 'image' || t === 'photo') return resolveMediaUrl(post.media_url || '') || null;
+    if (t === 'image' || t === 'photo' || t === 'gif') return media || null;
+    if (media && /\.(jpe?g|png|webp|gif)(\?|#|$)/i.test(media)) return media;
     return null;
   }
 
   postIsVideo(post: CountryPost): boolean {
+    if (this.postsService.isSpark(post)) return true;
     const t = String(post.media_type || '').toLowerCase();
     return t === 'video' || t === 'reel' || t === 'spark';
   }
@@ -741,8 +750,27 @@ export class PublicProfilePageComponent implements OnInit {
     return body || 'Post';
   }
 
+  onThumbError(event: Event): void {
+    const img = event.target as HTMLImageElement | null;
+    if (img) img.style.display = 'none';
+  }
+
   openPost(post: CountryPost): void {
     if (!post?.id) return;
+    if (this.postsService.isSpark(post)) {
+      const country = post.country_code || 'WORLD';
+      void this.router.navigate(['/sparks', country], {
+        queryParams: { post: post.id },
+        state: { seedPosts: [post], seedCountry: country, fromFeed: false },
+      });
+      return;
+    }
+    if (this.catalog.isPlayEligible(post)) {
+      void this.router.navigate(['/hubs', 'watch', post.id], {
+        state: { post, seedPost: post },
+      });
+      return;
+    }
     void this.router.navigate(['/post', post.id]);
   }
 
@@ -864,10 +892,7 @@ export class PublicProfilePageComponent implements OnInit {
           : Promise.resolve(false),
       ]);
       this.posts = (posts || []).filter(
-        (p) =>
-          !this.postsService.isMoment(p) &&
-          !this.postsService.isSpark(p) &&
-          !isAdultPost(p)
+        (p) => !this.postsService.isMoment(p) && !isAdultPost(p)
       );
       this.followers = counts.followers;
       this.following = counts.following;

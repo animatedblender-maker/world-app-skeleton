@@ -86,6 +86,9 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
           class="post-media"
           *ngIf="postMediaSrc(p) as src"
           [class.is-detail]="detail"
+          [class.is-image]="postHasImage(p)"
+          [class.is-video]="postHasVideo(p)"
+          [class.is-playing]="postHasVideo(p) && (detail ? playingMasqPostId === p.id : playingMasqPostId === p.id)"
           (click)="$event.stopPropagation()"
         >
           <img
@@ -100,23 +103,33 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
             (click)="openImageLightbox(src); $event.stopPropagation()"
           />
           <ng-container *ngIf="postHasVideo(p)">
+            <!-- Feed + detail: poster until Play — mounting the player must not grow the card. -->
             <app-video-player
-              *ngIf="detail || playingMasqPostId === p.id"
+              *ngIf="playingMasqPostId === p.id"
+              class="masq-inline-player"
               [src]="src"
               [poster]="postPosterSrc(p)"
               [adPlacement]="'video'"
               [adPostId]="p.id"
               [tapBehavior]="'toggle'"
-              [showsControls]="!!detail"
+              [showsControls]="true"
+              [pauseWhenOutOfView]="true"
+              [initialMuted]="false"
             ></app-video-player>
             <button
-              *ngIf="!detail && playingMasqPostId !== p.id"
+              *ngIf="playingMasqPostId !== p.id"
               type="button"
               class="masq-video-poster"
               (click)="playMasqVideo(p); $event.stopPropagation()"
               aria-label="Play video"
             >
-              <img *ngIf="postPosterSrc(p) as poster" [src]="poster" alt="" loading="lazy" />
+              <img
+                *ngIf="postPosterSrc(p) as poster"
+                [src]="poster"
+                alt=""
+                loading="lazy"
+                (error)="onPostMediaError(p, $event)"
+              />
               <span class="masq-video-play" aria-hidden="true">▶</span>
             </button>
           </ng-container>
@@ -1019,7 +1032,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         --masq-card-pad-x: clamp(1.125rem, 2.5vw, 1.375rem);
         --masq-card-pad: var(--masq-card-pad-y) var(--masq-card-pad-x);
         --masq-card-radius: clamp(0.875rem, 1.8vw, 1.125rem);
-        --masq-card-min-h: clamp(8rem, 18vw, 10.5rem);
+        --masq-card-min-h: 0;
         --masq-gap: clamp(0.75rem, 1.8vw, 1rem);
         --masq-tab: clamp(0.75rem, 2.2vw, 0.8125rem);
         --masq-post-title: clamp(1.0625rem, 2.8vw, 1.1875rem);
@@ -1602,9 +1615,9 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         color: inherit;
         cursor: pointer;
         box-shadow: 0 10px 28px rgba(44, 40, 37, 0.06);
-        min-height: var(--masq-card-min-h);
+        /* Content-sized — min-height was stretching short text/image cards unevenly. */
+        min-height: 0;
       }
-      .post-card .post-body,
       .space-card .space-desc {
         flex: 1 1 auto;
       }
@@ -1653,9 +1666,9 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       }
       .post-media {
         margin: 0.75rem 0 0;
-        width: calc(100% + (var(--masq-card-pad) * 2));
-        margin-left: calc(-1 * var(--masq-card-pad));
-        margin-right: calc(-1 * var(--masq-card-pad));
+        width: calc(100% + (var(--masq-card-pad-x) * 2));
+        margin-left: calc(-1 * var(--masq-card-pad-x));
+        margin-right: calc(-1 * var(--masq-card-pad-x));
         overflow: hidden;
         background: #111;
         position: relative;
@@ -1666,34 +1679,46 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         margin-left: 0;
         margin-right: 0;
       }
+      /* Shared 16:9 media frame — images + videos keep the same card height. */
+      .post-media.is-image,
+      .post-media.is-video {
+        aspect-ratio: 16 / 9;
+        max-height: min(52vh, 480px);
+        width: calc(100% + (var(--masq-card-pad-x) * 2));
+      }
+      .post-media.is-detail.is-image,
+      .post-media.is-detail.is-video {
+        width: 100%;
+        max-height: min(64vh, 560px);
+      }
       .post-media-img {
         display: block;
         width: 100%;
-        height: auto;
-        max-height: min(72vh, 720px);
+        height: 100%;
+        max-height: none;
         object-fit: contain;
+        object-position: center center;
         background: #111;
         cursor: zoom-in;
-      }
-      .post-media.is-detail .post-media-img {
-        max-height: min(82vh, 960px);
+        position: absolute;
+        inset: 0;
       }
       .masq-video-poster {
-        position: relative;
+        position: absolute;
+        inset: 0;
         display: block;
         width: 100%;
+        height: 100%;
         border: 0;
         padding: 0;
         margin: 0;
         background: #111;
         cursor: pointer;
-        min-height: 180px;
       }
       .masq-video-poster img {
         display: block;
         width: 100%;
-        max-height: 420px;
-        min-height: 180px;
+        height: 100%;
         object-fit: cover;
         background: #111;
       }
@@ -1707,6 +1732,21 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         text-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
         background: radial-gradient(circle at center, rgba(0, 0, 0, 0.28), transparent 62%);
         pointer-events: none;
+      }
+      /* Keep the player inside the same 16:9 frame — play must not grow the card. */
+      :host ::ng-deep .post-media.is-video app-video-player.masq-inline-player,
+      :host ::ng-deep .post-media.is-video app-video-player.masq-inline-player .video-shell,
+      :host ::ng-deep .post-media.is-video app-video-player.masq-inline-player video {
+        position: absolute !important;
+        inset: 0 !important;
+        width: 100% !important;
+        height: 100% !important;
+        max-height: none !important;
+        object-fit: contain !important;
+        background: #000 !important;
+      }
+      :host ::ng-deep .post-media.is-video app-video-player.masq-inline-player {
+        display: block;
       }
       .lightbox {
         position: fixed;

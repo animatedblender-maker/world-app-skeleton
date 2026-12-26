@@ -125,7 +125,7 @@ type LibrarySection = 'posts' | 'savedPosts' | 'savedVideos' | 'savedReels';
             class="chip"
             *ngFor="let s of sections"
             [class.active]="section === s.id"
-            (click)="section = s.id"
+            (click)="setSection(s.id)"
           >
             {{ s.title }}
           </button>
@@ -157,7 +157,13 @@ type LibrarySection = 'posts' | 'savedPosts' | 'savedVideos' | 'savedReels';
               *ngFor="let post of sectionPosts; trackBy: trackById"
               (click)="openPost(post)"
             >
-              <img *ngIf="postThumb(post) as thumb" [src]="thumb" alt="" />
+              <img
+                *ngIf="postThumb(post) as thumb"
+                [src]="thumb"
+                alt=""
+                loading="lazy"
+                (error)="onThumbError($event)"
+              />
               <div class="post-tile-fallback" *ngIf="!postThumb(post)">
                 <span>{{ postExcerpt(post) }}</span>
               </div>
@@ -688,12 +694,21 @@ export class OwnerProfilePageComponent implements OnInit {
     return this.posts.some((p) => this.catalog.isPlayEligible(p));
   }
 
+  setSection(id: LibrarySection): void {
+    if (this.section === id) return;
+    this.section = id;
+    this.paint();
+  }
+
   get sectionPosts(): CountryPost[] {
     switch (this.section) {
       case 'posts':
         return this.posts;
       case 'savedPosts':
-        return this.catalog.savedVideos(this.catalog.currentCatalog.length ? this.catalog.currentCatalog : this.posts)
+        return this.catalog
+          .savedVideos(
+            this.catalog.currentCatalog.length ? this.catalog.currentCatalog : this.posts
+          )
           .filter((p) => !this.catalog.isPlayEligible(p));
       case 'savedVideos':
         return this.catalog.savedVideos(
@@ -754,12 +769,16 @@ export class OwnerProfilePageComponent implements OnInit {
   postThumb(post: CountryPost): string | null {
     const thumb = resolveMediaUrl(post.thumb_url || '');
     if (thumb) return thumb;
+    const media = resolveMediaUrl(post.media_url || '');
     const t = String(post.media_type || '').toLowerCase();
-    if (t === 'image' || t === 'photo') return resolveMediaUrl(post.media_url || '') || null;
+    if (t === 'image' || t === 'photo' || t === 'gif') return media || null;
+    // Video tiles: prefer any resolvable media URL as a still if thumb missing.
+    if (media && /\.(jpe?g|png|webp|gif)(\?|#|$)/i.test(media)) return media;
     return null;
   }
 
   postIsVideo(post: CountryPost): boolean {
+    if (this.postsService.isSpark(post)) return true;
     const t = String(post.media_type || '').toLowerCase();
     return t === 'video' || t === 'reel' || t === 'spark';
   }
@@ -769,8 +788,27 @@ export class OwnerProfilePageComponent implements OnInit {
     return body || 'Post';
   }
 
+  onThumbError(event: Event): void {
+    const img = event.target as HTMLImageElement | null;
+    if (img) img.style.display = 'none';
+  }
+
   openPost(post: CountryPost): void {
     if (!post?.id) return;
+    if (this.postsService.isSpark(post)) {
+      const country = post.country_code || 'WORLD';
+      void this.router.navigate(['/sparks', country], {
+        queryParams: { post: post.id },
+        state: { seedPosts: [post], seedCountry: country, fromFeed: false },
+      });
+      return;
+    }
+    if (this.catalog.isPlayEligible(post)) {
+      void this.router.navigate(['/hubs', 'watch', post.id], {
+        state: { post, seedPost: post },
+      });
+      return;
+    }
     void this.router.navigate(['/post', post.id]);
   }
 
@@ -828,11 +866,9 @@ export class OwnerProfilePageComponent implements OnInit {
         this.postsService.listForAuthor(this.profile.user_id, 40).catch(() => [] as CountryPost[]),
         this.follow.counts(this.profile.user_id).catch(() => ({ followers: 0, following: 0 })),
       ]);
+      // Keep Sparks/reels in the Posts grid — filtering them left many profiles empty.
       this.posts = (posts || []).filter(
-        (p) =>
-          !this.postsService.isMoment(p) &&
-          !this.postsService.isSpark(p) &&
-          !isAdultPost(p)
+        (p) => !this.postsService.isMoment(p) && !isAdultPost(p)
       );
       this.followers = counts.followers;
       this.following = counts.following;
