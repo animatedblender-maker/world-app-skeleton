@@ -342,22 +342,23 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
         background: transparent;
       }
       .profile-avatar {
-        width: 28px;
-        height: 28px;
+        width: 26px;
+        height: 26px;
         border-radius: 999px;
         overflow: hidden;
-        display: grid;
+        display: inline-grid;
         place-items: center;
+        flex-shrink: 0;
+        box-sizing: border-box;
         background: var(--m-canvas-muted, #f2f0ec);
         font-size: 10px;
         font-weight: 700;
+        line-height: 1;
         color: var(--m-ink-secondary, #6b645d);
         border: 1.5px solid transparent;
       }
       .profile-avatar.selected {
         border-color: var(--m-accent, #2c2825);
-        width: 26px;
-        height: 26px;
       }
       .profile-avatar img {
         width: 100%;
@@ -504,10 +505,12 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
           background: rgba(44, 40, 37, 0.05);
         }
         .tab-label {
-          display: inline;
+          display: inline-flex;
+          align-items: center;
           font-size: 16px;
           font-weight: 550;
           letter-spacing: 0;
+          line-height: 1.2;
           color: inherit;
         }
         .tab-btn {
@@ -580,11 +583,19 @@ type TabKey = 'feed' | 'anonymous' | 'hubs' | 'messages' | 'profile';
         }
         .profile-tab {
           margin-top: auto;
+          align-items: center;
+        }
+        .profile-tab .tab-label {
+          display: inline-flex;
+          align-items: center;
+          line-height: 1;
         }
         .profile-avatar,
         .profile-avatar.selected {
           width: 26px;
           height: 26px;
+          flex-shrink: 0;
+          box-sizing: border-box;
         }
         .create-backdrop {
           left: var(--m-sidebar-w, 244px);

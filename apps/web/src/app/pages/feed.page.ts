@@ -44,6 +44,7 @@ import {
   breakAdjacentSameMedia,
   dedupeHomeFeedContent,
   homeFeedContentKey,
+  sparkDiscoveryKeys,
 } from '../core/utils/home-feed-content-key';
 import {
   postLooksLikeVideo,
@@ -1123,9 +1124,14 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
    */
   onClipViewed(post: CountryPost): void {
     if (!post?.id || !this.isVideo(post)) return;
-    this.viewedVideoIds.add(post.id);
+    // iOS SparkDiscoveryEngine.markWatched — collapse share + original identities.
+    for (const key of sparkDiscoveryKeys(post)) {
+      this.viewedVideoIds.add(key);
+    }
     try {
       this.contentCache.setViewedIds(FeedPageComponent.HOME_VIEWED_KEY, this.viewedVideoIds);
+      // Cross-surface: Sparks must not re-serve a Home-watched clip as fresh.
+      this.contentCache.setViewedIds('matterya.sparks.viewed.v1', this.viewedVideoIds);
     } catch {
       // ignore
     }
@@ -1727,7 +1733,13 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
   openSparks(): void {
     const code = this.homeCountry || this.sparksRail[0]?.country_code || 'WORLD';
     // Prefer unwatched sparks up front (iOS endless unwatched).
-    const seeds = this.preferUnwatched(this.sparksRail).slice(0, 24);
+    // Deep seed so Sparks can scroll immediately without waiting on network.
+    const fromRail = this.preferUnwatched(this.sparksRail);
+    const fromFeed = this.preferUnwatched(this.posts.filter((p) => this.isVideo(p)));
+    const seeds = [...fromRail, ...fromFeed.filter((p) => !fromRail.some((r) => r.id === p.id))].slice(
+      0,
+      48
+    );
     this.rememberFeedPlace();
     this.postWarm.warmSparksRoute();
     void this.router.navigate(['/sparks', code], {
@@ -1739,13 +1751,20 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
     const country = post.country_code || this.homeCountry || 'WORLD';
     // Feed→Sparks mid-clip handoff when this card is the focus winner.
     const continueAt = this.focusPostId === post.id ? this.readFocusCurrentTime(post.id) : 0;
-    const rest = this.preferUnwatched(this.sparksRail.filter((p) => p.id !== post.id));
+    const fromRail = this.preferUnwatched(this.sparksRail.filter((p) => p.id !== post.id));
+    const fromFeed = this.preferUnwatched(
+      this.posts.filter((p) => p.id !== post.id && this.isVideo(p))
+    );
+    const rest = [
+      ...fromRail,
+      ...fromFeed.filter((p) => !fromRail.some((r) => r.id === p.id)),
+    ];
     this.rememberFeedPlace(post.id);
     this.postWarm.warmSparksRoute();
     void this.router.navigate(['/sparks', country], {
       queryParams: { post: post.id },
       state: {
-        seedPosts: [post, ...rest].slice(0, 24),
+        seedPosts: [post, ...rest].slice(0, 48),
         seedCountry: country,
         countryName: post.country_name,
         continueAt: continueAt > 0.35 ? continueAt : 0,

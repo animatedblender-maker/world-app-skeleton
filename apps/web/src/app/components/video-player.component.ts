@@ -126,6 +126,29 @@ import { AdsService, type AdSlotModel } from '../core/services/ads.service';
               <line x1="21" y1="8" x2="16" y2="13"></line>
             </svg>
           </button>
+          <div class="mc-quality-wrap" *ngIf="showPlaybackRate">
+            <button
+              type="button"
+              class="mc-icon mc-quality-btn"
+              aria-label="Playback speed"
+              [attr.aria-expanded]="rateMenuOpen"
+              (click)="toggleRateMenu($event)"
+            >
+              <span class="mc-quality-label">{{ playbackRateLabel }}</span>
+            </button>
+            <div class="mc-quality-menu" *ngIf="rateMenuOpen" role="menu">
+              <button
+                type="button"
+                class="mc-quality-item"
+                *ngFor="let r of playbackRates"
+                role="menuitemradio"
+                [class.active]="r === playbackRate"
+                (click)="selectPlaybackRate(r, videoEl, $event)"
+              >
+                {{ formatRateLabel(r) }}
+              </button>
+            </div>
+          </div>
           <div class="mc-quality-wrap" *ngIf="qualityOptions.length > 1">
             <button
               type="button"
@@ -179,7 +202,7 @@ import { AdsService, type AdSlotModel } from '../core/services/ads.service';
               <rect x="14" y="5" width="4" height="14" rx="1"></rect>
             </svg>
           </button>
-          <span class="mc-time">{{ formatTime(currentTime) }}</span>
+          <span class="mc-time" [class.long]="duration >= 3600">{{ formatTime(currentTime) }}</span>
           <input
             class="mc-scrub"
             type="range"
@@ -191,7 +214,7 @@ import { AdsService, type AdSlotModel } from '../core/services/ads.service';
             (click)="$event.stopPropagation()"
             aria-label="Seek"
           />
-          <span class="mc-time dim">{{ formatTime(duration) }}</span>
+          <span class="mc-time dim" [class.long]="duration >= 3600">{{ formatTime(duration) }}</span>
         </div>
       </div>
 
@@ -631,6 +654,9 @@ import { AdsService, type AdSlotModel } from '../core/services/ads.service';
         min-width: 36px;
         flex-shrink: 0;
       }
+      .mc-time.long {
+        min-width: 68px;
+      }
       .mc-time.dim {
         color: rgba(255, 255, 255, 0.75);
       }
@@ -865,6 +891,13 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   @Input() adPostId: string | null = null;
   /** Resume position (seconds) applied once after metadata loads. */
   @Input() startTime: number | null = null;
+  /**
+   * When false (Hubs watch), prefer unmuted on this player after open.
+   * null = inherit session mute (Feed/Sparks muted-first default).
+   */
+  @Input() initialMuted: boolean | null = null;
+  /** Hubs watch: show 0.5x–2x playback speed control. */
+  @Input() showPlaybackRate = false;
   @Output() videoTap = new EventEmitter<void>();
   @Output() viewed = new EventEmitter<void>();
   @Output() timeUpdate = new EventEmitter<{ currentTime: number; duration: number }>();
@@ -928,11 +961,24 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   private qualitySwitchInFlight = false;
   private qualityFallbackUsed = false;
 
+  readonly playbackRates = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+  playbackRate = 1;
+  rateMenuOpen = false;
+
   @Output() aspectRatio = new EventEmitter<number>();
 
   get activeQualityLabel(): string {
     const hit = this.qualityOptions.find((q) => q.id === this.activeQualityId);
     return hit?.label || 'Auto';
+  }
+
+  get playbackRateLabel(): string {
+    return this.formatRateLabel(this.playbackRate);
+  }
+
+  formatRateLabel(rate: number): string {
+    if (rate === 1) return '1x';
+    return `${rate}x`;
   }
 
   get currentSrc(): string {
@@ -1037,8 +1083,28 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   toggleQualityMenu(event: Event): void {
     event.stopPropagation();
     this.qualityMenuOpen = !this.qualityMenuOpen;
+    this.rateMenuOpen = false;
     if (this.qualityMenuOpen) {
       void this.pruneUnreachableQualities();
+    }
+    this.revealControls();
+  }
+
+  toggleRateMenu(event: Event): void {
+    event.stopPropagation();
+    this.rateMenuOpen = !this.rateMenuOpen;
+    this.qualityMenuOpen = false;
+    this.revealControls();
+  }
+
+  selectPlaybackRate(rate: number, video: HTMLVideoElement, event: Event): void {
+    event.stopPropagation();
+    this.rateMenuOpen = false;
+    this.playbackRate = rate;
+    try {
+      video.playbackRate = rate;
+    } catch {
+      // ignore
     }
     this.revealControls();
   }
@@ -1532,9 +1598,15 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
 
   formatTime(value: number): string {
     if (!Number.isFinite(value)) return '0:00';
-    const total = Math.floor(value);
-    const minutes = Math.floor(total / 60);
+    const total = Math.max(0, Math.floor(value));
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
     const seconds = total % 60;
+    if (hours > 0) {
+      return `${hours}:${minutes.toString().padStart(2, '0')}:${seconds
+        .toString()
+        .padStart(2, '0')}`;
+    }
     return `${minutes}:${seconds.toString().padStart(2, '0')}`;
   }
 
@@ -1569,14 +1641,25 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     const video = this.videoRef.nativeElement;
     const windowMuted = typeof window !== 'undefined' ? (window as any).__videoMuted : undefined;
     // Explicit window flag wins; undefined → muted (platform default).
-    const globalMuted =
+    let globalMuted =
       windowMuted === false
         ? false
         : windowMuted === true
           ? true
           : VideoPlayerComponent.globalMuted;
+    // Hubs watch prefers unmuted (YouTube-like); Feed/Sparks keep muted-first.
+    if (this.initialMuted === false) {
+      globalMuted = false;
+    } else if (this.initialMuted === true) {
+      globalMuted = true;
+    }
     VideoPlayerComponent.globalMuted = globalMuted;
     this.applyGlobalMute(video, globalMuted);
+    try {
+      video.playbackRate = this.playbackRate;
+    } catch {
+      // ignore
+    }
     this.muteHandler = (event: Event) => {
       const detail = (event as CustomEvent<boolean>).detail;
       VideoPlayerComponent.globalMuted = detail;

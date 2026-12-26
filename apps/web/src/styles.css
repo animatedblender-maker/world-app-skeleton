@@ -411,9 +411,15 @@ html.app-bg-sparks body {
 html.app-bg-sparks app-root {
   max-width: none !important;
   margin: 0 !important;
+  /* Keep left rail inset on desktop Sparks so bottom-tabs stay visible. */
   padding-left: 0 !important;
   box-shadow: none !important;
   background: #ffffff !important;
+}
+@media (min-width: 900px) {
+  html.app-bg-sparks app-root {
+    padding-left: 0 !important;
+  }
 }
 /* Mobile Sparks stays full-bleed black film (phone immersion). */
 @media (max-width: 899px) {

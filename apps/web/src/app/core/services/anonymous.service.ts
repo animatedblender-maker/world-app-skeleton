@@ -156,6 +156,7 @@ export type AnonymousPublicProfilePayload = {
 export type MasqueradeShellSnapshot = {
   at: number;
   session: AnonymousSession;
+  /** Legacy snapshots may still carry `search` (now a top-bar panel). */
   shellTab: 'feed' | 'spaces' | 'search' | 'inbox' | 'me';
   feedPosts: AnonymousPost[];
   feedCursor: string | null;

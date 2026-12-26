@@ -122,14 +122,19 @@ export class SurfacePageService {
     }
   ): Promise<{ items: CountryPost[]; nextCursor: string | null; session: string | null }> {
     const out: CountryPost[] = [];
-    const seen = new Set<string>(
+    // iOS SurfacePageClient: wire exclude = in-pager/lastHead only.
+    // Viewed ledger stays client-side (skipIds) so the API window stays deep.
+    const wireExclude = compactExcludeIds(
+      [...(opts?.excludeIds || [])].filter(Boolean),
+      32,
+      900
+    );
+    const clientSkip = new Set<string>(
       opts?.skipIds
-        ? [...(opts.skipIds instanceof Set ? opts.skipIds : opts.skipIds)]
+        ? [...(opts.skipIds instanceof Set ? opts.skipIds : opts.skipIds)].filter(Boolean)
         : []
     );
-    for (const id of opts?.excludeIds || []) {
-      if (id) seen.add(id);
-    }
+    const seen = new Set<string>(wireExclude);
     let cursor = opts?.startingCursor ?? null;
     let session = opts?.session ?? null;
     let pages = 0;
@@ -138,11 +143,9 @@ export class SurfacePageService {
     const pageSize = Math.min(40, Math.max(want, 24));
     while (out.length < want && pages < maxPages) {
       pages += 1;
-      // Cap exclude query — huge viewed ledgers bloated URLs and stuck the pager.
-      const excludeForQuery = compactExcludeIds([...seen], 32, 900);
       const page = await this.fetchSparks(pageSize, cursor, null, {
         session,
-        excludeIds: excludeForQuery,
+        excludeIds: wireExclude.length ? wireExclude : undefined,
         idempotencyKey: newIdempotencyKey(),
       });
       if (!page) break;
@@ -152,6 +155,8 @@ export class SurfacePageService {
       for (const p of page.items || []) {
         if (!p?.id || seen.has(p.id)) continue;
         seen.add(p.id);
+        // Client-filter viewed / soft-skip — do not starve the wire pager.
+        if (clientSkip.has(p.id)) continue;
         out.push(p);
         absorbed += 1;
         if (out.length >= want) break;

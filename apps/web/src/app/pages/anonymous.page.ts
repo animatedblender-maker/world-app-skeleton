@@ -52,7 +52,7 @@ type Phase =
   | 'offline'
   | 'ready';
 
-type ShellTab = 'spaces' | 'feed' | 'search' | 'inbox' | 'me';
+type ShellTab = 'spaces' | 'feed' | 'inbox' | 'me';
 type View =
   | { kind: 'shell' }
   | { kind: 'space'; slug: string }
@@ -171,6 +171,19 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
               *ngIf="view.kind === 'shell'"
               type="button"
               class="icon-btn"
+              aria-label="Search"
+              [attr.aria-expanded]="searchPanelOpen"
+              (click)="toggleSearchPanel()"
+            >
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                <circle cx="11" cy="11" r="6.5" />
+                <path d="M16.5 16.5L21 21" stroke-linecap="round" />
+              </svg>
+            </button>
+            <button
+              *ngIf="view.kind === 'shell'"
+              type="button"
+              class="icon-btn"
               aria-label="Create"
               (click)="toggleMasqueradeCreate()"
             >
@@ -204,13 +217,40 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
             type="button"
             class="shell-tab"
             *ngFor="let t of shellTabs"
-            [class.active]="shellTab === t.id"
+            [class.active]="shellTab === t.id && !searchPanelOpen"
             (click)="setShellTab(t.id)"
           >
             {{ t.title }}
             <span class="tab-dot" *ngIf="t.id === 'inbox' && inboxUnreadTotal > 0"></span>
           </button>
         </nav>
+
+        <div
+          class="masq-search-panel"
+          *ngIf="phase === 'ready' && view.kind === 'shell' && searchPanelOpen"
+        >
+          <label class="masq-search-field">
+            <span class="sr-only">{{ copy.anonymousSearchTitle }}</span>
+            <input
+              #masqSearchInput
+              type="search"
+              [(ngModel)]="searchQuery"
+              (ngModelChange)="onSearchQueryChange($event)"
+              placeholder="Search people, Spaces, posts"
+              autocomplete="off"
+              enterkeyhint="search"
+            />
+            <button
+              type="button"
+              class="masq-search-clear"
+              *ngIf="searchQuery.trim()"
+              aria-label="Clear search"
+              (click)="clearSearchQuery()"
+            >
+              ×
+            </button>
+          </label>
+        </div>
       </header>
 
       <div class="masq-create-sheet" *ngIf="masqueradeCreateOpen" role="menu" aria-label="Create">
@@ -372,7 +412,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       </main>
 
       <!-- Ready: Spaces directory -->
-      <main class="anon-body" *ngIf="phase === 'ready' && view.kind === 'shell' && shellTab === 'spaces'">
+      <main class="anon-body" *ngIf="phase === 'ready' && view.kind === 'shell' && shellTab === 'spaces' && !searchPanelOpen">
         <div class="chips">
           <button
             type="button"
@@ -438,7 +478,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       </main>
 
       <!-- Ready: Feed -->
-      <main class="anon-body" *ngIf="phase === 'ready' && view.kind === 'shell' && shellTab === 'feed'">
+      <main class="anon-body" *ngIf="phase === 'ready' && view.kind === 'shell' && shellTab === 'feed' && !searchPanelOpen">
         <div class="feed-rank-bar" *ngIf="feedSurface || feedModelVersion">
           <span class="feed-rank-title">For you</span>
           <span class="feed-rank-meta" *ngIf="feedModelVersion">{{ feedModelVersion }}</span>
@@ -498,18 +538,8 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         </button>
       </main>
 
-      <!-- Ready: Search -->
-      <main class="anon-body" *ngIf="phase === 'ready' && view.kind === 'shell' && shellTab === 'search'">
-        <label class="search-field">
-          <span class="sr-only">{{ copy.anonymousSearchTitle }}</span>
-          <input
-            type="search"
-            [(ngModel)]="searchQuery"
-            (ngModelChange)="onSearchQueryChange($event)"
-            placeholder="Search people, Spaces, posts"
-            autocomplete="off"
-          />
-        </label>
+      <!-- Ready: Search (opened from top-bar icon; field lives under shell tabs) -->
+      <main class="anon-body" *ngIf="phase === 'ready' && view.kind === 'shell' && searchPanelOpen">
         <div class="state" *ngIf="searchLoading">Searching…</div>
         <div class="state" *ngIf="!searchLoading && !searchQuery.trim()">
           <strong>{{ copy.anonymousSearchTitle }}</strong>
@@ -567,7 +597,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       </main>
 
       <!-- Ready: Inbox (Masquerade DMs + alerts) -->
-      <main class="anon-body" *ngIf="phase === 'ready' && view.kind === 'shell' && shellTab === 'inbox'">
+      <main class="anon-body" *ngIf="phase === 'ready' && view.kind === 'shell' && shellTab === 'inbox' && !searchPanelOpen">
         <div class="inbox-split">
           <section class="inbox-pane">
             <div class="inbox-pane-head">
@@ -623,7 +653,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       </main>
 
       <!-- Ready: Me -->
-      <main class="anon-body me" *ngIf="phase === 'ready' && view.kind === 'shell' && shellTab === 'me'">
+      <main class="anon-body me" *ngIf="phase === 'ready' && view.kind === 'shell' && shellTab === 'me' && !searchPanelOpen">
         <div class="me-card" *ngIf="session?.profile as profile">
           <div class="me-handle">@{{ profile.username }}</div>
           <p class="muted">{{ copy.anonymousMeHint }}</p>
@@ -1024,7 +1054,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       .anon-top-leading,
       .anon-top-actions {
         flex: 0 0 auto;
-        width: clamp(2.75rem, 12vw, 5.5rem);
+        width: clamp(4.5rem, 18vw, 7.5rem);
         min-height: 2.5rem;
         display: inline-flex;
         align-items: center;
@@ -1191,6 +1221,59 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       .shell-tabs::-webkit-scrollbar {
         display: none;
       }
+      .masq-search-panel {
+        padding: 0 var(--masq-pad) 0.85rem;
+        box-sizing: border-box;
+        animation: masq-search-in 160ms ease;
+      }
+      @keyframes masq-search-in {
+        from {
+          opacity: 0;
+          transform: translateY(-4px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+      .masq-search-field {
+        display: flex;
+        align-items: center;
+        gap: 0.35rem;
+        width: 100%;
+        box-sizing: border-box;
+        border: 1px solid var(--m-border, #ddd8d1);
+        background: var(--m-surface, #fefdfb);
+        border-radius: 999px;
+        padding: 0.15rem 0.35rem 0.15rem 0.85rem;
+        box-shadow: 0 6px 18px rgba(44, 40, 37, 0.05);
+      }
+      .masq-search-field input {
+        flex: 1;
+        min-width: 0;
+        border: 0;
+        outline: none;
+        background: transparent;
+        color: var(--m-ink, #2c2825);
+        font: inherit;
+        font-size: var(--masq-body);
+        padding: 0.55rem 0.25rem;
+      }
+      .masq-search-field input::placeholder {
+        color: var(--m-ink-muted, #948b82);
+      }
+      .masq-search-clear {
+        border: 0;
+        background: rgba(44, 40, 37, 0.08);
+        color: var(--m-ink-secondary, #6b645d);
+        width: 28px;
+        height: 28px;
+        border-radius: 999px;
+        cursor: pointer;
+        font-size: 1.1rem;
+        line-height: 1;
+        flex-shrink: 0;
+      }
       .shell-tab {
         flex: 0 0 auto;
         border: 0;
@@ -1217,11 +1300,47 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         background: var(--m-ink, #2c2825);
       }
       .anon-body {
+        /* Horizontal pad 0 so post cards align with the Matterya Masquerade top box. */
         width: 100%;
         max-width: var(--masq-col);
         margin: 0 auto;
-        padding: clamp(0.875rem, 2vw, 1.25rem) var(--masq-pad) clamp(1.25rem, 3vw, 1.75rem);
+        padding: clamp(0.875rem, 2vw, 1.25rem) 0 clamp(1.25rem, 3vw, 1.75rem);
         box-sizing: border-box;
+      }
+      .anon-body.gate,
+      .anon-body.welcome-letter,
+      .anon-body.spaces-onboarding,
+      .anon-body.me,
+      .anon-body.dm-thread {
+        padding-left: var(--masq-pad);
+        padding-right: var(--masq-pad);
+      }
+      .anon-body > .state,
+      .anon-body > .feed-rank-bar,
+      .anon-body > .space-filters,
+      .anon-body > .btn,
+      .anon-body > .inbox-split,
+      .anon-body > .search-section,
+      .anon-body > h1,
+      .anon-body > .privacy-card,
+      .anon-body > .composer,
+      .anon-body > .feed-state {
+        margin-left: var(--masq-pad);
+        margin-right: var(--masq-pad);
+      }
+      .space-card,
+      .post-card {
+        border-left: 0;
+        border-right: 0;
+        border-radius: 0;
+      }
+      @media (min-width: 900px) {
+        .space-card,
+        .post-card {
+          border-left: 1px solid var(--m-border, #ddd8d1);
+          border-right: 1px solid var(--m-border, #ddd8d1);
+          border-radius: var(--masq-card-radius);
+        }
       }
       .anon-body.gate {
         padding-top: 36px;
@@ -1470,9 +1589,12 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         flex-direction: column;
         width: 100%;
         text-align: left;
-        border: 1px solid var(--m-border, #ddd8d1);
+        border-top: 1px solid var(--m-border, #ddd8d1);
+        border-bottom: 1px solid var(--m-border, #ddd8d1);
+        border-left: 0;
+        border-right: 0;
         background: var(--m-surface, #fefdfb);
-        border-radius: var(--masq-card-radius);
+        border-radius: 0;
         padding: var(--masq-card-pad);
         margin: 0 0 var(--masq-gap);
         font-size: var(--masq-body);
@@ -1946,7 +2068,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         }
         .anon-top-leading,
         .anon-top-actions {
-          width: clamp(5rem, 9vw, 6.5rem);
+          width: clamp(6.5rem, 12vw, 8.5rem);
         }
         .inbox-split {
           display: grid;
@@ -1993,12 +2115,14 @@ export class AnonymousPageComponent implements OnInit, AfterViewChecked, OnDestr
   shellTabs: Array<{ id: ShellTab; title: string }> = [
     { id: 'feed', title: 'Feed' },
     { id: 'spaces', title: 'Spaces' },
-    { id: 'search', title: 'Search' },
     { id: 'inbox', title: 'Inbox' },
     { id: 'me', title: 'Me' },
   ];
+  /** Top-bar search icon → themed field under shell tabs. */
+  searchPanelOpen = false;
   view: View = { kind: 'shell' };
   private viewStack: View[] = [];
+  @ViewChild('masqSearchInput') masqSearchInput?: ElementRef<HTMLInputElement>;
 
   spaceFilters = SPACE_FILTERS;
   spaceFilter: AnonymousSpaceFilter = 'for_you';
@@ -2233,7 +2357,14 @@ export class AnonymousPageComponent implements OnInit, AfterViewChecked, OnDestr
     this.phase = 'ready';
     this.view = { kind: 'shell' };
     this.viewStack = [];
-    this.shellTab = snap.shellTab || 'feed';
+    const restoredTab = snap.shellTab || 'feed';
+    if (restoredTab === 'search') {
+      this.shellTab = 'feed';
+      this.searchPanelOpen = true;
+    } else {
+      this.shellTab = restoredTab as ShellTab;
+      this.searchPanelOpen = false;
+    }
     this.feedPosts = snap.feedPosts?.slice() || [];
     this.feedCursor = snap.feedCursor;
     this.feedHasMore = true;
@@ -2507,6 +2638,7 @@ export class AnonymousPageComponent implements OnInit, AfterViewChecked, OnDestr
 
   setShellTab(tab: ShellTab): void {
     this.shellTab = tab;
+    this.searchPanelOpen = false;
     this.view = { kind: 'shell' };
     this.viewStack = [];
     if (tab !== 'feed') {
@@ -2519,8 +2651,26 @@ export class AnonymousPageComponent implements OnInit, AfterViewChecked, OnDestr
       void this.loadMasqueradeInbox(true);
       void this.loadNotifications(true);
     }
-    if (tab === 'search' && this.searchQuery.trim()) void this.runSearch();
     this.paint();
+  }
+
+  toggleSearchPanel(): void {
+    this.searchPanelOpen = !this.searchPanelOpen;
+    if (this.searchPanelOpen) {
+      if (this.searchQuery.trim()) void this.runSearch();
+      queueMicrotask(() => this.masqSearchInput?.nativeElement?.focus());
+    }
+    this.paint();
+  }
+
+  clearSearchQuery(): void {
+    this.searchQuery = '';
+    this.searchPeople = [];
+    this.searchSpaces = [];
+    this.searchPosts = [];
+    this.searchLoading = false;
+    this.paint();
+    queueMicrotask(() => this.masqSearchInput?.nativeElement?.focus());
   }
 
   setSpaceFilter(filter: AnonymousSpaceFilter): void {

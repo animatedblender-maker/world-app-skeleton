@@ -12,6 +12,7 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { Subscription } from 'rxjs';
 
+import { BottomTabsComponent } from '../components/bottom-tabs.component';
 import { VerifiedBadgeComponent } from '../components/verified-badge.component';
 import { VideoPlayerComponent } from '../components/video-player.component';
 import { MatteryaCopy } from '../core/copy/matterya-copy';
@@ -40,6 +41,7 @@ import {
   breakAdjacentSameMedia,
   dedupeHomeFeedContent,
   homeFeedContentKey,
+  sparkDiscoveryKeys,
 } from '../core/utils/home-feed-content-key';
 import { resolveAvatarUrl, resolveMediaUrl } from '../core/utils/media-url.util';
 import {
@@ -56,8 +58,15 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
 @Component({
   selector: 'app-reels-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, VideoPlayerComponent, VerifiedBadgeComponent],
+  imports: [
+    CommonModule,
+    FormsModule,
+    VideoPlayerComponent,
+    VerifiedBadgeComponent,
+    BottomTabsComponent,
+  ],
   template: `
+    <app-bottom-tabs class="sparks-side-menu"></app-bottom-tabs>
     <div
       class="reels-root"
       [class.comments-open]="!!commentOpenPostId"
@@ -312,6 +321,38 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
             </div>
           </section>
         </div>
+      </div>
+
+      <!-- Desktop: clickable up/down in the empty band right of the spark stage. -->
+      <div class="spark-nav" (click)="$event.stopPropagation()" aria-label="Spark navigation">
+        <button
+          type="button"
+          class="spark-nav-btn"
+          aria-label="Previous spark"
+          [disabled]="activeIndex <= 0"
+          (click)="stepSpark(-1)"
+        >
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M12 8.5l6 6H6l6-6z"
+            />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="spark-nav-btn"
+          aria-label="Next spark"
+          [disabled]="activeIndex >= videoPosts.length - 1"
+          (click)="stepSpark(1)"
+        >
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M12 15.5l-6-6h12l-6 6z"
+            />
+          </svg>
+        </button>
       </div>
 
       <div
@@ -1131,18 +1172,53 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
        * White page chrome around a black 9:16 film stage (Instagram Reels desktop).
        * Click outside the stage (and comments pane) returns to Feed.
        */
+      /* Mobile Sparks stays film-first; left rail + arrows are desktop chrome. */
+      :host ::ng-deep app-bottom-tabs.sparks-side-menu {
+        display: none;
+      }
+      .spark-nav {
+        display: none;
+      }
+      .spark-nav-btn {
+        width: 44px;
+        height: 44px;
+        border-radius: 999px;
+        border: 1px solid rgba(0, 0, 0, 0.12);
+        background: #ffffff;
+        color: #262626;
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.1);
+        padding: 0;
+      }
+      .spark-nav-btn:hover:not(:disabled) {
+        background: #f5f5f5;
+      }
+      .spark-nav-btn:disabled {
+        opacity: 0.35;
+        cursor: default;
+      }
+
       @media (min-width: 900px) {
         :host {
           background: #ffffff;
         }
+        :host ::ng-deep app-bottom-tabs.sparks-side-menu {
+          z-index: 90;
+          display: block;
+        }
         .reels-root {
           position: fixed;
-          inset: 0;
+          top: 0;
+          right: 0;
+          bottom: 0;
+          left: var(--m-sidebar-w, 244px);
           z-index: 80;
           display: flex;
           align-items: center;
           justify-content: center;
-          gap: 28px;
+          gap: 20px;
           padding: 12px 24px;
           box-sizing: border-box;
           cursor: pointer;
@@ -1150,6 +1226,14 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
           background: #ffffff;
           backdrop-filter: none;
           -webkit-backdrop-filter: none;
+        }
+        .spark-nav {
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+          flex: 0 0 auto;
+          z-index: 3;
+          cursor: default;
         }
         .spark-stage {
           --_cap-w: var(--spark-stage-w, 620px);
@@ -1395,6 +1479,10 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     for (const id of this.contentCache.getViewedIds(SPARKS_VIEWED_KEY)) {
       this.viewedPostIds.add(id);
     }
+    // Share Home viewed ledger (iOS SparkDiscoveryEngine is cross-surface).
+    for (const id of this.contentCache.getViewedIds('matterya.home.viewed.v1')) {
+      this.viewedPostIds.add(id);
+    }
   }
 
   get activePost(): CountryPost | null {
@@ -1528,6 +1616,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         this.mediaSession.claimSparks(post.id);
         this.recordView(post);
         this.warmPlaybackWindow(idx);
+        this.warmCommentsAhead(idx);
         this.postWarm.onSparksDwell(post);
         // Comments stay open but bind to the newly active Spark.
         if (this.commentOpenPostId && this.commentOpenPostId !== post.id) {
@@ -2280,9 +2369,56 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     void this.router.navigate(['/user', slug]);
   }
 
+  /**
+   * Desktop right-rail arrows — step one spark and keep comments/warm in sync.
+   */
+  stepSpark(delta: number): void {
+    if (!delta || !this.videoPosts.length) return;
+    const next = Math.max(
+      0,
+      Math.min(this.videoPosts.length - 1, this.activeIndex + delta)
+    );
+    if (next === this.activeIndex) return;
+    const root = this.feedRef?.nativeElement;
+    const target = root?.querySelectorAll<HTMLElement>('.reel')?.[next];
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      this.activeIndex = next;
+      this.scrollProgress = next;
+      this.paint();
+    }
+    const post = this.videoPosts[next];
+    if (post) {
+      this.recordView(post);
+      this.warmPlaybackWindow(next);
+      this.warmCommentsAhead(next);
+      if (this.commentOpenPostId) this.bindCommentsToPost(post);
+    }
+    if (this.aheadRemaining() < ReelsPageComponent.MIN_QUEUE_AHEAD) {
+      void this.loadMoreReels();
+    }
+  }
+
+  /** iOS SparkDiscoveryEngine.isViewed(post) — any clip identity already watched. */
+  private isSparkViewed(post: CountryPost | null | undefined): boolean {
+    if (!post?.id) return false;
+    for (const key of sparkDiscoveryKeys(post)) {
+      if (this.viewedPostIds.has(key)) return true;
+    }
+    return false;
+  }
+
   recordView(post: CountryPost): void {
-    if (!post?.id || this.viewedPostIds.has(post.id)) return;
-    this.viewedPostIds.add(post.id);
+    if (!post?.id) return;
+    const keys = sparkDiscoveryKeys(post);
+    let added = false;
+    for (const key of keys) {
+      if (this.viewedPostIds.has(key)) continue;
+      this.viewedPostIds.add(key);
+      added = true;
+    }
+    if (!added) return;
     this.contentCache.setViewedIds(SPARKS_VIEWED_KEY, this.viewedPostIds);
     void this.postsService.recordView(post);
   }
@@ -2503,7 +2639,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         let added = 0;
         for (const p of discovered || []) {
           if (!p?.id || seen.has(p.id)) continue;
-          if (this.viewedPostIds.has(p.id)) continue;
+          if (this.isSparkViewed(p)) continue;
           seen.add(p.id);
           pool.push(p);
           added += 1;
@@ -2524,7 +2660,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         if (!page.length) break;
         for (const p of page) {
           if (!p?.id || seen.has(p.id)) continue;
-          if (this.viewedPostIds.has(p.id)) continue;
+          if (this.isSparkViewed(p)) continue;
           seen.add(p.id);
           pool.push(p);
         }
@@ -2554,7 +2690,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       );
       // iOS hard rule: Sparks player open = unviewed only. Never park watched at
       // tip OR tail on open (early recycle made watched clips come back too soon).
-      const playable = playableAll.filter((p) => !this.viewedPostIds.has(p.id));
+      const playable = playableAll.filter((p) => !this.isSparkViewed(p));
       const openCount = this.nextSparksOpenCount();
       const ranked = this.demoteLastHead(playable, lastHead);
       this.videoPosts = breakAdjacentSameMedia(
@@ -2601,6 +2737,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         this.recordView(first);
       }
       this.warmPlaybackWindow(this.activeIndex);
+      this.warmCommentsAhead(this.activeIndex);
       if (first) this.postWarm.onSparksDwell(first);
       requestAnimationFrame(() => this.resumeActiveReelVideo());
       window.setTimeout(() => this.resumeActiveReelVideo(), 180);
@@ -2775,7 +2912,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       if (!post?.id || seen.has(post.id)) continue;
       const key = homeFeedContentKey(post);
       if (key && seenKeys.has(key)) continue;
-      if (this.viewedPostIds.has(post.id) && post.id !== keepHead && !allowViewed) continue;
+      if (this.isSparkViewed(post) && post.id !== keepHead && !allowViewed) continue;
       if (!this.passesFeedback(post) || isAdultPost(post)) continue;
       // Bunny slug first — never drop endless appends waiting on /v1/playback.
       const src =
@@ -2854,13 +2991,22 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       countryName?: string | null;
       continueAt?: number;
       continuePostId?: string;
+      fromFeed?: boolean;
     };
     const seedCountry = String(state.seedCountry || '').toUpperCase();
     if (seedCountry && seedCountry !== this.countryCode && this.countryCode !== 'WORLD') {
       return false;
     }
     const seedPosts = Array.isArray(state.seedPosts) ? state.seedPosts : [];
-    const videos = seedPosts.filter(
+    // Merge ContentCache Home spine so Feed→Sparks opens with a deep scrollable deck.
+    const cachedHome = this.contentCache.posts('homeFeed') || [];
+    const cachedRail = this.contentCache.feedBlob('homeFeed')?.sparksRail || [];
+    const mergedSeed = dedupeHomeFeedContent([
+      ...seedPosts,
+      ...cachedRail,
+      ...cachedHome,
+    ]);
+    const videos = mergedSeed.filter(
       (post) =>
         (!!this.rawVideoUrl(post) || !!post.media_url) &&
         this.passesFeedback(post) &&
@@ -2868,11 +3014,23 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     );
     if (!videos.length) return false;
     // Keep first seed (opened clip) first; stable unwatched order (no Fisher–Yates on MIND/seed).
-    const [head, ...rest] = videos;
-    const restFresh = rest.filter((p) => !this.viewedPostIds.has(p.id) || p.id === head?.id);
+    const openedId = seedPosts[0]?.id || null;
+    const head =
+      (openedId && videos.find((p) => p.id === openedId)) || videos[0] || null;
+    const rest = videos.filter((p) => p.id !== head?.id);
+    const restFresh = rest.filter((p) => !this.isSparkViewed(p));
     this.videoPosts = head
-      ? [head, ...this.orderUnwatchedStable(restFresh.filter((p) => p.id !== head.id))]
+      ? [head, ...this.orderUnwatchedStable(restFresh)]
       : this.orderUnwatchedStable(restFresh);
+    // Instant Bunny stamp so the first swipe never waits on /v1/playback.
+    for (const p of this.videoPosts) {
+      const src =
+        bunnyPlayUrl(p.media_url) ||
+        this.playback.resolvedSrc(p) ||
+        this.rawVideoUrl(p);
+      if (src) this.resolvedSrc.set(p.id, src);
+    }
+    this.posts = this.mergeUnique(this.posts, this.videoPosts);
     this.countryName = state.countryName || this.countryName;
     const at = Number(state.continueAt) || 0;
     if (at > 0.35) {
@@ -2882,11 +3040,18 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     this.loading = false;
     this.error = '';
     this.paint();
+    this.warmCommentsAhead(0);
+    if (head) {
+      this.recordView(head);
+      this.mediaSession.claimSparks(head.id);
+    }
     // Background: slug-stamp seed + pull discovery neighbors (no /v1/playback wait).
     // Preserve order — never reshuffle after first paint.
     void (async () => {
       const order = this.videoPosts.map((p) => p.id);
-      const freshened = await this.playback.freshenPosts(this.videoPosts, 12).catch(() => this.videoPosts);
+      const freshened = await this.playback
+        .freshenPosts(this.videoPosts, 16)
+        .catch(() => this.videoPosts);
       const byId = new Map(freshened.map((p) => [p.id, p]));
       for (const p of freshened) {
         const src = this.playback.resolvedSrc(p) || this.rawVideoUrl(p);
@@ -2895,10 +3060,29 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       this.videoPosts = order
         .map((id) => byId.get(id))
         .filter((p): p is CountryPost => !!p && !!this.reelMediaSrc(p));
+      this.topUpAheadLocally(ReelsPageComponent.MIN_QUEUE_AHEAD, false);
       this.paint();
+      this.warmCommentsAhead(this.activeIndex);
+      this.warmPlaybackWindow(this.activeIndex);
       await this.loadMoreReels();
+      this.warmCommentsAhead(this.activeIndex);
     })();
     return true;
+  }
+
+  /** Prefetch tip + ahead comments so swipe opens an already-warm thread. */
+  private warmCommentsAhead(fromIndex: number): void {
+    const start = Math.max(0, fromIndex);
+    const end = Math.min(
+      this.videoPosts.length,
+      start + ReelsPageComponent.WARM_AHEAD + 2
+    );
+    for (let i = start; i < end; i++) {
+      const post = this.videoPosts[i];
+      if (!post?.id) continue;
+      if (this.commentItems[post.id] || this.commentLoading[post.id]) continue;
+      void this.loadComments(post.id);
+    }
   }
 
   /**
@@ -2910,7 +3094,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     const fresh: CountryPost[] = [];
     const seen: CountryPost[] = [];
     for (const p of posts) {
-      if (this.viewedPostIds.has(p.id)) seen.push(p);
+      if (this.isSparkViewed(p)) seen.push(p);
       else fresh.push(p);
     }
     return [...this.shufflePosts(fresh), ...this.shufflePosts(seen)];
@@ -2921,7 +3105,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     const fresh: CountryPost[] = [];
     const seen: CountryPost[] = [];
     for (const p of posts) {
-      if (this.viewedPostIds.has(p.id)) seen.push(p);
+      if (this.isSparkViewed(p)) seen.push(p);
       else fresh.push(p);
     }
     return [...fresh, ...seen];

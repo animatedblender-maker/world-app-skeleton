@@ -2,6 +2,45 @@ import type { CountryPost } from '../models/post.model';
 import { resolveMediaUrl } from './media-url.util';
 
 /**
+ * iOS SparkDiscoveryEngine.discoveryKeys — every identity for the same clip
+ * (post id, share id, spark origin, r2/pack/content key) so watched originals
+ * and feed shares never reappear as fresh in Sparks.
+ */
+export function sparkDiscoveryKeys(post: CountryPost | null | undefined): string[] {
+  if (!post?.id) return [];
+  const keys: string[] = [];
+  const add = (raw: string | null | undefined) => {
+    const n = String(raw || '')
+      .trim()
+      .toLowerCase();
+    if (!n || keys.includes(n)) return;
+    keys.push(n);
+  };
+  add(post.id);
+  add(post.shared_post_id);
+  add(sparkOriginId(post.body));
+  add(extractR2Key(post));
+  const hk = homeFeedContentKey(post);
+  if (hk.startsWith('spark:')) {
+    add(hk.slice('spark:'.length));
+  } else if (hk.startsWith('r2:')) {
+    add(hk.slice('r2:'.length));
+    add(hk);
+  } else if (hk.startsWith('pack:')) {
+    add(hk);
+    add(hk.slice('pack:'.length));
+  } else if (hk.startsWith('clip:')) {
+    add(hk.slice('clip:'.length));
+    add(hk);
+  } else if (hk.startsWith('media:') || hk.startsWith('imgcap:')) {
+    add(hk);
+  }
+  // Persist full content key so thin cards with new UUIDs still match.
+  if (hk) add(hk);
+  return keys;
+}
+
+/**
  * iOS CountryPost.homeFeedContentKey — collapse original Spark/Hub + re-shares
  * of the same underlying clip so Feed/Sparks never stack duplicates or neighbors.
  */
