@@ -2629,7 +2629,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         this.error = `${MatteryaCopy.sparks} is taking too long. Try again.`;
       }
       this.paint();
-    }, 16000);
+    }, 10000);
 
     try {
       // Exact iOS PostsService.beginFreshSparksSession:
@@ -2646,28 +2646,28 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       ]);
 
       let surface = await this.withTimeout(
-        this.surface.fetchSparksPages(120, {
+        this.surface.fetchSparksPages(80, {
           startingCursor: null,
-          maxPages: 8,
+          maxPages: 4,
           excludeIds: lastHead,
           session: this.sparksPlayerSession,
           skipIds: skipViewed,
         }),
-        14000,
+        8000,
         'thinSparksPages'
       ).catch(() => null);
 
-      // iOS: if skipViewed ate the window (<40), walk again without skipViewed.
-      if ((surface?.items?.length || 0) < 40) {
+      // If skipViewed ate the window, walk again without the full viewed ledger.
+      if ((surface?.items?.length || 0) < 24) {
         const retry = await this.withTimeout(
-          this.surface.fetchSparksPages(120, {
+          this.surface.fetchSparksPages(80, {
             startingCursor: null,
-            maxPages: 6,
+            maxPages: 3,
             excludeIds: lastHead,
             session: this.sparksPlayerSession,
             skipIds: lastHead,
           }),
-          12000,
+          7000,
           'thinSparksPagesRetry'
         ).catch(() => null);
         if ((retry?.items?.length || 0) > (surface?.items?.length || 0)) {
@@ -2675,15 +2675,17 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         }
       }
 
-      let pool: CountryPost[] = surface?.items || [];
+      let pool: CountryPost[] = (surface?.items || []).filter((p) =>
+        this.isPlayableSpark(p)
+      );
       this.sparksCursor = surface?.nextCursor ?? null;
       if (surface?.session) this.sparksPlayerSession = surface.session;
       this.persistSparksPlayerCursor(this.sparksCursor);
 
-      // iOS: 4× discoverSparks every open (random DB windows, not sticky page-1).
+      // Discover more ShortForm — keep shallow so open stays fast (and never ingest photos).
       const seen = new Set(pool.map((p) => p.id).filter(Boolean));
       for (const id of lastHead) if (id) seen.add(id);
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 2; i++) {
         const exclude = [...seen].slice(0, 48);
         const discovered = await this.withTimeout(
           this.postsService.discoverSparks(60, exclude),
@@ -2693,6 +2695,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         let added = 0;
         for (const p of discovered || []) {
           if (!p?.id || seen.has(p.id)) continue;
+          if (!this.isPlayableSpark(p)) continue;
           if (this.isSparkViewed(p)) continue;
           seen.add(p.id);
           pool.push(p);
@@ -2703,25 +2706,28 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         if (pool.length >= 120) break;
       }
 
-      // iOS beginFreshSparksSession: walk recentPosts for more unviewed inventory.
-      let recentBefore: string | null = null;
-      for (let i = 0; i < 8; i++) {
-        const page: CountryPost[] = await this.withTimeout(
-          this.postsService.listRecent(100, recentBefore),
-          8000,
-          `recentPosts_${i}`
-        ).catch(() => [] as CountryPost[]);
-        if (!page.length) break;
-        for (const p of page) {
-          if (!p?.id || seen.has(p.id)) continue;
-          if (this.isSparkViewed(p)) continue;
-          seen.add(p.id);
-          pool.push(p);
+      // Optional recent walk — ShortForm only (listRecent is the whole firehose).
+      if (pool.length < 40) {
+        let recentBefore: string | null = null;
+        for (let i = 0; i < 3; i++) {
+          const page: CountryPost[] = await this.withTimeout(
+            this.postsService.listRecent(100, recentBefore),
+            5000,
+            `recentPosts_${i}`
+          ).catch(() => [] as CountryPost[]);
+          if (!page.length) break;
+          for (const p of page) {
+            if (!p?.id || seen.has(p.id)) continue;
+            if (!this.isPlayableSpark(p)) continue;
+            if (this.isSparkViewed(p)) continue;
+            seen.add(p.id);
+            pool.push(p);
+          }
+          const lastCreated: string | null | undefined = page[page.length - 1]?.created_at;
+          recentBefore = lastCreated ? String(lastCreated) : null;
+          if (!recentBefore || page.length < 40) break;
+          if (pool.length >= 120) break;
         }
-        const lastCreated: string | null | undefined = page[page.length - 1]?.created_at;
-        recentBefore = lastCreated ? String(lastCreated) : null;
-        if (!recentBefore || page.length < 40) break;
-        if (pool.length >= 160) break;
       }
 
       // Same underlying clip once — never stack original + re-shares (iOS content key).
@@ -2739,9 +2745,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       this.posts = pool;
       this.sparksRecyclePass = 0;
       this.sparksNetworkExhausted = false;
-      const playableAll = pool.filter(
-        (p) => !!this.reelMediaSrc(p) && this.passesFeedback(p) && !isAdultPost(p)
-      );
+      const playableAll = pool.filter((p) => this.isPlayableSpark(p) && this.passesFeedback(p));
       // iOS hard rule: Sparks player open = unviewed only. Never park watched at
       // tip OR tail on open (early recycle made watched clips come back too soon).
       const playable = playableAll.filter((p) => !this.isSparkViewed(p));
@@ -3001,7 +3005,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       const key = homeFeedContentKey(post);
       if (key && seenKeys.has(key)) continue;
       if (this.isSparkViewed(post) && post.id !== keepHead && !allowViewed) continue;
-      if (!this.passesFeedback(post) || isAdultPost(post)) continue;
+      if (!this.isPlayableSpark(post) || !this.passesFeedback(post)) continue;
       // Bunny slug first — never drop endless appends waiting on /v1/playback.
       const src =
         bunnyPlayUrl(post.media_url) ||
@@ -3247,6 +3251,39 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       return bunny;
     }
     return this.rawVideoUrl(post);
+  }
+
+  /**
+   * Hard Sparks gate: ShortForm/reel video only — never photo / Moment / LongForm.
+   * listRecent used to dump the whole firehose into the deck (images in Sparks).
+   */
+  private isPlayableSpark(post: CountryPost | null | undefined): boolean {
+    if (!post?.id) return false;
+    if (isAdultPost(post) || this.postsService.isMoment(post)) return false;
+    if (!this.postsService.isSpark(post)) return false;
+    const mt = String(post.media_type || '').toLowerCase();
+    if (
+      mt === 'image' ||
+      mt === 'photo' ||
+      mt === 'gif' ||
+      mt === 'none' ||
+      mt === 'text'
+    ) {
+      return false;
+    }
+    const src =
+      bunnyPlayUrl(post.media_url) ||
+      this.playback.resolvedSrc(post) ||
+      this.rawVideoUrl(post);
+    if (!src) return false;
+    const lower = src.toLowerCase();
+    if (
+      /\.(jpg|jpeg|png|gif|webp|avif)(\?|#|$)/i.test(lower) &&
+      !/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(lower)
+    ) {
+      return false;
+    }
+    return true;
   }
 
   private rawVideoUrl(post: CountryPost): string {

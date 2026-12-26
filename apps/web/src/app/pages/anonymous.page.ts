@@ -496,11 +496,6 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
 
       <!-- Ready: Feed -->
       <main class="anon-body" *ngIf="phase === 'ready' && view.kind === 'shell' && shellTab === 'feed' && !searchPanelOpen">
-        <div class="feed-rank-bar" *ngIf="feedSurface || feedModelVersion">
-          <span class="feed-rank-title">For you</span>
-          <span class="feed-rank-meta" *ngIf="feedModelVersion">{{ feedModelVersion }}</span>
-          <span class="feed-rank-meta" *ngIf="feedMixLabel">{{ feedMixLabel }}</span>
-        </div>
         <div class="state" *ngIf="feedLoading && !feedPosts.length">Loading feed…</div>
         <div class="state error" *ngIf="!feedLoading && feedError">{{ feedError }}</div>
         <div class="state" *ngIf="!feedLoading && !feedError && !feedPosts.length">

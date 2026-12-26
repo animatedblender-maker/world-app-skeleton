@@ -2116,7 +2116,7 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
         this.error = 'Feed is taking too long. Pull to refresh or try again.';
       }
       this.paint();
-    }, 14000);
+    }, 9000);
 
     try {
       let countryCode = this.location.getCachedLocation()?.countryCode?.trim().toUpperCase() || null;
@@ -2157,12 +2157,12 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
         this.returningFromSparks
           ? Promise.resolve([] as CountryPost[])
           : this.mergeSparksHubsTopUp([], {
-              sparkLimit: hadCachedPaint ? 16 : 24,
-              hubLimit: hadCachedPaint ? 6 : 8,
+              sparkLimit: hadCachedPaint ? 12 : 16,
+              hubLimit: hadCachedPaint ? 4 : 6,
               forceSparkPagerReset: false,
-              // Shallow walk — never block first paint on a deep Sparks crawl.
-              maxSparkPages: hadCachedPaint ? 1 : 2,
-              timeoutMs: hadCachedPaint ? 2500 : 4500,
+              // One shallow page — never block first paint on a deep Sparks crawl.
+              maxSparkPages: 1,
+              timeoutMs: hadCachedPaint ? 2000 : 2800,
               // Only fall back without viewed excludes when Home would otherwise be empty.
               allowViewedFallback: !hadCachedPaint,
             });
@@ -2180,7 +2180,7 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
           idempotencyKey: newIdempotencyKey(),
           excludeIds: excludeForThin.length ? excludeForThin : undefined,
         }),
-        5000,
+        3500,
         'thinFeed'
       ).catch(() => null);
 
@@ -2725,14 +2725,14 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
           ...this.posts.filter((p) => this.postsService.isSpark(p)).map((p) => p.id).slice(0, 24),
         ]);
         const page = await this.withTimeout(
-          this.surface.fetchSparksPages(36, {
+          this.surface.fetchSparksPages(24, {
             startingCursor: this.homeSparksRailCursor,
-            maxPages: 8,
+            maxPages: 2,
             excludeIds: exclude,
             session: this.sparksRailSession,
             skipIds: exclude,
           }),
-          7000,
+          3500,
           'sparksRail'
         ).catch(() => null);
         if (page?.session) this.sparksRailSession = page.session;

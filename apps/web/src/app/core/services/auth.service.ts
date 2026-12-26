@@ -12,6 +12,8 @@ export class AuthService {
   private apiBase = (environment as any).apiBaseUrl || 'https://api.matterya.com';
   /** Last resolved user — sync peek for Instagram-class tab guards (no await). */
   private peekedUser: User | null = null;
+  /** Last access token — avoid re-awaiting getSession on every Feed/Sparks fetch. */
+  private peekedAccessToken: string | null = null;
 
   async login(email: string, password: string): Promise<void> {
     const emailTrim = (email ?? '').trim();
@@ -25,6 +27,7 @@ export class AuthService {
     if (error) throw error;
     // Seed peek immediately so the next tab (Masquerade) does not race a cold getUser.
     this.peekedUser = data.user ?? null;
+    this.peekedAccessToken = data.session?.access_token ?? null;
   }
 
   /**
@@ -84,6 +87,7 @@ export class AuthService {
 
   async logout(): Promise<void> {
     this.peekedUser = null;
+    this.peekedAccessToken = null;
     try {
       const { clearAuthGuardSession } = await import('../guards/auth.guard');
       clearAuthGuardSession();
@@ -135,31 +139,31 @@ export class AuthService {
     }
   }
 
-  async getAccessToken(timeoutMs = 4000): Promise<string | null> {
+  async getAccessToken(timeoutMs = 2500): Promise<string | null> {
+    if (this.peekedAccessToken) return this.peekedAccessToken;
     try {
       const session = await Promise.race([
         supabase.auth.getSession().then(({ data }) => data.session ?? null),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), Math.max(1200, timeoutMs))),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), Math.max(600, timeoutMs))),
       ]);
       if (session?.access_token) {
+        this.peekedAccessToken = session.access_token;
         if (session.user) this.peekedUser = session.user;
         return session.access_token;
       }
-      // Timeout/null race must not mean logged-out — retry local session once.
-      const retry = await this.sessionUser(Math.max(2000, timeoutMs));
-      if (retry) this.peekedUser = retry;
-      const again = await supabase.auth.getSession();
-      const token = again.data.session?.access_token ?? null;
-      if (again.data.session?.user) this.peekedUser = again.data.session.user;
-      return token;
-    } catch {
-      try {
-        const again = await supabase.auth.getSession();
-        if (again.data.session?.user) this.peekedUser = again.data.session.user;
-        return again.data.session?.access_token ?? null;
-      } catch {
-        return null;
+      // One short retry — never stack multi-second waits on every Feed/Sparks fetch.
+      const again = await Promise.race([
+        supabase.auth.getSession().then(({ data }) => data.session ?? null),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1200)),
+      ]);
+      if (again?.access_token) {
+        this.peekedAccessToken = again.access_token;
+        if (again.user) this.peekedUser = again.user;
+        return again.access_token;
       }
+      return null;
+    } catch {
+      return null;
     }
   }
 
