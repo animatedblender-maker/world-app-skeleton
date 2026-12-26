@@ -90,35 +90,28 @@ export class HubsEngagementService {
   }
 
   /**
-   * Load comments for a hub/watch post.
-   * Seed/archive IDs have no GraphQL rows — seed a stable demo thread (like iOS
-   * PostsService + demo comments) and merge any on-device replies the user added.
+   * Load comments for a hub/watch post — iOS PostsService.listComments(resolveOrigin:).
+   * Live UUID Hubs use real GraphQL threads (never Alex/Sam synthetic fillers).
+   * Seed/archive IDs only surface on-device replies the user actually wrote.
    */
   async loadComments(post: CountryPost): Promise<PostComment[]> {
     const local = this.listComments(post.id).filter((c) => this.hasCommentBody(c));
     if (this.usesLocalEngagement(post.id)) {
-      // Hub/archive IDs: synthetic seed is instant (no comments.jsonl parse).
-      // Previously we walked the 30k demo comments pool and blocked the watch page.
-      let seeded: PostComment[] = [];
-      try {
-        seeded = this.seedCommentsForHubPost(post);
-      } catch {
-        seeded = [];
-      }
-      // Local (user) replies first, then seeded thread (dedupe by id)
-      const seen = new Set(local.map((c) => c.id));
-      const rest = seeded.filter((c) => !seen.has(c.id) && this.hasCommentBody(c));
-      return [...local, ...rest];
+      // ia_/hub_/archive — no GraphQL rows. Do not invent placeholder names.
+      return local;
     }
     try {
-      const remote = (await this.posts.listComments(post.id, 50)).filter((c) =>
-        this.hasCommentBody(c)
+      const ids = await this.commentThreadIds(post);
+      const batches = await Promise.all(
+        ids.map((id) =>
+          this.posts.listComments(id, 80).catch(() => [] as PostComment[])
+        )
       );
-      if (remote.length) return remote;
-      // Fallback if API empty
-      return local.length ? local : this.seedCommentsForHubPost(post);
+      const merged = this.mergeCommentThreads(batches).filter((c) => this.hasCommentBody(c));
+      if (merged.length) return merged;
+      return local;
     } catch {
-      return local.length ? local : this.seedCommentsForHubPost(post);
+      return local;
     }
   }
 
@@ -128,77 +121,48 @@ export class HubsEngagementService {
   }
 
   /**
-   * Stable demo thread for hub/seed posts — pure sync, no network / jsonl.
-   * Same post id always gets the same names/bodies via hash.
+   * iOS commentThreadOriginID — share id + origin (shared_post_id / hydrated post).
    */
-  private seedCommentsForHubPost(post: CountryPost): PostComment[] {
-    const target = Math.min(
-      40,
-      Math.max(8, Number(post.comment_count) || this.pseudoCount(post.id + '|c', 8, 28))
-    );
-    return this.fallbackSyntheticComments(post, target);
+  private async commentThreadIds(post: CountryPost): Promise<string[]> {
+    const ids: string[] = [];
+    const push = (raw: string | null | undefined) => {
+      const id = String(raw || '').trim();
+      if (!id || this.usesLocalEngagement(id)) return;
+      if (!ids.includes(id)) ids.push(id);
+    };
+    push(post.id);
+    push(post.shared_post_id);
+    push((post as { shared_post?: { id?: string } }).shared_post?.id);
+    // Thin Hubs cards sometimes omit shared_post_id — soft hydrate once.
+    if (ids.length < 2) {
+      try {
+        const rich = await this.posts.getPostById(post.id);
+        if (rich) {
+          push(rich.shared_post_id);
+          push((rich as { shared_post?: { id?: string } }).shared_post?.id);
+        }
+      } catch {
+        // keep share-only
+      }
+    }
+    return ids.length ? ids : [post.id];
   }
 
-  private fallbackSyntheticComments(post: CountryPost, count: number): PostComment[] {
-    const bodies = [
-      'This is great — more of this please.',
-      'Watching from another country, love the vibe.',
-      'How is this not more popular?',
-      'Came here from Hubs, staying for the whole catalog.',
-      'Solid edit. Who else is rewatching?',
-      'The sound on this is perfect.',
-      'Matterya Hubs is underrated for finds like this.',
-      'Bookmarking for later 🔥',
-      'Anyone know the creator’s other videos?',
-      'This made my day.',
-    ];
-    const names = [
-      'Alex', 'Sam', 'Jordan', 'Riley', 'Casey', 'Morgan', 'Avery', 'Quinn', 'Jamie', 'Taylor',
-    ];
+  private mergeCommentThreads(batches: PostComment[][]): PostComment[] {
+    const nonEmpty = batches.filter((b) => b.length);
+    if (!nonEmpty.length) return [];
+    // Prefer the richest thread as primary (usually origin), then append uniques.
+    nonEmpty.sort((a, b) => b.length - a.length);
+    const seen = new Set<string>();
     const out: PostComment[] = [];
-    const n = Math.max(1, count);
-    for (let i = 0; i < n; i++) {
-      const h = this.hashSeed(`${post.id}|syn|${i}`);
-      const name = names[h % names.length];
-      const body = String(bodies[(h >> 3) % bodies.length] || '').trim();
-      if (!body) continue;
-      const minsAgo = 15 + (h % 60_000);
-      const created = new Date(Date.now() - minsAgo * 60_000).toISOString();
-      out.push({
-        id: `hub_syn_${post.id}_${i}`,
-        post_id: post.id,
-        parent_id: null,
-        author_id: `hub_user_${h % 5000}`,
-        body,
-        like_count: h % 40,
-        liked_by_me: false,
-        created_at: created,
-        updated_at: created,
-        author: {
-          user_id: `hub_user_${h % 5000}`,
-          display_name: name,
-          username: name.toLowerCase(),
-          avatar_url: null,
-          country_name: null,
-          country_code: null,
-        },
-      });
+    for (const batch of nonEmpty) {
+      for (const c of batch) {
+        if (!c?.id || seen.has(c.id)) continue;
+        seen.add(c.id);
+        out.push(c);
+      }
     }
     return out;
-  }
-
-  private hashSeed(input: string): number {
-    let h = 2166136261;
-    for (let i = 0; i < input.length; i++) {
-      h ^= input.charCodeAt(i);
-      h = Math.imul(h, 16777619);
-    }
-    return h >>> 0;
-  }
-
-  private pseudoCount(seed: string, min: number, max: number): number {
-    const h = this.hashSeed(seed);
-    return min + (h % (max - min + 1));
   }
 
   async addComment(

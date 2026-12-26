@@ -1958,11 +1958,11 @@ export class HubsWatchPageComponent implements OnInit, OnDestroy {
       const name = this.catalog.displayAuthor(post);
       this.initials = name.slice(0, 2).toUpperCase();
       this.startTime = this.catalog.playbackPosition(post.id);
-      // Local comments only for instant UI; full seed thread fills in async.
+      // Local on-device replies only for instant UI; real GraphQL thread loads async.
       this.comments = this.engagement
         .listComments(post.id)
         .filter((c) => !!String(c.body || '').trim());
-      this.commentLimit = Math.max(this.comments.length, 8);
+      this.commentLimit = Math.max(this.comments.length, 20);
       if (this.catalog.currentCatalog.length > 0) {
         this.resetRelatedFeed(post, this.catalog.currentCatalog);
       } else {
