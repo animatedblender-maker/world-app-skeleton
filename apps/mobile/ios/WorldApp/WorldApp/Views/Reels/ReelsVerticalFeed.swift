@@ -538,9 +538,9 @@ struct ReelsPagerCard: View {
 
     var body: some View {
         // IMPORTANT: do NOT `.ignoresSafeArea(.all)` on this card.
-        // Combined with UIHostingController safeAreaRegions=[], that expanded the
-        // layout *wider than the screen* so the dock looked stretched off L/R.
-        // Edge-to-edge film comes from the pager host (safeAreaRegions = []), not here.
+        // Combined with a cleared safeAreaRegions host, that expanded wider than
+        // the screen (dock stretched L/R) and put film under the Dynamic Island.
+        // Pager host pins top to safeAreaLayoutGuide so Sparks starts below the notch.
         ZStack(alignment: .bottom) {
             filmStage
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1480,11 +1480,11 @@ private struct SparksTopChrome: View {
         }
         .frame(height: 44)
         .padding(.horizontal, Theme.pagePadding - 4)
-        .padding(.top, Self.notchInset + 2)
+        // Host already sits below the Dynamic Island — only a small gap, no second notch pad.
+        .padding(.top, 6)
         .frame(maxWidth: .infinity)
-        // Height = notch + bar only — never expand to full screen (that blocked first swipe).
+        // Height = bar only — never expand to full screen (that blocked first swipe).
         .allowsHitTesting(true)
-        .ignoresSafeArea(edges: .top)
         .matteryaReportDialog(
             "Report this \(MatteryaCopy.spark.lowercased())",
             isPresented: $showReportConfirm
@@ -1516,16 +1516,6 @@ private struct SparksTopChrome: View {
         }
     }
 
-    private static var notchInset: CGFloat {
-        if let scene = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .first(where: { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }),
-           let top = scene.windows.first(where: \.isKeyWindow)?.safeAreaInsets.top,
-           top > 20 {
-            return top
-        }
-        return UIScreen.main.bounds.height >= 900 ? 54 : 50
-    }
 }
 
 /// Nonisolated queue budgets (default args cannot reference MainActor-isolated statics).

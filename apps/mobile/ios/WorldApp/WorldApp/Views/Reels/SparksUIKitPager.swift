@@ -958,22 +958,28 @@ private final class SparksPageCell: UICollectionViewCell {
             host.rootView = root
             host.view.backgroundColor = .black
             host.view.clipsToBounds = true
+            // Keep system top safe area — film must not sit under Dynamic Island.
             host.additionalSafeAreaInsets = .zero
-            host.view.insetsLayoutMarginsFromSafeArea = false
+            host.view.insetsLayoutMarginsFromSafeArea = true
+            if #available(iOS 16.4, *) {
+                host.safeAreaRegions = [.container, .keyboard]
+            }
         } else {
             let hc = UIHostingController(rootView: root)
             hc.view.backgroundColor = .black
             hc.view.clipsToBounds = true
-            hc.view.insetsLayoutMarginsFromSafeArea = false
+            hc.view.insetsLayoutMarginsFromSafeArea = true
             hc.additionalSafeAreaInsets = .zero
             if #available(iOS 16.4, *) {
-                // Draw under notch / home indicator — video fills the island area.
-                hc.safeAreaRegions = []
+                // Respect top safe area (Dynamic Island / notch). Black cell still
+                // paints edge-to-edge behind; film+chrome start below the island.
+                hc.safeAreaRegions = [.container, .keyboard]
             }
             contentView.addSubview(hc.view)
             hc.view.translatesAutoresizingMaskIntoConstraints = false
             NSLayoutConstraint.activate([
-                hc.view.topAnchor.constraint(equalTo: contentView.topAnchor),
+                // Top under the island; bottom stays edge-to-edge (home indicator).
+                hc.view.topAnchor.constraint(equalTo: contentView.safeAreaLayoutGuide.topAnchor),
                 hc.view.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
                 hc.view.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
                 hc.view.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
@@ -987,8 +993,8 @@ private final class SparksPageCell: UICollectionViewCell {
         clipsToBounds = true
         contentView.clipsToBounds = true
         host?.view.clipsToBounds = true
-        host?.view.frame = contentView.bounds
-        host?.additionalSafeAreaInsets = .zero
+        // Constraints own the host frame (top = safeArea) — do not force full bounds
+        // (that put Sparks film back under the Dynamic Island).
     }
 
     /// Force isActive=false so off-screen pages cannot keep ghost audio.

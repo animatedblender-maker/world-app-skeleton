@@ -2511,21 +2511,19 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       // iOS beginFreshSparksSession: walk recentPosts for more unviewed inventory.
       let recentBefore: string | null = null;
       for (let i = 0; i < 8; i++) {
-        const page = await this.withTimeout(
+        const page: CountryPost[] = await this.withTimeout(
           this.postsService.listRecent(100, recentBefore),
           8000,
           `recentPosts_${i}`
         ).catch(() => [] as CountryPost[]);
         if (!page.length) break;
-        let added = 0;
         for (const p of page) {
           if (!p?.id || seen.has(p.id)) continue;
           if (this.viewedPostIds.has(p.id)) continue;
           seen.add(p.id);
           pool.push(p);
-          added += 1;
         }
-        const lastCreated = page[page.length - 1]?.created_at;
+        const lastCreated: string | null | undefined = page[page.length - 1]?.created_at;
         recentBefore = lastCreated ? String(lastCreated) : null;
         if (!recentBefore || page.length < 40) break;
         if (pool.length >= 160) break;
