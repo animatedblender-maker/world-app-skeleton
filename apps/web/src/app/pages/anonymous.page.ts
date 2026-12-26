@@ -113,6 +113,10 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
               [adPostId]="p.id"
               [tapBehavior]="'toggle'"
               [showsControls]="true"
+              [showSparkTimeline]="true"
+              [showPlaybackRate]="true"
+              [allowsFullscreen]="true"
+              [loop]="true"
               [pauseWhenOutOfView]="true"
               [initialMuted]="false"
             ></app-video-player>
@@ -933,34 +937,50 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
 
           <section class="comments">
             <div class="label">Comments</div>
-            <div class="state soft" *ngIf="!commentsLoading && !comments.length">
+            <div class="state soft" *ngIf="!commentsLoading && !flatComments.length">
               {{ copy.anonymousNoComments }}
             </div>
-            <div class="comment" *ngFor="let c of comments; trackBy: trackComment">
+            <div
+              class="comment"
+              *ngFor="let row of flatComments; trackBy: trackFlatComment"
+              [style.padding-left.px]="row.depth * 16"
+            >
               <div class="post-meta">
-                <span>@{{ c.author.username }}</span>
+                <span>@{{ row.comment.author.username }}</span>
                 <span>·</span>
-                <span>{{ relativeTime(c.created_at) }}</span>
+                <span>{{ relativeTime(row.comment.created_at) }}</span>
               </div>
-              <p>{{ displayBody(c.body) }}</p>
+              <p>{{ displayBody(row.comment.body) }}</p>
               <div class="post-actions">
-                <button type="button" class="vote" [class.on]="c.my_vote === 1" (click)="voteComment(c, 1)" aria-label="Like">
+                <button type="button" class="vote" [class.on]="row.comment.my_vote === 1" (click)="voteComment(row.comment, 1)" aria-label="Like">
                   <svg class="thumb" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 21h4V9H2v12zm20-11h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L15.17 3 8.59 9.58C8.22 9.95 8 10.45 8 11v8c0 1.1.9 2 2 2h7c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2c0-1.1-.9-2-2-2z"/></svg>
                 </button>
-                <span class="score">{{ c.score || 0 }}</span>
-                <button type="button" class="vote" [class.on]="c.my_vote === -1" (click)="voteComment(c, -1)" aria-label="Dislike">
+                <span class="score">{{ row.comment.score || 0 }}</span>
+                <button type="button" class="vote" [class.on]="row.comment.my_vote === -1" (click)="voteComment(row.comment, -1)" aria-label="Dislike">
                   <svg class="thumb thumb-down" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 21h4V9H2v12zm20-11h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L15.17 3 8.59 9.58C8.22 9.95 8 10.45 8 11v8c0 1.1.9 2 2 2h7c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2c0-1.1-.9-2-2-2z"/></svg>
+                </button>
+                <button
+                  type="button"
+                  class="linkish reply-btn"
+                  *ngIf="row.depth < 8"
+                  (click)="startReply(row.comment)"
+                >
+                  Reply
                 </button>
               </div>
             </div>
 
             <div class="composer">
+              <div class="reply-banner" *ngIf="replyParent as parent">
+                <span>Replying to @{{ parent.author.username }}</span>
+                <button type="button" class="linkish" (click)="cancelReply()">Cancel</button>
+              </div>
               <textarea
                 class="field area"
                 [(ngModel)]="commentBody"
                 name="commentBody"
                 rows="3"
-                placeholder="Add a comment"
+                [placeholder]="replyParent ? 'Write your reply…' : 'Add a comment'"
               ></textarea>
               <button
                 type="button"
@@ -968,7 +988,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
                 [disabled]="busy || !commentBody.trim()"
                 (click)="submitComment()"
               >
-                {{ busy ? 'Sending…' : 'Comment' }}
+                {{ busy ? 'Sending…' : (replyParent ? 'Reply' : 'Comment') }}
               </button>
               <p class="error" *ngIf="composeError">{{ composeError }}</p>
             </div>
@@ -1621,11 +1641,25 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       .space-card .space-desc {
         flex: 1 1 auto;
       }
+      /* Actions (and space meta) pin to the card foot — post handle stays at the top. */
       .post-card .post-actions,
-      .post-card .post-meta,
       .space-card .space-meta {
         margin-top: auto;
         padding-top: 0.75rem;
+      }
+      .post-card > .post-meta {
+        margin-top: 0;
+        margin-bottom: 0.85rem;
+        padding-top: 0;
+      }
+      .post-card > .post-title {
+        margin-top: 0;
+      }
+      .post-card > .post-body {
+        margin-top: 0.55rem;
+      }
+      .post-card > .post-title + .post-body {
+        margin-top: 0.45rem;
       }
       .space-card-top {
         display: flex;
@@ -1735,7 +1769,16 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       }
       /* Keep the player inside the same 16:9 frame — play must not grow the card. */
       :host ::ng-deep .post-media.is-video app-video-player.masq-inline-player,
-      :host ::ng-deep .post-media.is-video app-video-player.masq-inline-player .video-shell,
+      :host ::ng-deep .post-media.is-video app-video-player.masq-inline-player .video-shell {
+        position: absolute !important;
+        inset: 0 !important;
+        width: 100% !important;
+        height: 100% !important;
+        max-height: none !important;
+        display: block !important;
+        overflow: hidden !important;
+        background: #000 !important;
+      }
       :host ::ng-deep .post-media.is-video app-video-player.masq-inline-player video {
         position: absolute !important;
         inset: 0 !important;
@@ -1744,9 +1787,21 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         max-height: none !important;
         object-fit: contain !important;
         background: #000 !important;
+        z-index: 0 !important;
       }
-      :host ::ng-deep .post-media.is-video app-video-player.masq-inline-player {
-        display: block;
+      /* Timeline / chrome must sit above the video and stay tappable. */
+      :host ::ng-deep .post-media.is-video app-video-player.masq-inline-player .matterya-controls,
+      :host ::ng-deep .post-media.is-video app-video-player.masq-inline-player .spark-timeline {
+        z-index: 40 !important;
+        pointer-events: auto !important;
+      }
+      :host ::ng-deep .post-media.is-video app-video-player.masq-inline-player .spark-timeline {
+        opacity: 1 !important;
+      }
+      :host ::ng-deep .post-media.is-video app-video-player.masq-inline-player .mc-scrub,
+      :host ::ng-deep .post-media.is-video app-video-player.masq-inline-player .spark-scrub {
+        touch-action: none;
+        cursor: pointer;
       }
       .lightbox {
         position: fixed;
@@ -1790,8 +1845,9 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       .post-meta {
         display: flex;
         flex-wrap: wrap;
+        align-items: center;
         gap: 6px;
-        margin-top: 10px;
+        margin-top: 0;
         font-size: 12px;
         color: var(--m-ink-muted, #948b82);
       }
@@ -1922,11 +1978,30 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       .comments .comment {
         padding: 12px 0;
         border-bottom: 0.5px solid var(--m-divider, #e2ded8);
+        box-sizing: border-box;
       }
       .comments .comment p {
         margin: 6px 0 0;
         color: var(--m-ink, #2c2825);
         white-space: pre-wrap;
+      }
+      .comments .reply-btn {
+        margin-left: 0.35rem;
+        font-size: var(--masq-meta);
+        font-weight: 650;
+        color: var(--m-ink-secondary, #6b645d);
+      }
+      .comments .reply-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        margin: 0 0 10px;
+        padding: 8px 10px;
+        border-radius: 10px;
+        background: var(--m-canvas-muted, #f2f0ec);
+        color: var(--m-ink-secondary, #6b645d);
+        font-size: 13px;
       }
       .search-field input {
         width: 100%;
@@ -2212,6 +2287,8 @@ export class AnonymousPageComponent implements OnInit, AfterViewChecked, OnDestr
   composeTitle = '';
   composeBody = '';
   commentBody = '';
+  /** When set, composer posts a reply under this comment (iOS replyParentId). */
+  replyParentId: string | null = null;
   composeError = '';
   newSpaceTitle = '';
   newSpaceDesc = '';
@@ -3162,6 +3239,7 @@ export class AnonymousPageComponent implements OnInit, AfterViewChecked, OnDestr
     this.currentPost = null;
     this.comments = [];
     this.commentBody = '';
+    this.replyParentId = null;
     this.composeError = '';
     this.paint();
     const res = await this.anon.getPost(id);
@@ -3173,12 +3251,50 @@ export class AnonymousPageComponent implements OnInit, AfterViewChecked, OnDestr
     }
     this.currentPost = (res as { post: AnonymousPost }).post;
     this.paint();
+    await this.reloadComments(id);
+  }
+
+  private async reloadComments(postId: string): Promise<void> {
     this.commentsLoading = true;
-    const commentsRes = await this.anon.listComments(id);
+    this.paint();
+    const commentsRes = await this.anon.listComments(postId);
     this.commentsLoading = false;
     if ((commentsRes as AnonymousApiError).ok !== false) {
       this.comments = (commentsRes as { comments: AnonymousComment[] }).comments || [];
     }
+    this.paint();
+  }
+
+  /** Flatten nested API tree for indented thread rows (matches iOS walk). */
+  get flatComments(): Array<{ rowId: string; comment: AnonymousComment; depth: number }> {
+    const out: Array<{ rowId: string; comment: AnonymousComment; depth: number }> = [];
+    const walk = (items: AnonymousComment[], depth: number, prefix: string) => {
+      items.forEach((item, index) => {
+        const rowId = `${prefix}${item.id}#${depth}-${index}`;
+        out.push({ rowId, comment: item, depth });
+        const kids = item.replies || [];
+        if (kids.length) walk(kids, depth + 1, `${rowId}/`);
+      });
+    };
+    walk(this.comments || [], 0, '');
+    return out;
+  }
+
+  get replyParent(): AnonymousComment | null {
+    if (!this.replyParentId) return null;
+    const hit = this.flatComments.find((r) => r.comment.id === this.replyParentId);
+    return hit?.comment ?? null;
+  }
+
+  startReply(comment: AnonymousComment): void {
+    if (!comment?.id) return;
+    this.replyParentId = comment.id;
+    this.composeError = '';
+    this.paint();
+  }
+
+  cancelReply(): void {
+    this.replyParentId = null;
     this.paint();
   }
 
@@ -3259,24 +3375,28 @@ export class AnonymousPageComponent implements OnInit, AfterViewChecked, OnDestr
     if (!this.currentPost || this.busy) return;
     const body = this.commentBody.trim();
     if (!body) return;
+    const parentId = this.replyParentId;
     this.busy = true;
     this.composeError = '';
     this.paint();
-    const res = await this.anon.createComment(this.currentPost.id, { body });
+    const res = await this.anon.createComment(this.currentPost.id, {
+      body,
+      parent_id: parentId || null,
+    });
     this.busy = false;
     if ((res as AnonymousApiError).ok === false) {
       this.composeError = this.anon.errorMessage(res as AnonymousApiError);
       this.paint();
       return;
     }
-    const comment = (res as { comment: AnonymousComment }).comment;
     this.commentBody = '';
-    this.comments = [...this.comments, comment];
+    this.replyParentId = null;
     this.currentPost = {
       ...this.currentPost,
       comment_count: (this.currentPost.comment_count || 0) + 1,
     };
-    this.paint();
+    // Reload tree so sibling replies nest under the correct parent.
+    await this.reloadComments(this.currentPost.id);
   }
 
   async submitCreateSpace(): Promise<void> {
@@ -3392,6 +3512,9 @@ export class AnonymousPageComponent implements OnInit, AfterViewChecked, OnDestr
   }
   trackComment(_: number, c: AnonymousComment): string {
     return c.id;
+  }
+  trackFlatComment(_: number, row: { rowId: string }): string {
+    return row.rowId;
   }
   trackConversation(_: number, c: Conversation): string {
     return c.id;

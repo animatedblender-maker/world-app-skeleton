@@ -109,6 +109,8 @@ export type AnonymousComment = {
   score: number;
   created_at: string;
   my_vote?: number;
+  /** Nested replies from GET /comments (API nestCommentTree). */
+  replies?: AnonymousComment[];
 };
 
 export type AnonymousSpaceFilter =
