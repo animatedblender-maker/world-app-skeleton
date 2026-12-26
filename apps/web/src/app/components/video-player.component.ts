@@ -822,8 +822,8 @@ import { AdsService, type AdSlotModel } from '../core/services/ads.service';
   ],
 })
 export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy {
-  /** Platform standard: muted autoplay until the user unmutes (IG/TikTok/X). */
-  private static globalMuted = true;
+  /** Session mute — default unmuted; browsers may mute a single play() attempt. */
+  private static globalMuted = false;
   private static nextInstanceId = 1;
   private static activeAdPlayerId: string | null = null;
   private static activeContentPlayerId: string | null = null;
@@ -1640,14 +1640,14 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     }
     const video = this.videoRef.nativeElement;
     const windowMuted = typeof window !== 'undefined' ? (window as any).__videoMuted : undefined;
-    // Explicit window flag wins; undefined → muted (platform default).
+    // Explicit window flag wins; undefined → unmuted (never default-mute).
     let globalMuted =
-      windowMuted === false
-        ? false
-        : windowMuted === true
-          ? true
+      windowMuted === true
+        ? true
+        : windowMuted === false
+          ? false
           : VideoPlayerComponent.globalMuted;
-    // Hubs watch prefers unmuted (YouTube-like); Feed/Sparks keep muted-first.
+    // initialMuted=false forces unmuted (Hubs); true forces muted for that player only.
     if (this.initialMuted === false) {
       globalMuted = false;
     } else if (this.initialMuted === true) {
@@ -2169,23 +2169,32 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     playAttempt.catch((error: any) => {
       const name = String(error?.name ?? '');
       if (name === 'AbortError') return;
-      // Browser autoplay policy: mute this element + retry. Prefer muted-first
-      // so this path is rare; when it fires, sync session mute honestly (sound
-      // was not allowed) without treating it as a separate "user muted" action.
+      // Autoplay policy: mute THIS element only and retry. Never poison the
+      // session mute flag — fast Sparks swipes were sticky-muting the deck.
       if (name === 'NotAllowedError' && allowMutedRetry) {
-        video.muted = true;
-        this.isMuted = true;
-        if (!VideoPlayerComponent.globalMuted) {
-          this.applyGlobalMute(video, true);
-          try {
-            window.dispatchEvent(
-              new CustomEvent('video-player-mute', { detail: true })
-            );
-          } catch {
-            // ignore
-          }
+        try {
+          video.muted = true;
+        } catch {
+          // ignore
         }
-        this.safePlay(video, false);
+        const retry = video.play();
+        if (retry && typeof retry.then === 'function') {
+          void retry
+            .then(() => {
+              // Restore session preference once playback has a foothold.
+              if (!VideoPlayerComponent.globalMuted) {
+                try {
+                  video.muted = false;
+                } catch {
+                  // ignore
+                }
+                this.isMuted = false;
+              }
+            })
+            .catch(() => {
+              this.releasePlaybackSlotIfOwner();
+            });
+        }
         return;
       }
       if (name === 'NotAllowedError') {

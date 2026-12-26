@@ -1392,8 +1392,8 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
   private lastWarmIndex = -1;
   /** Dock scrub progress 0–100 (iOS SparksTimelineBar). */
   sparkProgressPct = 0;
-  /** Platform standard: muted until the user unmutes. */
-  reelMuted = true;
+  /** Sparks default unmuted — never start the deck silent. */
+  reelMuted = false;
   meId: string | null = null;
   likeBusy: Record<string, boolean> = {};
   postActionError: Record<string, string> = {};
@@ -1501,8 +1501,17 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     // Sparks owns the single app-wide session — silence hubs mini while open.
     if (this.hubsPlayback.isActive) this.hubsPlayback.setPlaying(false);
     this.mediaSession.claimSparks();
-    // One session mute flag for Feed + Sparks + Hubs — inherit, never reset on open.
-    this.reelMuted = this.readGlobalMute();
+    // Sparks opens unmuted. Only an explicit user mute (or prior unmute=false
+    // session flag) may silence the deck — never inherit sticky autoplay mute.
+    this.reelMuted = this.readGlobalMute() === true;
+    if (!this.reelMuted) {
+      try {
+        (window as any).__videoMuted = false;
+      } catch {
+        // ignore
+      }
+      window.dispatchEvent(new CustomEvent('video-player-mute', { detail: false }));
+    }
     this.loadFeedbackState();
     this.muteListener = (event: Event) => {
       this.reelMuted = !!(event as CustomEvent<boolean>).detail;
@@ -1809,33 +1818,47 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     ) as HTMLElement | null;
     const video = section?.querySelector('video') as HTMLVideoElement | null;
     if (!video || video.ended) return;
+    const wantMuted = !!this.reelMuted;
     const attempt = () => {
       if (video.ended) return;
       try {
         // Prefer session mute flag only — do not OR sticky mute from neighbor
         // first-frame paint (that left tip silent after every swipe).
-        video.muted = !!this.reelMuted;
+        video.muted = wantMuted;
       } catch {
         // ignore
       }
-      void video.play().catch(() => {
-        // Autoplay blocked while unmuted: mute this attempt. Only rewrite the
-        // session flag when sound was actually requested (honest UI).
+      void video.play().then(() => {
+        // Ensure session preference after a successful start.
         try {
-          video.muted = true;
-          if (!this.reelMuted) {
-            this.reelMuted = true;
-            try {
-              (window as any).__videoMuted = true;
-            } catch {
-              // ignore
-            }
-            window.dispatchEvent(new CustomEvent('video-player-mute', { detail: true }));
-          }
+          video.muted = wantMuted;
         } catch {
           // ignore
         }
-        void video.play().catch(() => undefined);
+        this.ensureSparkProgressTicker();
+        this.syncSparkProgress();
+      }).catch(() => {
+        // Autoplay blocked while unmuted: mute THIS element only and retry.
+        // Never rewrite the session mute flag — fast swipe was sticky-muting.
+        try {
+          video.muted = true;
+        } catch {
+          // ignore
+        }
+        void video
+          .play()
+          .then(() => {
+            if (!wantMuted) {
+              try {
+                video.muted = false;
+              } catch {
+                // ignore
+              }
+            }
+            this.ensureSparkProgressTicker();
+            this.syncSparkProgress();
+          })
+          .catch(() => undefined);
       });
     };
     attempt();
@@ -1868,7 +1891,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     this.sparkScrubbing = true;
     this.sparkProgressPct = pct;
     video.currentTime = (pct / 100) * video.duration;
-    this.syncDockScrubCss(pct);
+    this.syncDockScrubDom(pct);
     // Allow timeupdate to resume driving the bar after the gesture.
     window.setTimeout(() => {
       this.sparkScrubbing = false;
@@ -1893,22 +1916,35 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     if (!video || !Number.isFinite(video.duration) || video.duration <= 0) {
       if (this.sparkProgressPct !== 0) {
         this.sparkProgressPct = 0;
-        this.syncDockScrubCss(0);
+        this.syncDockScrubDom(0);
       }
       return;
     }
     const pct = Math.min(100, Math.max(0, (video.currentTime / video.duration) * 100));
-    // Avoid thrashing CD for sub-pixel noise.
-    if (Math.abs(pct - this.sparkProgressPct) < 0.15) return;
+    // Avoid thrashing for sub-pixel noise.
+    if (Math.abs(pct - this.sparkProgressPct) < 0.15) {
+      this.syncDockScrubDom(pct);
+      return;
+    }
     this.sparkProgressPct = pct;
-    this.syncDockScrubCss(pct);
+    this.syncDockScrubDom(pct);
   }
 
-  private syncDockScrubCss(pct: number): void {
+  /** Drive the range thumb + track without waiting on Angular CD. */
+  private syncDockScrubDom(pct: number): void {
     const root = this.feedRef?.nativeElement;
     if (!root) return;
-    const scrub = root.querySelector('.dock-scrub') as HTMLElement | null;
-    if (scrub) scrub.style.setProperty('--scrub-pct', `${pct}%`);
+    const active = this.videoPosts[this.activeIndex];
+    const scrub = (
+      active
+        ? root.querySelector(`.reel[data-post-id="${active.id}"] .dock-scrub`)
+        : root.querySelector('.dock-scrub')
+    ) as HTMLInputElement | null;
+    if (!scrub) return;
+    scrub.style.setProperty('--scrub-pct', `${pct}%`);
+    if (String(scrub.value) !== String(pct)) {
+      scrub.value = String(pct);
+    }
   }
 
   /** Click the frosted void around the stage → return to Feed (or prior page). */
@@ -3146,10 +3182,10 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
   private readGlobalMute(): boolean {
     try {
       const flag = (window as any).__videoMuted;
-      // undefined → muted (platform default); only explicit false is unmuted.
-      return flag !== false;
+      // undefined → unmuted (never default-mute). Only explicit true is muted.
+      return flag === true;
     } catch {
-      return true;
+      return false;
     }
   }
 
