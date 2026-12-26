@@ -2112,6 +2112,7 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
     }
 
     // Absolute ceiling: never leave Home on "Loading feed…" forever.
+    // Paint thin as soon as it arrives — do not wait on Sparks/Hubs mix for the tip.
     const hardStop = window.setTimeout(() => {
       if (!this.loading) return;
       this.loading = false;
@@ -2119,7 +2120,7 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
         this.error = 'Feed is taking too long. Pull to refresh or try again.';
       }
       this.paint();
-    }, 10000);
+    }, 14000);
 
     try {
       let countryCode = this.location.getCachedLocation()?.countryCode?.trim().toUpperCase() || null;
@@ -2160,12 +2161,12 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
         this.returningFromSparks
           ? Promise.resolve([] as CountryPost[])
           : this.mergeSparksHubsTopUp([], {
-              sparkLimit: hadCachedPaint ? 24 : 36,
-              hubLimit: hadCachedPaint ? 8 : 12,
+              sparkLimit: hadCachedPaint ? 16 : 24,
+              hubLimit: hadCachedPaint ? 6 : 8,
               forceSparkPagerReset: false,
-              // Warm return: shallow walk — demoteRecentHead already rotates the head.
-              maxSparkPages: hadCachedPaint ? 2 : 6,
-              timeoutMs: hadCachedPaint ? 3500 : 9000,
+              // Shallow walk — never block first paint on a deep Sparks crawl.
+              maxSparkPages: hadCachedPaint ? 1 : 2,
+              timeoutMs: hadCachedPaint ? 2500 : 4500,
               // Only fall back without viewed excludes when Home would otherwise be empty.
               allowViewedFallback: !hadCachedPaint,
             });
@@ -2183,7 +2184,7 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
           idempotencyKey: newIdempotencyKey(),
           excludeIds: excludeForThin.length ? excludeForThin : undefined,
         }),
-        6000,
+        5000,
         'thinFeed'
       ).catch(() => null);
 
@@ -2241,28 +2242,20 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
       feed = this.preferUnwatchedKeepingVideoFloor(feed);
       feed = breakAdjacentSameMedia(dedupeHomeFeedContent(feed));
 
-      // Auth home_for_you can be image-lane-only. When empty or photo-heavy, AWAIT
-      // Sparks/Hubs for first paint. When thin already has enough videos, keep
-      // MIND order — do not flood Home with Sparks leftovers.
-      const thinVideos = feed.filter((p) => this.isVideo(p)).length;
-      const needsMixBeforePaint =
-        !this.returningFromSparks &&
-        (!feed.length || thinVideos < FeedPageComponent.MIN_THIN_VIDEOS_SKIP_TOPUP);
-      if (needsMixBeforePaint) {
-        const topped = await earlyTopPromise.catch(() => [] as CountryPost[]);
+      // Only block first paint when thin is empty. Photo-heavy tips top up AFTER
+      // paint — awaiting Sparks/Hubs here was tripping the "taking too long" ceiling.
+      if (!feed.length && !this.returningFromSparks) {
+        const topped = await Promise.race([
+          earlyTopPromise.catch(() => [] as CountryPost[]),
+          new Promise<CountryPost[]>((resolve) =>
+            window.setTimeout(() => resolve([]), 2800)
+          ),
+        ]);
         if (topped.length) {
-          if (!feed.length) {
-            feed = breakAdjacentSameMedia(dedupeHomeFeedContent(topped));
-            this.feedSurface = 'sparks_fallback';
-            this.usingThinFeed = true;
-            if (this.homeSparksSurfaceCursor) this.feedCursor = this.homeSparksSurfaceCursor;
-          } else {
-            // Append fillers under thin — preserve MIND head order.
-            feed = breakAdjacentSameMedia(
-              dedupeHomeFeedContent([...feed, ...topped])
-            );
-          }
-          // Re-apply floor after Sparks/Hubs mix so photo heads stay rare.
+          feed = breakAdjacentSameMedia(dedupeHomeFeedContent(topped));
+          this.feedSurface = 'sparks_fallback';
+          this.usingThinFeed = true;
+          if (this.homeSparksSurfaceCursor) this.feedCursor = this.homeSparksSurfaceCursor;
           feed = this.preferUnwatchedKeepingVideoFloor(feed);
           feed = breakAdjacentSameMedia(dedupeHomeFeedContent(feed));
         }

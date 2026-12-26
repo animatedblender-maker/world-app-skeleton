@@ -329,7 +329,7 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
           type="button"
           class="spark-nav-btn"
           aria-label="Previous spark"
-          [disabled]="activeIndex <= 0"
+          [disabled]="!canStepSpark(-1)"
           (click)="stepSpark(-1)"
         >
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
@@ -343,7 +343,7 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
           type="button"
           class="spark-nav-btn"
           aria-label="Next spark"
-          [disabled]="activeIndex >= videoPosts.length - 1"
+          [disabled]="!canStepSpark(1)"
           (click)="stepSpark(1)"
         >
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
@@ -1435,7 +1435,9 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
   /** Range-prefetch beyond the mounted AV band (HTTP cache before mount). */
   private static readonly RANGE_AHEAD = 5;
   /** iOS SparksQueueBudget.minQueueAhead — never leave a single-snap deck. */
-  private static readonly MIN_QUEUE_AHEAD = 12;
+  private static readonly MIN_QUEUE_AHEAD = 8;
+  /** Soft cap on painted reel sections — unbounded *ngFor froze the tab. */
+  private static readonly DECK_SOFT_CAP = 48;
 
   private seeded = false;
   private routeSub?: Subscription;
@@ -1447,6 +1449,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
   /** Distinct from Home Sparks strip session — iOS GlobalSparksViewer MIND session. */
   private sparksPlayerSession: string | null = null;
   private loadingMore = false;
+  private loadMoreCooldownUntil = 0;
   /** iOS recyclePass — only soft-recycle after network walks fail. */
   private sparksRecyclePass = 0;
   private sparksNetworkExhausted = false;
@@ -1625,25 +1628,26 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         this.mediaSession.claimSparks(post.id);
         this.recordView(post);
         this.warmPlaybackWindow(idx);
-        this.warmCommentsAhead(idx);
-        this.postWarm.onSparksDwell(post);
-        // Comments stay open but bind to the newly active Spark.
-        if (this.commentOpenPostId && this.commentOpenPostId !== post.id) {
-          this.bindCommentsToPost(post);
+        // Comments: tip only on settle — ahead warm was a network storm mid-fling.
+        if (this.commentOpenPostId) {
+          if (this.commentOpenPostId !== post.id) this.bindCommentsToPost(post);
+        } else {
+          void this.loadComments(post.id);
         }
+        this.postWarm.onSparksDwell(post);
       }
+      this.trimDeckSoftCap();
       this.paint();
       this.applyReelBreathDom();
       // Kick the newly active reel — warm neighbors must not leave it paused.
       requestAnimationFrame(() => this.resumeActiveReelVideo());
       window.setTimeout(() => this.resumeActiveReelVideo(), 120);
-      window.setTimeout(() => this.resumeActiveReelVideo(), 350);
     }
-    // Endless Sparks — unviewed memory fill only. Never recycle/rotate mid-scroll
-    // (that brought watched clips back too soon). Recycle is loadMore's last resort.
+    // Endless Sparks — unviewed memory fill only. Never recycle/rotate mid-scroll.
     if (this.aheadRemaining() < ReelsPageComponent.MIN_QUEUE_AHEAD) {
+      const before = this.videoPosts.length;
       this.topUpAheadLocally(ReelsPageComponent.MIN_QUEUE_AHEAD, false);
-      this.paint();
+      if (this.videoPosts.length !== before) this.paint();
     }
     if (
       idx >= this.videoPosts.length - 4 ||
@@ -2405,11 +2409,23 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     void this.router.navigate(['/user', slug]);
   }
 
+  /** Keep next arrow live while network can still grow the deck. */
+  canStepSpark(delta: number): boolean {
+    if (!this.videoPosts.length) return false;
+    if (delta < 0) return this.activeIndex > 0;
+    if (this.activeIndex < this.videoPosts.length - 1) return true;
+    return !this.sparksNetworkExhausted || this.loadingMore || !!this.sparksCursor;
+  }
+
   /**
-   * Desktop right-rail arrows — step one spark and keep comments/warm in sync.
+   * Desktop right-rail arrows — step one spark; kick loadMore at the tip.
    */
   stepSpark(delta: number): void {
     if (!delta || !this.videoPosts.length) return;
+    if (delta > 0 && this.activeIndex >= this.videoPosts.length - 1) {
+      void this.loadMoreReels();
+      return;
+    }
     const next = Math.max(
       0,
       Math.min(this.videoPosts.length - 1, this.activeIndex + delta)
@@ -2417,20 +2433,22 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     if (next === this.activeIndex) return;
     const root = this.feedRef?.nativeElement;
     const target = root?.querySelectorAll<HTMLElement>('.reel')?.[next];
+    // Instant snap — smooth scroll fought fling and left arrows feeling dead.
     if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    } else {
-      this.activeIndex = next;
-      this.scrollProgress = next;
-      this.paint();
+      target.scrollIntoView({ behavior: 'auto', block: 'start' });
     }
+    this.activeIndex = next;
+    this.scrollProgress = next;
     const post = this.videoPosts[next];
     if (post) {
       this.recordView(post);
       this.warmPlaybackWindow(next);
-      this.warmCommentsAhead(next);
+      void this.loadComments(post.id);
       if (this.commentOpenPostId) this.bindCommentsToPost(post);
+      this.mediaSession.claimSparks(post.id);
     }
+    this.paint();
+    requestAnimationFrame(() => this.resumeActiveReelVideo());
     if (this.aheadRemaining() < ReelsPageComponent.MIN_QUEUE_AHEAD) {
       void this.loadMoreReels();
     }
@@ -2796,9 +2814,10 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
    */
   private async loadMoreReels(): Promise<void> {
     if (this.loadingMore || this.loading) return;
+    if (Date.now() < this.loadMoreCooldownUntil) return;
     this.loadingMore = true;
     const before = this.videoPosts.length;
-    const target = before + Math.max(24, ReelsPageComponent.MIN_QUEUE_AHEAD);
+    const target = before + Math.max(12, ReelsPageComponent.MIN_QUEUE_AHEAD);
     try {
       // Instant unviewed memory fill (never recycle here).
       this.topUpAheadLocally(ReelsPageComponent.MIN_QUEUE_AHEAD, false);
@@ -2810,28 +2829,33 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       let cursor = this.sparksCursor;
       let skipViewedPass = true;
       let absorbedAny = false;
-      while (walks < 16 && this.videoPosts.length < target) {
+      // Cap walks — 16×5 pages locked the main thread / froze the tab.
+      while (walks < 4 && this.videoPosts.length < target) {
         walks += 1;
         const lenBefore = this.videoPosts.length;
         const skipIds = skipViewedPass
-          ? [...excludeIds, ...[...this.viewedPostIds].slice(-200)]
+          ? [...excludeIds, ...[...this.viewedPostIds].slice(-80)]
           : excludeIds;
-        const surface = await this.surface.fetchSparksPages(40, {
-          startingCursor: cursor || undefined,
-          maxPages: 5,
-          excludeIds,
-          session: this.sparksPlayerSession,
-          skipIds,
-        });
+        const surface = await this.withTimeout(
+          this.surface.fetchSparksPages(24, {
+            startingCursor: cursor || undefined,
+            maxPages: 2,
+            excludeIds,
+            session: this.sparksPlayerSession,
+            skipIds,
+          }),
+          5000,
+          `sparkLoadMore_${walks}`
+        ).catch(() => null);
+        if (!surface) break;
         this.sparksCursor = surface.nextCursor;
         cursor = surface.nextCursor;
         this.persistSparksPlayerCursor(this.sparksCursor);
         if (surface.session) this.sparksPlayerSession = surface.session;
         if (surface.items.length) {
-          void this.playback.freshenPosts(surface.items.slice(0, 8), 8).catch(() => undefined);
-          // Always client-filter unviewed — skipViewed:false only widens the API walk.
+          void this.playback.freshenPosts(surface.items.slice(0, 4), 4).catch(() => undefined);
           this.appendPlayable(surface.items, { allowViewed: false });
-          this.playback.warmSlugs(surface.items.slice(0, 4), 384 * 1024);
+          this.playback.warmSlugs(surface.items.slice(0, 3), 256 * 1024);
           for (const p of surface.items) {
             if (p?.id) excludeIds.push(p.id);
           }
@@ -2857,13 +2881,18 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       if (this.aheadRemaining() >= ReelsPageComponent.MIN_QUEUE_AHEAD) return;
 
       // Cursor exhausted — GraphQL discover (still unviewed-only).
-      const discovered = await this.postsService
-        .discoverSparks(64, this.videoPosts.map((p) => p.id).slice(0, 64))
-        .catch(() => [] as CountryPost[]);
+      const discovered = await this.withTimeout(
+        this.postsService.discoverSparks(
+          32,
+          this.videoPosts.map((p) => p.id).slice(0, 32)
+        ),
+        4000,
+        'discoverSparksMore'
+      ).catch(() => [] as CountryPost[]);
       if (discovered.length) {
-        void this.playback.freshenPosts(discovered.slice(0, 8), 8).catch(() => undefined);
+        void this.playback.freshenPosts(discovered.slice(0, 4), 4).catch(() => undefined);
         this.appendPlayable(discovered, { allowViewed: false });
-        this.playback.warmSlugs(discovered.slice(0, 4), 384 * 1024);
+        this.playback.warmSlugs(discovered.slice(0, 3), 256 * 1024);
         if (this.aheadRemaining() >= ReelsPageComponent.MIN_QUEUE_AHEAD) return;
       }
 
@@ -2884,7 +2913,30 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       }
     } finally {
       this.loadingMore = false;
+      this.loadMoreCooldownUntil = Date.now() + 600;
+      this.trimDeckSoftCap();
       this.paint();
+    }
+  }
+
+  /** Drop far-behind reels so *ngFor cannot grow without bound. */
+  private trimDeckSoftCap(): void {
+    const cap = ReelsPageComponent.DECK_SOFT_CAP;
+    const n = this.videoPosts.length;
+    if (n <= cap) return;
+    const live = Math.max(0, Math.min(this.activeIndex, n - 1));
+    const keepBehind = 6;
+    const keepAhead = Math.max(ReelsPageComponent.MIN_QUEUE_AHEAD + 4, 16);
+    const start = Math.max(0, live - keepBehind);
+    const end = Math.min(n, live + keepAhead + 1);
+    // Only trim when far past the tip — avoid chopping mid-swipe.
+    if (start <= 0 && end >= n) return;
+    if (n - (end - start) < 8) return;
+    const liveId = this.videoPosts[live]?.id;
+    this.videoPosts = this.videoPosts.slice(start, end);
+    if (liveId) {
+      const next = this.videoPosts.findIndex((p) => p.id === liveId);
+      if (next >= 0) this.activeIndex = next;
     }
   }
 
@@ -3086,7 +3138,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     void (async () => {
       const order = this.videoPosts.map((p) => p.id);
       const freshened = await this.playback
-        .freshenPosts(this.videoPosts, 16)
+        .freshenPosts(this.videoPosts, 8)
         .catch(() => this.videoPosts);
       const byId = new Map(freshened.map((p) => [p.id, p]));
       for (const p of freshened) {
@@ -3106,13 +3158,10 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     return true;
   }
 
-  /** Prefetch tip + ahead comments so swipe opens an already-warm thread. */
+  /** Prefetch tip (+1) comments — wider ahead warm froze the tab under scroll. */
   private warmCommentsAhead(fromIndex: number): void {
     const start = Math.max(0, fromIndex);
-    const end = Math.min(
-      this.videoPosts.length,
-      start + ReelsPageComponent.WARM_AHEAD + 2
-    );
+    const end = Math.min(this.videoPosts.length, start + 2);
     for (let i = start; i < end; i++) {
       const post = this.videoPosts[i];
       if (!post?.id) continue;
