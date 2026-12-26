@@ -295,15 +295,24 @@ import { AdsService, type AdSlotModel } from '../core/services/ads.service';
         right: 16px;
         width: 52px;
         height: 52px;
+        padding: 0;
+        margin: 0;
         border-radius: 50%;
         border: 1px solid rgba(255, 255, 255, 0.2);
         background: rgba(8, 10, 14, 0.65);
         color: #fff;
         box-shadow: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        line-height: 0;
       }
-      :host(.reel-player) .icon-svg {
+      :host(.reel-player) .mute-toggle .icon-svg {
         width: 22px;
         height: 22px;
+        display: block;
+        /* Speaker glyph is left-heavy in the 24 viewBox — optical center. */
+        transform: translateX(1px);
       }
       :host(.controls-hidden) .controls {
         display: none;
@@ -516,14 +525,22 @@ import { AdsService, type AdSlotModel } from '../core/services/ads.service';
         right: 12px;
         width: 34px;
         height: 34px;
+        padding: 0;
+        margin: 0;
         border-radius: 50%;
         border: 1px solid rgba(255, 255, 255, 0.2);
         background: rgba(0, 0, 0, 0.55);
         color: #fff;
-        display: grid;
-        place-items: center;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        line-height: 0;
         cursor: pointer;
         z-index: 20;
+      }
+      .mute-toggle .icon-svg {
+        /* Speaker glyph is left-heavy — nudge into visual center of the circle. */
+        transform: translateX(1px);
       }
       .video-overlay.subtle {
         background: linear-gradient(180deg, rgba(44, 40, 37, 0.35), transparent 40%, transparent 55%, rgba(44, 40, 37, 0.55));
@@ -1213,11 +1230,23 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
 
   toggleMute(video: HTMLVideoElement, event: Event): void {
     event.stopPropagation();
-    VideoPlayerComponent.globalMuted = !video.muted;
-    this.applyGlobalMute(video, VideoPlayerComponent.globalMuted);
-    window.dispatchEvent(
-      new CustomEvent('video-player-mute', { detail: VideoPlayerComponent.globalMuted })
-    );
+    // Toggle the session flag (not this element's muted bit) so one tap
+    // mutes/unmutes every Sparks/Feed/Hubs surface at once.
+    const next = !VideoPlayerComponent.globalMuted;
+    VideoPlayerComponent.globalMuted = next;
+    this.applyGlobalMute(video, next);
+    try {
+      document.querySelectorAll('video').forEach((node) => {
+        try {
+          (node as HTMLVideoElement).muted = next;
+        } catch {
+          // ignore
+        }
+      });
+    } catch {
+      // ignore
+    }
+    window.dispatchEvent(new CustomEvent('video-player-mute', { detail: next }));
     this.revealControls();
   }
 

@@ -580,11 +580,19 @@ const SPARKS_BLOCKED_KEY = 'matterya.sparks.blocked_authors.v1';
       }
       :host ::ng-deep app-video-player.reel-player .mute-toggle {
         /* Visible — autoplay policy may mute; user must be able to restore sound. */
-        display: flex !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        padding: 0 !important;
+        line-height: 0 !important;
         position: absolute;
         top: max(12px, env(safe-area-inset-top, 0px));
         right: 12px;
         z-index: 6;
+      }
+      :host ::ng-deep app-video-player.reel-player .mute-toggle .icon-svg {
+        display: block;
+        transform: translateX(1px);
       }
       .reel-gradient {
         position: absolute;
@@ -1296,6 +1304,8 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
   /** Fractional scroll index for Instagram-style scale breath between snaps. */
   private scrollProgress = 0;
   private scrollPaintRaf = 0;
+  /** Last index that received a full warm+paint (throttle predictive scroll warm). */
+  private lastWarmIndex = -1;
   /** Dock scrub progress 0–100 (iOS SparksTimelineBar). */
   sparkProgressPct = 0;
   reelMuted = false;
@@ -1329,12 +1339,16 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
   readonly showsOpenPostAction = false;
 
   /**
-   * Warm band: mount tip + next 2 for buffer. Only active has playbackActive —
-   * neighbors must not claim the global play slot (was pausing tip mid-play).
+   * iOS Sparks path-local warm (MediaBudget / BunnyFilm): mount tip+ahead so the
+   * next swipe already has a paused first frame — not a cold black remount.
+   * deepPrerollSparks ≈ playerAheadSparks (preload before enter-frame).
+   * Only active has playbackActive — neighbors must not claim the play slot.
    */
-  private static readonly WARM_AHEAD = 2;
-  private static readonly DEEP_AHEAD = 1;
+  private static readonly WARM_AHEAD = 3;
+  private static readonly DEEP_AHEAD = 3;
   private static readonly WARM_BEHIND = 1;
+  /** Range-prefetch beyond the mounted AV band (HTTP cache before mount). */
+  private static readonly RANGE_AHEAD = 5;
   /** iOS SparksQueueBudget.minQueueAhead — never leave a single-snap deck. */
   private static readonly MIN_QUEUE_AHEAD = 12;
 
@@ -1400,6 +1414,8 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     this.loadFeedbackState();
     this.muteListener = (event: Event) => {
       this.reelMuted = !!(event as CustomEvent<boolean>).detail;
+      // Apply to every mounted Sparks <video> — mute one = mute the whole deck.
+      this.applyMuteToAllReelVideos(this.reelMuted);
       this.paint();
     };
     window.addEventListener('video-player-mute', this.muteListener);
@@ -1482,6 +1498,14 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     const progress = el.scrollTop / h;
     this.scrollProgress = progress;
     const idx = Math.max(0, Math.min(this.videoPosts.length - 1, Math.round(progress)));
+    // Predictive Range-warm toward swipe destination (no paint thrash mid-fling).
+    const dest = Math.max(
+      0,
+      Math.min(this.videoPosts.length - 1, Math.ceil(progress + 0.15))
+    );
+    if (dest !== this.activeIndex && dest !== this.lastWarmIndex) {
+      this.warmPlaybackWindow(dest, { paint: false });
+    }
     // Scale breath via direct DOM — never full detectChanges on every scroll frame.
     if (!this.scrollPaintRaf) {
       this.scrollPaintRaf = requestAnimationFrame(() => {
@@ -1511,6 +1535,7 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
       // Kick the newly active reel — warm neighbors must not leave it paused.
       requestAnimationFrame(() => this.resumeActiveReelVideo());
       window.setTimeout(() => this.resumeActiveReelVideo(), 120);
+      window.setTimeout(() => this.resumeActiveReelVideo(), 350);
     }
     // Endless Sparks — pull next pages well before the tail (Instagram-class).
     // Also top-up from memory immediately when ahead is thin (single-snap stuck).
@@ -1561,13 +1586,16 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     }
   }
 
-  /** Mount AV only for behind + warm ahead (iOS maxSlots band). */
+  /** Mount AV for behind + warm ahead (iOS Sparks maxSlots / tip+neighbors). */
   shouldMountPlayer(index: number): boolean {
     const i = this.activeIndex;
     return index >= i - ReelsPageComponent.WARM_BEHIND && index <= i + ReelsPageComponent.WARM_AHEAD;
   }
 
-  /** Deep next 2 get full preload; outer warm band stays metadata-light. */
+  /**
+   * iOS deepPrerollSparks = playerAhead — full `auto` preload on the mounted
+   * ahead band so neighbors decode frame 0 before the swipe lands.
+   */
   preloadFor(index: number): 'auto' | 'metadata' | 'none' {
     const delta = index - this.activeIndex;
     if (delta >= 0 && delta <= ReelsPageComponent.DEEP_AHEAD) return 'auto';
@@ -1583,7 +1611,21 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     } catch {
       // ignore
     }
+    this.applyMuteToAllReelVideos(next);
     window.dispatchEvent(new CustomEvent('video-player-mute', { detail: next }));
+  }
+
+  /** One mute flag for every Sparks tip + warm neighbor. */
+  private applyMuteToAllReelVideos(muted: boolean): void {
+    const root = this.feedRef?.nativeElement;
+    if (!root) return;
+    root.querySelectorAll('video').forEach((node) => {
+      try {
+        (node as HTMLVideoElement).muted = muted;
+      } catch {
+        // ignore
+      }
+    });
   }
 
   /** Expired R2 / 403 — invalidate cache and re-resolve /v1/playback. */
@@ -1595,22 +1637,40 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
     });
   }
 
-  private warmPlaybackWindow(index: number): void {
+  private warmPlaybackWindow(
+    index: number,
+    opts: { paint?: boolean } = {}
+  ): void {
+    const shouldPaint = opts.paint !== false;
     const lo = Math.max(0, index - ReelsPageComponent.WARM_BEHIND);
-    const hi = Math.min(this.videoPosts.length, index + ReelsPageComponent.WARM_AHEAD + 1);
-    const band: CountryPost[] = [];
-    for (let i = lo; i < hi; i++) {
+    const mountHi = Math.min(
+      this.videoPosts.length,
+      index + ReelsPageComponent.WARM_AHEAD + 1
+    );
+    const rangeHi = Math.min(
+      this.videoPosts.length,
+      index + ReelsPageComponent.RANGE_AHEAD + 1
+    );
+    const rangeBand: CountryPost[] = [];
+    for (let i = lo; i < rangeHi; i++) {
       const post = this.videoPosts[i];
       if (!post) continue;
-      band.push(post);
+      rangeBand.push(post);
       // Sync Bunny slug stamp — never await /v1/playback on the swipe hot path.
       void this.ensurePlayable(post);
     }
-    // Instagram-class: Range-warm tip+ahead on media.matterya.com by pack slug.
-    this.playback.warmSlugs(band, 512 * 1024);
-    warmBunnyWindow(band, { bytes: 384 * 1024 });
-    // Frame0 Bunny paths 404 until synced — skip poster API storms (void until first frame).
-    this.paint();
+    // Tip + next: larger Range so first swipe already has moov + early media.
+    const tip = this.videoPosts[index];
+    if (tip) {
+      this.playback.warmSlugs([tip], 768 * 1024);
+      warmBunnyWindow([tip], { bytes: 768 * 1024 });
+    }
+    const ahead = rangeBand.filter((p) => p.id !== tip?.id);
+    this.playback.warmSlugs(ahead, 512 * 1024);
+    warmBunnyWindow(ahead, { bytes: 512 * 1024 });
+    this.lastWarmIndex = index;
+    // Remount band so newly entered ahead slots get <video preload=auto>.
+    if (shouldPaint) this.paint();
   }
 
   /** Seconds to seek on first mount for feed→Sparks handoff (stable; no CD mutation). */
@@ -2457,7 +2517,8 @@ export class ReelsPageComponent implements OnInit, OnDestroy {
         const src = this.playback.resolvedSrc(p) || bunnyPlayUrl(p.media_url) || this.rawVideoUrl(p);
         if (src) this.resolvedSrc.set(p.id, src);
       }
-      this.playback.warmSlugs(pool.slice(0, 6), 512 * 1024);
+      this.playback.warmSlugs(pool.slice(0, 8), 768 * 1024);
+      warmBunnyWindow(pool.slice(0, 8), { bytes: 768 * 1024 });
 
       this.posts = pool;
       const playableAll = pool.filter(
