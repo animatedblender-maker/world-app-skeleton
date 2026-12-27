@@ -18,19 +18,17 @@ import { Router } from '@angular/router';
 
 import type { CountryPost } from '../core/models/post.model';
 import { AuthService } from '../core/services/auth.service';
-import { Frame0PosterService } from '../core/services/frame0-poster.service';
 import { PostDetailWarmService } from '../core/services/post-detail-warm.service';
 import { PostsService } from '../core/services/posts.service';
 import {
+  feedPhotoUrl,
+  feedPlayUrl,
+  hasUsableFeedMedia,
+} from '../core/utils/feed-media.util';
+import {
   postLooksLikeVideo,
   resolveAvatarUrl,
-  resolveMediaUrl,
 } from '../core/utils/media-url.util';
-import {
-  bunnyPlayUrl,
-  extractMediaObjectKey,
-  looksLikeBunnyCDNUrl,
-} from '../core/utils/bunny-media.util';
 import {
   displayText,
   formatInlineBold,
@@ -140,8 +138,7 @@ import { VideoPlayerComponent } from './video-player.component';
             <span class="hubs-label">Hubs</span>
           </button>
 
-          <!-- iOS playGate: only the Feed focus winner mounts AV and autoplays with sound.
-               Far cards stay poster + play; browser may mute until gesture, then unmute UI. -->
+          <!-- Focus winner mounts AV. Non-focus: real thumb or void matte — never invented posters. -->
           <app-video-player
             *ngIf="playGate && mediaSrc; else posterFloor"
             class="feed-media-player"
@@ -191,6 +188,7 @@ import { VideoPlayerComponent } from './video-player.component';
             loading="lazy"
             decoding="async"
             (load)="onPhotoLoad($event)"
+            (error)="onPhotoImgError($event)"
             (click)="openPhotoLightbox(); $event.stopPropagation()"
           />
         </ng-template>
@@ -869,7 +867,7 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
   @Input() edgeToEdge = true;
   /**
    * iOS playGate — mount AV only for the single feed focus winner.
-   * When false, render Frame0/poster floor + play affordance.
+   * When false, render real thumb or void matte + play affordance (never invented posters).
    * Feed binds this; profile/detail pages leave the default true.
    */
   @Input() playGate = true;
@@ -880,6 +878,8 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
   @Output() openSpark = new EventEmitter<CountryPost>();
   /** iOS noteClipWatched — meaningful watch (≥0.5s) for FILO queue. */
   @Output() clipViewed = new EventEmitter<CountryPost>();
+  /** Parent should drop this post — media URL failed to load (no fallback art). */
+  @Output() mediaFailed = new EventEmitter<CountryPost>();
 
   @ViewChild('photoLightbox') photoLightboxRef?: ElementRef<HTMLElement>;
 
@@ -900,8 +900,8 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
    * Null until image loads (CSS fallback uses 4:5 max).
    */
   photoFrameH: number | null = null;
-  /** Resolved Frame0 URL when thumb_url is missing (R2 Sparks). */
-  private frame0Poster: string | null = null;
+  /** Cleared when a poster/photo <img> errors — never invent a stand-in. */
+  private posterCleared = false;
 
   /** FacebookMediaLayout.maxFeedMediaHeight */
   private readonly maxFeedMediaHeight = 520;
@@ -911,7 +911,6 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
     private posts: PostsService,
     private catalog: HubsCatalogService,
     private hubsPlayback: HubsPlaybackService,
-    private frame0: Frame0PosterService,
     private cdr: ChangeDetectorRef,
     private router: Router,
     private sanitizer: DomSanitizer,
@@ -946,18 +945,7 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
       this.commentsExpanded = false;
       this.captionExpanded = false;
       this.overflowOpen = false;
-      this.frame0Poster = this.frame0.url(this.post.id);
-      // Bunny Frame0 paths 404 until synced — skip /v1/poster storms on R2 packs.
-      // Prefer YouTube hqdefault from ShortForm/LongForm pack path; else Theme void
-      // until focus playGate paints the first film frame.
-      if (
-        this.isVideo &&
-        !this.posterFromThumb() &&
-        !this.hasMatteryaPackKey() &&
-        !this.isDeadBunnyFrame0(this.frame0Poster)
-      ) {
-        void this.resolveFrame0();
-      }
+      this.posterCleared = false;
     }
   }
 
@@ -1115,7 +1103,7 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   get hasMedia(): boolean {
-    return !!(this.post.media_url || this.post.thumb_url) && this.post.media_type !== 'none';
+    return hasUsableFeedMedia(this.post);
   }
 
   get isVideo(): boolean {
@@ -1164,96 +1152,17 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
     return this.post.id;
   }
 
+  /** Honest play URL (video) or photo URL — never YouTube/Frame0/logo stand-ins. */
   get mediaSrc(): string {
-    // Instant Bunny pack slug — Instagram-speed film, no /v1/playback wait.
-    const bunny = bunnyPlayUrl(this.post?.media_url || '');
-    if (bunny) return bunny;
-    // Video cards must never fall back to thumb webp — that mounts an <video src=image>
-    // and the feed looks like a photo grid.
-    const fromMedia = resolveMediaUrl(this.post.media_url || '');
-    if (fromMedia) {
-      // If media_url resolved to a still but the payload is video, prefer empty
-      // so posterFloor shows until freshen lands a playable URL.
-      if (
-        this.isVideo &&
-        /\.(jpe?g|png|gif|webp|avif|heic|bmp)(\?|#|$)/i.test(fromMedia) &&
-        !/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(fromMedia)
-      ) {
-        return '';
-      }
-      return fromMedia;
-    }
-    if (this.isVideo) return '';
-    return resolveMediaUrl(this.post.thumb_url || '');
+    if (this.isVideo) return feedPlayUrl(this.post);
+    return feedPhotoUrl(this.post);
   }
 
-  /** Poster only — never a video URL (avoids <img src=mp4> storms). */
+  /** Real same-post thumb only. Prefer void matte over invented art. */
   get poster(): string | null {
-    const fromThumb = this.posterFromThumb();
-    if (fromThumb) return fromThumb;
-    const cached = this.frame0Poster || this.frame0.url(this.post?.id || '');
-    if (cached && !this.isDeadBunnyFrame0(cached)) return cached;
-    return null;
-  }
-
-  private posterFromThumb(): string | null {
-    // YouTube-sourced packs (ShortForm + LongForm) → public hqdefault.
-    // Private R2 thumb_url is 403 and Bunny frame0_* is often 404 — without this
-    // most Feed cards stay black (#0c0a09 posterFloor) forever.
-    const yt = this.youtubePackPoster();
-    if (yt) return yt;
-    const raw = String(this.post?.thumb_url || '').trim();
-    if (!raw) return null;
-    // Private R2 account host returns 403 — browsers paint a broken-image glyph
-    // as <video poster> (top-left over the film) until the first decoded frame.
-    if (/r2\.cloudflarestorage\.com/i.test(raw)) return null;
-    if (looksLikeBunnyCDNUrl(raw) && /frame0_/i.test(raw)) return null;
-    const url = resolveMediaUrl(raw) || raw;
-    if (!url) return null;
-    // Reject JSON payloads / obvious video URLs used as thumbs.
-    if (url.startsWith('{') || url.startsWith('[')) return null;
-    if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(url)) return null;
-    if (/r2\.cloudflarestorage\.com/i.test(url)) return null;
-    if (this.isDeadBunnyFrame0(url)) return null;
-    return url;
-  }
-
-  private hasMatteryaPackKey(): boolean {
-    return !!extractMediaObjectKey(this.post?.media_url || '');
-  }
-
-  private isDeadBunnyFrame0(url: string | null | undefined): boolean {
-    const u = String(url || '');
-    return looksLikeBunnyCDNUrl(u) && /frame0_/i.test(u);
-  }
-
-  /** iOS-style YouTube list poster from pack path (ShortForm + LongForm). */
-  private youtubePackPoster(): string | null {
-    const blob =
-      typeof this.post?.media_url === 'object' && this.post?.media_url
-        ? JSON.stringify(this.post.media_url)
-        : String(this.post?.media_url || this.post?.thumb_url || '');
-    if (!blob) return null;
-    const m =
-      blob.match(/(?:ShortForm|LongForm)\/[^/"'\s]+\/([a-zA-Z0-9_-]{11})\//i) ||
-      blob.match(/\/([a-zA-Z0-9_-]{11})\/video\.mp4/i);
-    const id = m?.[1];
-    // TikTok-style numeric ids are not YouTube — skip those.
-    if (!id || /^\d{10,}$/.test(id)) return null;
-    return `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
-  }
-
-  private async resolveFrame0(): Promise<void> {
-    const id = this.post?.id;
-    if (!id) return;
-    const url = await this.frame0.resolve(id).catch(() => null);
-    if (!url || this.post?.id !== id) return;
-    this.frame0Poster = url;
-    try {
-      this.cdr.detectChanges();
-    } catch {
-      // destroyed
-    }
+    if (this.posterCleared) return null;
+    const url = feedPhotoUrl(this.post);
+    return url || null;
   }
 
   openAuthor(): void {
@@ -1300,30 +1209,31 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
     });
   }
 
-  /** Prefer app icon; fall back to site logo if the imageset asset 404s. */
+  /** Hide broken brand chip icon — never cascade to logo stand-ins. */
   onHubsIconError(ev: Event): void {
     const img = ev.target as HTMLImageElement | null;
     if (!img) return;
-    const fallbacks = ['assets/logo.png', '/logo.png', '/matterya-app-icon.png'];
-    const cur = img.getAttribute('src') || '';
-    const next = fallbacks.find((u) => u !== cur && !img.dataset['tried']?.includes(u));
-    if (!next) {
-      // Hide rather than leave a broken-image glyph over the film.
-      img.style.display = 'none';
-      return;
-    }
-    img.dataset['tried'] = `${img.dataset['tried'] || ''}|${cur}`;
-    img.src = next;
+    img.removeAttribute('src');
+    img.style.display = 'none';
   }
 
-  /** Drop broken poster thumbs (private R2 / expired) so the glyph never sits on film. */
+  /** Drop broken poster — void matte only; never invent Frame0/hqdefault. */
   onPosterImgError(ev: Event): void {
     const img = ev.target as HTMLImageElement | null;
     if (!img) return;
     img.removeAttribute('src');
     img.style.display = 'none';
-    this.frame0Poster = null;
-    void this.resolveFrame0();
+    this.posterCleared = true;
+  }
+
+  /** Photo failed to load — parent drops the post (no fallback image). */
+  onPhotoImgError(ev: Event): void {
+    const img = ev.target as HTMLImageElement | null;
+    if (img) {
+      img.removeAttribute('src');
+      img.style.display = 'none';
+    }
+    if (this.post) this.mediaFailed.emit(this.post);
   }
 
   onClipViewed(): void {

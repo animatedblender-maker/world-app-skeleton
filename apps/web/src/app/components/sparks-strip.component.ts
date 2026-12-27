@@ -1,6 +1,5 @@
 import { CommonModule } from '@angular/common';
 import {
-  ChangeDetectorRef,
   Component,
   ElementRef,
   EventEmitter,
@@ -13,14 +12,12 @@ import {
 
 import { MatteryaCopy } from '../core/copy/matterya-copy';
 import type { CountryPost } from '../core/models/post.model';
-import { Frame0PosterService } from '../core/services/frame0-poster.service';
-import { resolveMediaUrl } from '../core/utils/media-url.util';
-import {
-  extractMediaObjectKey,
-  looksLikeBunnyCDNUrl,
-} from '../core/utils/bunny-media.util';
+import { feedPhotoUrl } from '../core/utils/feed-media.util';
 
-/** Ports iOS SparksHorizontalStrip — same chrome on Feed and Hubs. */
+/**
+ * Ports iOS SparksHorizontalStrip — same chrome on Feed and Hubs.
+ * Thumbs are honest Matterya/CDN URLs only — never YouTube hqdefault or Frame0.
+ */
 @Component({
   selector: 'app-sparks-strip',
   standalone: true,
@@ -118,70 +115,73 @@ import {
         line-height: 1.2;
       }
       .sub {
-        font-size: var(--m-text-xs, 11px);
-        color: var(--m-ink-muted, #948b82);
         margin-top: 2px;
+        font-size: var(--m-text-sm, 13px);
+        color: var(--m-ink-muted, #6b6560);
+        line-height: 1.3;
       }
       .brand {
         border: 0;
         background: transparent;
-        font-family: 'Iowan Old Style', Palatino, Georgia, serif;
-        font-size: var(--m-text-sm, 13px);
-        color: var(--m-ink, #2c2825);
+        color: var(--m-ink-muted, #6b6560);
+        font-size: 12px;
+        font-weight: 500;
         cursor: pointer;
+        padding: 4px 0;
         white-space: nowrap;
-        padding: 0;
-        min-height: var(--m-control-h, 44px);
       }
       .brand b {
-        font-family: system-ui, -apple-system, sans-serif;
+        color: var(--m-ink, #2c2825);
         font-weight: 700;
       }
       .scroll-btns {
         display: none;
-        gap: 6px;
+        gap: 4px;
+      }
+      @media (min-width: 900px) {
+        .scroll-btns {
+          display: flex;
+        }
       }
       .scroll-btn {
-        width: 36px;
-        height: 36px;
+        width: 32px;
+        height: 32px;
         border-radius: 999px;
-        border: 1px solid var(--m-border, #ddd8d1);
+        border: 1px solid var(--m-border, rgba(44, 40, 37, 0.12));
         background: var(--m-surface, #fefdfb);
         color: var(--m-ink, #2c2825);
-        display: grid;
-        place-items: center;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
         cursor: pointer;
         padding: 0;
-        box-shadow: 0 4px 12px rgba(44, 40, 37, 0.08);
-      }
-      .scroll-btn:hover {
-        background: var(--m-canvas-muted, #f2f0ec);
       }
       .rail-wrap {
         position: relative;
       }
       .rail {
         display: flex;
-        gap: 10px;
+        gap: 12px;
         overflow-x: auto;
-        padding: 0 var(--m-feed-text-inset, 16px);
-        scrollbar-width: none;
+        padding: 0 var(--m-feed-text-inset, 16px) 4px;
+        scroll-snap-type: x mandatory;
         -webkit-overflow-scrolling: touch;
-        scroll-behavior: smooth;
+        scrollbar-width: none;
       }
       .rail::-webkit-scrollbar {
         display: none;
       }
       .tile {
-        flex: 0 0 108px;
-        width: 108px;
-        aspect-ratio: 9 / 16;
+        flex: 0 0 auto;
+        width: 132px;
+        height: 196px;
         border: 0;
+        border-radius: 14px;
         padding: 0;
-        border-radius: var(--m-card-radius, 12px);
         overflow: hidden;
-        background: #171412;
         position: relative;
+        background: #1a1714;
+        scroll-snap-align: start;
         cursor: pointer;
       }
       .tile img {
@@ -193,60 +193,37 @@ import {
       .tile-fallback {
         position: absolute;
         inset: 0;
-        display: grid;
-        place-items: center;
-        background: linear-gradient(160deg, #2c2825 0%, #171412 100%);
-        color: rgba(255, 255, 255, 0.72);
-        font-size: 28px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 42px;
         font-weight: 700;
-        letter-spacing: 0.02em;
+        color: rgba(254, 253, 251, 0.35);
+        background: linear-gradient(160deg, #2c2825 0%, #1a1714 100%);
       }
       .tile-play {
         position: absolute;
-        left: 8px;
-        bottom: 8px;
-        width: 28px;
-        height: 28px;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        width: 36px;
+        height: 36px;
         border-radius: 999px;
-        background: rgba(12, 10, 9, 0.55);
+        background: rgba(0, 0, 0, 0.45);
         color: #fff;
-        display: grid;
-        place-items: center;
+        display: flex;
+        align-items: center;
+        justify-content: center;
         pointer-events: none;
       }
-      .tile-play svg {
-        margin-left: 2px;
-      }
-      @media (min-width: 900px) {
-        .sparks-strip {
-          padding: 4px 0 8px;
-        }
-        .head,
-        .rail {
-          padding-left: 0;
-          padding-right: 0;
-        }
-        .title {
-          font-size: var(--m-text-lg, 20px);
-        }
-        .sub {
-          font-size: var(--m-text-sm, 13px);
-        }
-        .scroll-btns {
-          display: flex;
-        }
-        .rail {
-          gap: 12px;
-        }
+      @media (min-width: 720px) {
         .tile {
-          flex: 0 0 156px;
-          width: 156px;
-          border-radius: var(--m-card-radius, 12px);
+          width: 148px;
+          height: 220px;
         }
       }
-      @media (min-width: 1280px) {
+      @media (min-width: 1100px) {
         .tile {
-          flex: 0 0 168px;
           width: 168px;
         }
       }
@@ -262,14 +239,8 @@ export class SparksStripComponent implements OnChanges {
   @Output() brandTap = new EventEmitter<void>();
   @ViewChild('rail') rail?: ElementRef<HTMLElement>;
 
-  /** Broken API thumb_urls we already skipped / are resolving via Frame0. */
+  /** Broken API thumb_urls we already skipped — never invent Frame0/hqdefault. */
   private brokenThumbs = new Set<string>();
-  private resolving = new Set<string>();
-
-  constructor(
-    private frame0: Frame0PosterService,
-    private cdr: ChangeDetectorRef
-  ) {}
 
   tileInitial(p: CountryPost): string {
     const name =
@@ -282,22 +253,10 @@ export class SparksStripComponent implements OnChanges {
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['posts'] && this.posts?.length) {
-      // Drop stale broken marks for ids no longer in the rail.
       const live = new Set(this.posts.map((p) => p.id));
       for (const id of [...this.brokenThumbs]) {
         if (!live.has(id)) this.brokenThumbs.delete(id);
       }
-      // Skip pack-key Sparks — Bunny frame0 404 until synced (no /v1/poster storm).
-      const needPoster = this.posts
-        .filter((p) => p?.id && !extractMediaObjectKey(p.media_url))
-        .map((p) => p.id);
-      void this.frame0.prefetch(needPoster).then(() => {
-        try {
-          this.cdr.detectChanges();
-        } catch {
-          // destroyed
-        }
-      });
     }
   }
 
@@ -313,62 +272,12 @@ export class SparksStripComponent implements OnChanges {
     el.scrollBy({ left: direction * step * 2, behavior: 'smooth' });
   }
 
-  /**
-   * Strip tile thumbs: YouTube hqdefault from pack path first (private R2 403 /
-   * Bunny frame0 404). Then live signed R2. Rail stays image-light.
-   */
+  /** Real thumb only — letter tile when missing. Never YouTube/Frame0. */
   thumb(p: CountryPost): string | null {
     const id = p?.id;
-    if (!id) return null;
-
-    const yt = this.youtubePackPoster(p);
-    if (yt) return yt;
-
-    const fresh = this.frame0.url(id);
-    if (fresh && !this.isDeadBunnyFrame0(fresh) && !isExpiredSignedUrl(fresh)) return fresh;
-
-    if (this.brokenThumbs.has(id)) return null;
-
-    const raw = String(p.thumb_url || '').trim();
-    if (raw && !raw.startsWith('{') && !raw.startsWith('[')) {
-      if (this.isDeadBunnyFrame0(raw) || isExpiredSignedUrl(raw)) {
-        this.brokenThumbs.add(id);
-        return null;
-      }
-      // Unsigned bare R2 account host 403s — only accept signed query URLs.
-      if (/r2\.cloudflarestorage\.com/i.test(raw) && !/X-Amz-|Signature=/i.test(raw)) {
-        this.brokenThumbs.add(id);
-        return null;
-      }
-      const url = resolveMediaUrl(raw) || raw;
-      if (
-        url &&
-        !/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(url) &&
-        !this.isDeadBunnyFrame0(url) &&
-        !isExpiredSignedUrl(url)
-      ) {
-        return url;
-      }
-      this.brokenThumbs.add(id);
-      return null;
-    }
-
-    void this.ensureFrame0(id);
-    return null;
-  }
-
-  private youtubePackPoster(p: CountryPost): string | null {
-    const blob =
-      typeof p?.media_url === 'object' && p?.media_url
-        ? JSON.stringify(p.media_url)
-        : String(p?.media_url || p?.thumb_url || '');
-    if (!blob) return null;
-    const m =
-      blob.match(/(?:ShortForm|LongForm)\/[^/"'\s]+\/([a-zA-Z0-9_-]{11})\//i) ||
-      blob.match(/\/([a-zA-Z0-9_-]{11})\/video\.mp4/i);
-    const ytId = m?.[1];
-    if (!ytId || /^\d{10,}$/.test(ytId)) return null;
-    return `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+    if (!id || this.brokenThumbs.has(id)) return null;
+    const url = feedPhotoUrl(p);
+    return url || null;
   }
 
   onThumbError(p: CountryPost, ev: Event): void {
@@ -380,81 +289,5 @@ export class SparksStripComponent implements OnChanges {
       img.removeAttribute('src');
       img.style.display = 'none';
     }
-    // Do not storm /v1/poster for pack-key Sparks (Bunny frame0 404).
-    if (extractMediaObjectKey(p.media_url)) return;
-    void this.ensureFrame0(id).then((url) => {
-      if (!url || !img || this.isDeadBunnyFrame0(url)) return;
-      img.style.display = '';
-      img.src = url;
-      try {
-        this.cdr.detectChanges();
-      } catch {
-        // destroyed
-      }
-    });
-  }
-
-  private isDeadBunnyFrame0(url: string): boolean {
-    const u = String(url || '');
-    return looksLikeBunnyCDNUrl(u) && /frame0_/i.test(u);
-  }
-
-  private async ensureFrame0(postId: string): Promise<string | null> {
-    if (this.resolving.has(postId)) return this.frame0.url(postId);
-    const cached = this.frame0.url(postId);
-    if (cached && !this.isDeadBunnyFrame0(cached)) return cached;
-    this.resolving.add(postId);
-    try {
-      const url = await this.frame0.resolve(postId);
-      if (url && this.isDeadBunnyFrame0(url)) return null;
-      try {
-        this.cdr.detectChanges();
-      } catch {
-        // destroyed
-      }
-      return url;
-    } finally {
-      this.resolving.delete(postId);
-    }
-  }
-}
-
-/** True when an AWS/R2 signed URL is past X-Amz-Expires (or unparsable → treat as stale). */
-function isExpiredSignedUrl(url: string): boolean {
-  const u = String(url || '');
-  if (!/X-Amz-Algorithm=/i.test(u) && !/Signature=/i.test(u)) return false;
-  try {
-    const parsed = new URL(u);
-    const dateRaw =
-      parsed.searchParams.get('X-Amz-Date') || parsed.searchParams.get('x-amz-date') || '';
-    const expiresRaw =
-      parsed.searchParams.get('X-Amz-Expires') || parsed.searchParams.get('Expires') || '';
-    if (!dateRaw) {
-      // Signed R2 without date — API thumbs are almost always stale; skip.
-      return /r2\.cloudflarestorage\.com/i.test(u);
-    }
-    // X-Amz-Date is YYYYMMDDTHHMMSSZ
-    const m = dateRaw.match(
-      /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/i
-    );
-    if (!m) return /r2\.cloudflarestorage\.com/i.test(u);
-    const signedAt = Date.UTC(
-      Number(m[1]),
-      Number(m[2]) - 1,
-      Number(m[3]),
-      Number(m[4]),
-      Number(m[5]),
-      Number(m[6])
-    );
-    const ttlSec = Math.max(0, Number(expiresRaw) || 0);
-    // 60s skew — if past expiry, skip.
-    if (ttlSec > 0 && Date.now() > signedAt + ttlSec * 1000 - 60_000) return true;
-    // Signed R2 older than 12h without usable expires → skip (common dead thumbs).
-    if (!ttlSec && /r2\.cloudflarestorage\.com/i.test(u) && Date.now() - signedAt > 12 * 3600_000) {
-      return true;
-    }
-    return false;
-  } catch {
-    return /r2\.cloudflarestorage\.com/i.test(u);
   }
 }

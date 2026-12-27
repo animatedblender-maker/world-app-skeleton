@@ -22,7 +22,6 @@ import { MatteryaCopy } from '../core/copy/matterya-copy';
 import { AuthService } from '../core/services/auth.service';
 import { NotificationsUiService } from '../core/services/notifications-ui.service';
 import { LocationService } from '../core/services/location.service';
-import { Frame0PosterService } from '../core/services/frame0-poster.service';
 import { MediaService } from '../core/services/media.service';
 import { MediaSessionService } from '../core/services/media-session.service';
 import { PostsService } from '../core/services/posts.service';
@@ -47,6 +46,12 @@ import {
   homeFeedContentKey,
   sparkDiscoveryKeys,
 } from '../core/utils/home-feed-content-key';
+import {
+  feedImageUrl,
+  feedPhotoUrl,
+  hasUsableFeedMedia,
+  keepUsableFeedMedia,
+} from '../core/utils/feed-media.util';
 import {
   postLooksLikeVideo,
   resolveAvatarUrl,
@@ -279,6 +284,7 @@ import {
               (requestPlay)="onRequestPlay($event)"
               (openSpark)="openSpark($event)"
               (clipViewed)="onClipViewed($event)"
+              (mediaFailed)="onMediaFailed($event)"
             ></app-matterya-post-card>
           </div>
 
@@ -869,7 +875,7 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
   private homeSparksSurfaceCursor: string | null = null;
   /** Sparks strip pager — must not share cursor with Home top-up (strip ≠ cards). */
   private homeSparksRailCursor: string | null = null;
-  /** True while Home is paging /v1/feed (or sparks fallback with a usable cursor). */
+  /** True while Home is paging /v1/feed with a usable cursor. */
   private usingThinFeed = false;
   private endlessObserver: IntersectionObserver | null = null;
   private loadMoreWalks = 0;
@@ -881,10 +887,10 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
   /** Min short videos (Sparks/TikTok family) we want on Home. */
   private static readonly MIN_HOME_SHORTFORM = 16;
   /**
-   * Prefer-unwatched video floor — iOS liveOnlyPosts ~20 spirit.
-   * Below this, keep viewed videos at the tail instead of a photo wall.
+   * Prefer-unwatched video floor — keep viewed at the tail when cold set is thin.
+   * Only runs on already-scrubbed usable media (never keeps broken thumbs for floor).
    */
-  private static readonly HOME_VIDEO_FLOOR = 20;
+  private static readonly HOME_VIDEO_FLOOR = 8;
   /**
    * When thin `/v1/feed` already has this many videos, skip Sparks/Hubs
    * injection into the Home spine (keep For You distinct from Sparks).
@@ -957,7 +963,6 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
     private postsService: PostsService,
     private surface: SurfacePageService,
     private playback: R2PlaybackService,
-    private frame0: Frame0PosterService,
     private mediaSession: MediaSessionService,
     private hubsPlayback: HubsPlaybackService,
     private catalog: HubsCatalogService,
@@ -1894,15 +1899,31 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
     }
   }
 
+  /** Drop Moments/NSFW and posts without real playable/loadable media. */
+  private scrubFeedPosts(posts: CountryPost[]): CountryPost[] {
+    return keepUsableFeedMedia(
+      (posts || []).filter(
+        (p) => !!p?.id && !this.postsService.isMoment(p) && !isAdultPost(p)
+      )
+    );
+  }
+
+  /** Runtime drop when a card's media 404s / fails to load. */
+  onMediaFailed(post: CountryPost): void {
+    if (!post?.id) return;
+    const next = this.posts.filter((p) => p.id !== post.id);
+    if (next.length === this.posts.length) return;
+    this.posts = next;
+    this.persistHomeCache();
+    this.paint();
+  }
+
   /** Instant Home paint from ContentCache — no skeleton when cache is warm. */
   private paintFromCache(): void {
     const blob = this.contentCache.feedBlob('homeFeed');
     if (!blob?.posts?.length) return;
-    // Same Moments/NSFW scrub as network path — never flash dirty cache head.
-    // Prefer unwatched but keep video floor (do not hard-drop viewed → photo wall).
-    let scrubbed = blob.posts.filter(
-      (p) => !!p?.id && !this.postsService.isMoment(p) && !isAdultPost(p)
-    );
+    // Scrub Moments/NSFW + unusable media — never flash dirty/broken cache head.
+    let scrubbed = this.scrubFeedPosts(blob.posts);
     scrubbed = this.preferUnwatchedKeepingVideoFloor(scrubbed);
     if (!scrubbed.length) return;
     const videoCount = scrubbed.filter((p) => this.isVideo(p)).length;
@@ -2041,24 +2062,8 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   posterForRail(post: CountryPost): string | null {
-    const fresh = this.frame0.url(post.id);
-    if (fresh && !/media\.matterya\.com.*frame0_/i.test(fresh)) return fresh;
-    const raw = String(post.thumb_url || '').trim();
-    if (!raw || raw.startsWith('{') || raw.startsWith('[')) {
-      void this.frame0.resolve(post.id).then(() => this.paint());
-      return null;
-    }
-    const url = resolveMediaUrl(raw) || raw;
-    if (!url || /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(url)) {
-      void this.frame0.resolve(post.id).then(() => this.paint());
-      return null;
-    }
-    // Live signed R2 thumbs are 206 — use them for the People/Sparks rails.
-    if (/r2\.cloudflarestorage\.com/i.test(url) && !/X-Amz-|Signature=/i.test(url)) {
-      void this.frame0.resolve(post.id).then(() => this.paint());
-      return null;
-    }
-    return url;
+    const url = feedImageUrl(post) || feedPhotoUrl(post);
+    return url || null;
   }
 
   private rebuildRailPeople(): void {
@@ -2205,10 +2210,8 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
           .catch(() => undefined);
       }
 
-      // iOS HomeFeedStore: Moments excluded; NSFW/adult never on Home.
-      let feed = (thin?.items || []).filter(
-        (p) => !this.postsService.isMoment(p) && !isAdultPost(p)
-      );
+      // Moments/NSFW out; drop posts without usable media (no invented thumbs).
+      let feed = this.scrubFeedPosts(thin?.items || []);
       if (thin) {
         this.usingThinFeed = true;
         this.feedCursor = thin.nextCursor ?? this.feedCursor;
@@ -2230,48 +2233,22 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
         if (more) {
           this.feedCursor = more.nextCursor;
           if (more.session) this.feedSession = more.session;
-          feed = (more.items || []).filter(
-            (p) => !this.postsService.isMoment(p) && !isAdultPost(p)
-          );
+          feed = this.scrubFeedPosts(more.items || []);
         }
       }
       // Prefer unwatched videos but NEVER strip the spine down to photos/empty.
+      // Floor only sees already-scrubbed usable media.
       feed = this.preferUnwatchedKeepingVideoFloor(feed);
       feed = breakAdjacentSameMedia(dedupeHomeFeedContent(feed));
 
-      // Only block first paint when thin is empty. Photo-heavy tips top up AFTER
-      // paint — awaiting Sparks/Hubs here was tripping the "taking too long" ceiling.
-      if (!feed.length && !this.returningFromSparks) {
-        const topped = await Promise.race([
-          earlyTopPromise.catch(() => [] as CountryPost[]),
-          new Promise<CountryPost[]>((resolve) =>
-            window.setTimeout(() => resolve([]), 2800)
-          ),
-        ]);
-        if (topped.length) {
-          feed = breakAdjacentSameMedia(dedupeHomeFeedContent(topped));
-          this.feedSurface = 'sparks_fallback';
-          this.usingThinFeed = true;
-          if (this.homeSparksSurfaceCursor) this.feedCursor = this.homeSparksSurfaceCursor;
-          feed = this.preferUnwatchedKeepingVideoFloor(feed);
-          feed = breakAdjacentSameMedia(dedupeHomeFeedContent(feed));
-        }
-      }
+      // Thin empty: do NOT replace Home spine with Sparks pool / sparks_fallback.
+      // After-paint mergeSparksHubsTopUp may still append usable videos under the pin.
 
       // Demote last session head on every spine path (soft + full) so opens rotate.
       feed = this.demoteRecentHead(feed);
-      // After demote, unviewed images can own the tip (they never enter viewed ledger).
-      // Weave restores video density + caps photos in the first 12 (iOS Home mix).
-      const headImages = feed
-        .slice(0, 12)
-        .filter((p) => this.isImage(p) && !this.isVideo(p)).length;
-      const headVideos = feed.slice(0, 12).filter((p) => this.isVideo(p)).length;
-      if (headImages >= 3 || headVideos < 6) {
-        feed = this.weaveHomeMix(feed);
-      }
+      feed = this.weaveHomeMix(feed);
 
       // Soft-merge ONLY when returning from Sparks / restoring scroll place.
-      // Full replace weaves when the tip went photo-heavy after demote.
       const restoringPlace =
         this.returningFromSparks || !!this.pendingRestoreFocusId;
       const doSoftMerge = restoringPlace && hadCachedPaint && !this.hardRefreshRequested;
@@ -2280,14 +2257,13 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
         const pin = Math.min(6, this.posts.length);
         const focus = this.focusPostId;
         const merged = this.contentCache.softMergePreservingHead(this.posts, feed, pin);
-        // Re-weave under a short pin so a photo-heavy cached head cannot stick.
-        this.posts = [
+        this.posts = this.scrubFeedPosts([
           ...merged.slice(0, pin),
           ...this.weaveHomeMix(merged.slice(pin)),
-        ];
+        ]);
         if (focus && this.posts.some((p) => p.id === focus)) this.focusPostId = focus;
       } else if (feed.length) {
-        this.posts = breakAdjacentSameMedia(dedupeHomeFeedContent(feed));
+        this.posts = this.scrubFeedPosts(feed);
         this.focusPostId = null;
         this.ratios.clear();
         this.stickyRatios.clear();
@@ -2348,9 +2324,11 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
    */
   private mergeTopUpUnderWatchPin(extra: CountryPost[]): void {
     if (!extra.length) return;
+    const scrubbedExtra = this.scrubFeedPosts(extra);
+    if (!scrubbedExtra.length) return;
     if (!this.posts.length) {
       // Caller usually already demoted; demote again is idempotent for empty recent.
-      this.posts = this.weaveHomeMix(this.demoteRecentHead(extra));
+      this.posts = this.weaveHomeMix(this.demoteRecentHead(scrubbedExtra));
       this.persistHomeCache();
       this.paint();
       this.scheduleAutoplayUnlock();
@@ -2362,11 +2340,10 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
       this.posts.map((p) => homeFeedContentKey(p)).filter(Boolean)
     );
     const newcomers: CountryPost[] = [];
-    for (const p of extra) {
+    for (const p of scrubbedExtra) {
       if (!p?.id || seen.has(p.id)) continue;
       const key = homeFeedContentKey(p);
       if (key && seenKeys.has(key)) continue;
-      if (this.postsService.isMoment(p) || isAdultPost(p)) continue;
       seen.add(p.id);
       if (key) seenKeys.add(key);
       newcomers.push(p);
@@ -2385,7 +2362,7 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
       );
       const head = merged.slice(0, pin);
       const wovenTail = this.weaveHomeMix(merged.slice(pin));
-      this.posts = [...head, ...wovenTail];
+      this.posts = this.scrubFeedPosts([...head, ...wovenTail]);
     }
     this.persistHomeCache();
     this.paint();
@@ -2533,7 +2510,9 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
       extra.push(p);
     }
     if (!extra.length) return feed;
-    return breakAdjacentSameMedia(dedupeHomeFeedContent([...feed, ...extra]));
+    return this.scrubFeedPosts(
+      breakAdjacentSameMedia(dedupeHomeFeedContent([...feed, ...extra]))
+    );
   }
 
   /**
@@ -2634,10 +2613,9 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
     return this.refillHomeFromPools(false);
   }
 
-  /** Thumbs / Frame0 only — mirrors iOS warmHead(lite). */
+  /** Warm tip video bytes after paint — honest media only (no Frame0). */
   private async warmPostersAfterPaint(): Promise<void> {
     try {
-      // Warm Bunny film bytes for tip videos (Instagram-class); skip dead Frame0 API.
       const tipVideos = this.posts.filter((p) => this.isVideo(p)).slice(0, 8);
       this.playback.warmSlugs(tipVideos, 384 * 1024);
       this.paint();
@@ -2776,7 +2754,6 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
       this.rebuildRailPeople();
       this.persistHomeCache();
       this.paint();
-      void this.frame0.prefetch(merged.slice(0, 4).map((p) => p.id));
     } catch {
       // best-effort
     }
@@ -2881,96 +2858,9 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
     return arr;
   }
 
-  /** Variety weave — iOS weaveWrittenAmongMedia (5 families); cap photos in first 12. */
+  /** Dedupe + break adjacent same-media only — no photo↔video rotation theater. */
   private weaveHomeMix(posts: CountryPost[]): CountryPost[] {
-    if (posts.length <= 1) return posts;
-    // One card per underlying clip before weave (iOS dedupeHomeFeedContent).
-    const unique = dedupeHomeFeedContent(posts);
-    const shortform: CountryPost[] = [];
-    const tiktok: CountryPost[] = [];
-    const hub: CountryPost[] = [];
-    const image: CountryPost[] = [];
-    const text: CountryPost[] = [];
-    for (const p of unique) {
-      switch (this.homeKind(p)) {
-        case 'shortform':
-          shortform.push(p);
-          break;
-        case 'tiktok':
-          tiktok.push(p);
-          break;
-        case 'hub':
-          hub.push(p);
-          break;
-        case 'image':
-          image.push(p);
-          break;
-        default:
-          text.push(p);
-      }
-    }
-    const hasNonImage =
-      shortform.length + tiktok.length + hub.length + text.length > 0;
-    const queues: Record<string, CountryPost[]> = {
-      shortform: shortform.slice(),
-      tiktok: tiktok.slice(),
-      hub: hub.slice(),
-      image: image.slice(),
-      text: text.slice(),
-    };
-    // iOS: [.shortform, .hub, .tiktok, .image, .shortform, .hub, .tiktok, .text]
-    const rotation = hasNonImage
-      ? (['shortform', 'hub', 'tiktok', 'image', 'shortform', 'hub', 'tiktok', 'text'] as const)
-      : (['image', 'text'] as const);
-    const out: CountryPost[] = [];
-    let rot = 0;
-    let imagesInHead = 0;
-    let guard = 0;
-    let prev = '';
-    let prevKey = '';
-    const take = (kind: string, avoidKey: string): CountryPost | null => {
-      const q = queues[kind];
-      if (!q?.length) return null;
-      if (!avoidKey) return q.shift() || null;
-      const idx = q.findIndex((p) => homeFeedContentKey(p) !== avoidKey);
-      if (idx < 0) return null;
-      return q.splice(idx, 1)[0] || null;
-    };
-    const canImage = (): boolean => {
-      if (out.length < 12 && hasNonImage && imagesInHead >= 2) return false;
-      if (prev === 'image' && hasNonImage) return false;
-      return true;
-    };
-    while (out.length < unique.length && guard < unique.length * 12) {
-      guard += 1;
-      const prefer = rotation[rot % rotation.length];
-      rot += 1;
-      let picked: CountryPost | null = null;
-      if (prefer !== prev && (prefer !== 'image' || canImage())) {
-        picked = take(prefer, prevKey);
-      }
-      if (!picked) {
-        for (const kind of ['shortform', 'hub', 'tiktok', 'text', 'image']) {
-          if (kind === prev) continue;
-          if (kind === 'image' && !canImage()) continue;
-          picked = take(kind, prevKey);
-          if (picked) break;
-        }
-      }
-      if (!picked) {
-        for (const kind of ['shortform', 'hub', 'tiktok', 'text', 'image']) {
-          picked = take(kind, '');
-          if (picked) break;
-        }
-      }
-      if (!picked) break;
-      const kind = this.homeKind(picked);
-      if (kind === 'image' && out.length < 12) imagesInHead += 1;
-      prev = kind;
-      prevKey = homeFeedContentKey(picked);
-      out.push(picked);
-    }
-    return out.length ? breakAdjacentSameMedia(out) : unique;
+    return breakAdjacentSameMedia(dedupeHomeFeedContent(posts || []));
   }
 
   private async loadSecondary(
@@ -3049,23 +2939,17 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
     try {
       // In-feed IDs only — never send the viewed ledger (tiny recycle pool).
       const excludeIds = compactExcludeIds(this.posts.map((p) => p.id));
-      const sparksFallback = this.feedSurface === 'sparks_fallback';
       const seen = new Set(this.posts.map((p) => p.id));
-      const appended: CountryPost[] = [];
+      let appended: CountryPost[] = [];
 
       if (this.feedCursor) {
+        // Always page Home via /v1/feed — never treat Sparks as the Home pager.
         const page = await this.withTimeout(
-          sparksFallback
-            ? this.surface.fetchSparks(36, this.feedCursor, null, {
-                excludeIds,
-                session: this.sparksRailSession || undefined,
-                idempotencyKey: newIdempotencyKey(),
-              })
-            : this.surface.fetchHomeFeed(36, this.feedCursor, {
-                session: this.feedSession,
-                excludeIds,
-                idempotencyKey: newIdempotencyKey(),
-              }),
+          this.surface.fetchHomeFeed(36, this.feedCursor, {
+            session: this.feedSession,
+            excludeIds,
+            idempotencyKey: newIdempotencyKey(),
+          }),
           12000,
           'thinFeedMore'
         ).catch(() => null);
@@ -3083,11 +2967,10 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
           this.posts.map((p) => homeFeedContentKey(p)).filter(Boolean)
         );
         const deferredViewed: CountryPost[] = [];
-        for (const post of page.items || []) {
+        for (const post of this.scrubFeedPosts(page.items || [])) {
           if (!post?.id || seen.has(post.id)) continue;
           const key = homeFeedContentKey(post);
           if (key && seenKeys.has(key)) continue;
-          if (this.postsService.isMoment(post) || isAdultPost(post)) continue;
           // Prefer unwatched, but do not drop viewed videos when the page would
           // otherwise append nothing — that killed endless scroll.
           if (this.viewedVideoIds.has(post.id) && this.isVideo(post)) {
@@ -3118,7 +3001,7 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
         }
       }
 
-      // iOS loadMore spark+hub mix — when thin is dry or short on Sparks, pull the big pool.
+      // Optional Sparks/Hubs top-up when thin is dry — append only; never Sparks-as-Home.
       const shortAhead = [...this.posts, ...appended].filter((p) => {
         const k = this.homeKind(p);
         return (k === 'shortform' || k === 'tiktok') && !this.viewedVideoIds.has(p.id);
@@ -3137,24 +3020,17 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
           }
         );
         const baseIds = new Set([...this.posts, ...appended].map((p) => p.id));
-        for (const post of poolExtra) {
+        for (const post of this.scrubFeedPosts(poolExtra)) {
           if (!post?.id || baseIds.has(post.id) || seen.has(post.id)) continue;
           seen.add(post.id);
           appended.push(post);
         }
-        // Keep endless scroll alive via Sparks pager when thin cursor ends.
-        if (!this.feedCursor && this.homeSparksSurfaceCursor) {
-          this.feedCursor = this.homeSparksSurfaceCursor;
-          this.feedSurface = this.feedSurface || 'sparks_fallback';
-        }
+        // Prefer leaving cursor null over adopting Sparks pager as Home.
       }
 
+      appended = this.scrubFeedPosts(appended);
       if (!appended.length) {
         this.loadMoreWalks = 0;
-        if (!this.feedCursor && !this.homeSparksSurfaceCursor) {
-          // Restart Sparks pager once so a deep pool can continue.
-          this.homeSparksSurfaceCursor = null;
-        }
         return;
       }
       this.loadMoreWalks = 0;
@@ -3163,13 +3039,12 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
       this.observedIds.clear();
       this.focusObserver?.disconnect();
       this.focusObserver = null;
-      void this.frame0.prefetch(appended.filter((p) => this.isVideo(p)).map((p) => p.id));
       this.persistHomeCache();
     } finally {
       this.loadingMore = false;
       this.paint();
-      // If we still have a cursor and the viewport isn't full, keep filling.
-      if ((this.feedCursor || this.homeSparksSurfaceCursor) && this.posts.length) {
+      // If we still have a Home cursor and the viewport isn't full, keep filling.
+      if (this.feedCursor && this.posts.length) {
         requestAnimationFrame(() => this.maybeLoadMoreFromScroll());
       }
     }
@@ -3337,9 +3212,11 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
           state: { post: created, seedPost: created },
         });
       } else {
-        // Soft-insert onto Home without a full reshape.
-        this.posts = [created, ...this.posts.filter((p) => p.id !== created.id)];
-        this.persistHomeCache();
+        // Soft-insert only when media is usable — no broken thumbs on Home.
+        if (hasUsableFeedMedia(created)) {
+          this.posts = [created, ...this.posts.filter((p) => p.id !== created.id)];
+          this.persistHomeCache();
+        }
         this.paint();
         void this.router.navigate(['/post', created.id], {
           state: { post: created, seedPost: created },
