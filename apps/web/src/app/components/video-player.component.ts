@@ -829,6 +829,12 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   private static activeContentPlayerId: string | null = null;
   /** Live players (incl. TabReuse-detached) — document.querySelector misses these. */
   private static readonly livePlayers = new Set<VideoPlayerComponent>();
+  /**
+   * Bumped by hardSilenceAll. Players refuse autoplay until they re-arm
+   * (user tap or intentional surface claim) so TabReuse kickFocus cannot
+   * resurrect Feed audio under Masquerade/Hubs/Messages.
+   */
+  private static silenceGeneration = 0;
 
   /** Sparks/Feed: clear a stuck content slot so the active reel can autoplay. */
   static forceReleaseContentPlaybackSlot(): void {
@@ -854,9 +860,11 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
    * TabReuse-detached trees. Does NOT flip the session mute preference.
    */
   static hardSilenceAll(exceptInstanceId?: string | null): void {
+    VideoPlayerComponent.silenceGeneration += 1;
+    const gen = VideoPlayerComponent.silenceGeneration;
     for (const player of [...VideoPlayerComponent.livePlayers]) {
       if (exceptInstanceId && player.playerInstanceId === exceptInstanceId) continue;
-      player.silenceLocalHard();
+      player.silenceLocalHard(gen);
     }
     if (typeof document !== 'undefined') {
       document.querySelectorAll('video').forEach((node) => {
@@ -985,6 +993,9 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   private adFocusHandler: ((event: Event) => void) | null = null;
   private contentFocusHandler: ((event: Event) => void) | null = null;
   private visibilityHandler: (() => void) | null = null;
+  private hardSilenceHandler: ((event: Event) => void) | null = null;
+  /** Matches silenceGeneration when this instance was hard-silenced; blocks autoplay. */
+  private silencedAtGeneration = 0;
   private viewTracked = false;
   activeAd: AdSlotModel | null = null;
   isAdMode = false;
@@ -1288,6 +1299,8 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
       if (this.playbackActive) {
         this.userPaused = false;
         this.autoPaused = false;
+        // Tip/focus claim after navigate hush — allow this instance to play again.
+        this.armAutoplayAfterSilence();
         // Tip swipe reuses a warm neighbor instance that may still be muted
         // from first-frame paint — restore session mute preference first.
         this.applyGlobalMute(v, VideoPlayerComponent.globalMuted);
@@ -1339,6 +1352,7 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
       }
       this.userPaused = false;
       this.autoPaused = false;
+      this.armAutoplayAfterSilence();
       // Honor session mute — play/pause never flips global mute; mute toggle does.
       this.applyGlobalMute(video, VideoPlayerComponent.globalMuted);
       this.safePlay(video);
@@ -1778,6 +1792,15 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     window.addEventListener('video-player-mute', this.muteHandler);
     window.addEventListener('video-player-ad-focus', this.adFocusHandler);
     window.addEventListener('video-player-content-focus', this.contentFocusHandler);
+    this.hardSilenceHandler = (event: Event) => {
+      const detail = (event as CustomEvent<{ exceptInstanceId?: string | null }>).detail;
+      if (detail?.exceptInstanceId && detail.exceptInstanceId === this.playerInstanceId) {
+        this.armAutoplayAfterSilence();
+        return;
+      }
+      this.silenceLocalHard(VideoPlayerComponent.silenceGeneration);
+    };
+    window.addEventListener('matterya-hard-silence', this.hardSilenceHandler);
     // iOS Feed: elect play ≥12%, keep until <8%. Sparks uses a higher band so
     // warm adjacent slots do not claim the global play slot.
     const playMin = Math.min(1, Math.max(0.05, Number(this.playWhenVisibleRatio) || 0.12));
@@ -1840,6 +1863,7 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     if (this.playbackActive) {
       const kickFocus = () => {
         if (!this.playbackActive || this.userPaused) return;
+        if (this.isAutoplaySuppressed()) return;
         if (typeof document !== 'undefined' && document.hidden) return;
         this.isInView = true;
         this.requestAutoplay(video);
@@ -1894,10 +1918,14 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
       document.removeEventListener('visibilitychange', this.visibilityHandler);
       this.visibilityHandler = null;
     }
+    if (this.hardSilenceHandler) {
+      window.removeEventListener('matterya-hard-silence', this.hardSilenceHandler);
+      this.hardSilenceHandler = null;
+    }
   }
 
   /** Local pause without rewriting the session mute flag. */
-  private silenceLocalHard(): void {
+  private silenceLocalHard(generation?: number): void {
     const video = this.videoRef?.nativeElement;
     if (!video) return;
     try {
@@ -1908,7 +1936,19 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
     }
     this.isPlaying = false;
     this.autoPaused = true;
+    this.silencedAtGeneration =
+      typeof generation === 'number' ? generation : VideoPlayerComponent.silenceGeneration;
     this.releasePlaybackSlotIfOwner();
+  }
+
+  /** True after hardSilenceAll until this player intentionally re-arms. */
+  private isAutoplaySuppressed(): boolean {
+    return this.silencedAtGeneration > 0;
+  }
+
+  /** Allow autoplay again (Feed playGate remount / Sparks tip / user play). */
+  private armAutoplayAfterSilence(): void {
+    this.silencedAtGeneration = 0;
   }
 
   /** Session-wide mute — Feed, Sparks, and Hubs all share this flag. */
@@ -1933,6 +1973,11 @@ export class VideoPlayerComponent implements AfterViewInit, OnChanges, OnDestroy
   private requestAutoplay(video: HTMLVideoElement): void {
     // Warm Sparks neighbors: never claim/play — tip reel stays exclusive.
     if (!this.playbackActive) {
+      this.holdPausedWithoutStealing(video);
+      return;
+    }
+    // TabReuse / navigate hush — do not resurrect audio under other tabs.
+    if (this.isAutoplaySuppressed()) {
       this.holdPausedWithoutStealing(video);
       return;
     }

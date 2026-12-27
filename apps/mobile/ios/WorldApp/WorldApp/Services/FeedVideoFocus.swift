@@ -74,6 +74,12 @@ final class FeedVideoFocus {
     private(set) var autoplayUnlocked = false
     /// Silent AV pool fill as soon as feed inventory exists (never audible until unlock).
     private(set) var silentPrewarmAllowed = false
+    /// True while Matterya splash still covers Feed (deep warm / no audible kick).
+    private(set) var launchSplashVisible = true
+    /// Under-splash: attach ready paused AVPlayerLayers so dismiss never flashes void.
+    private(set) var splashLayerPaintArmed = false
+    /// Sparks full-screen overlay owns Bunny — Feed must not warm/late-paint against it.
+    private(set) var sparksOverlayOpen = false
     private var unlockTask: Task<Void, Never>?
 
     private var candidates: [String: Candidate] = [:]
@@ -108,10 +114,33 @@ final class FeedVideoFocus {
         unlockTask = nil
         autoplayUnlocked = false
         silentPrewarmAllowed = false
+        launchSplashVisible = true
+        splashLayerPaintArmed = false
         ColdOpenGate.clear()
+        SplashPreloadGate.begin()
         // Always hard-silence — warm-pool players can exist before any election.
         publish(winner: nil, previous: activeID, silenceImmediately: true)
         MediaPlaybackCoordinator.shared.silenceAllOffScreenAudio()
+    }
+
+    /// Mirror `AppState.isLaunchSplashVisible` for non-UI warm gates.
+    func setLaunchSplashVisible(_ visible: Bool) {
+        launchSplashVisible = visible
+        if visible {
+            SplashPreloadGate.begin()
+        } else {
+            SplashPreloadGate.clear()
+        }
+    }
+
+    /// Under glow: allow ready pool buffers to attach as paused layers (no audible kick).
+    func armSplashLayerPaint(_ armed: Bool) {
+        splashLayerPaintArmed = armed
+    }
+
+    /// Sparks overlay open/close — Feed AV warm must yield while Sparks owns Bunny.
+    func setSparksOverlayOpen(_ open: Bool) {
+        sparksOverlayOpen = open
     }
 
     /// Feed page landed — start muted pool fill before unlock (Instagram open path).
@@ -142,7 +171,11 @@ final class FeedVideoFocus {
 
     /// True when Feed may create/warm AVPlayers (silent prewarm and/or unlock).
     /// Play/unmute still requires `autoplayUnlocked` in VideoPlayerView kick paths.
-    var allowsFeedAVWarm: Bool { autoplayUnlocked || silentPrewarmAllowed }
+    /// False while Sparks overlay owns Bunny radio.
+    var allowsFeedAVWarm: Bool {
+        guard !sparksOverlayOpen else { return false }
+        return autoplayUnlocked || silentPrewarmAllowed
+    }
 
     /// True for the soft launch window after first unlock (AV + network must stay light).
     var isColdOpenSettle: Bool { ColdOpenGate.isActive }

@@ -2009,6 +2009,7 @@ final class AppState {
             )
             reelsFocusPostID = startingPost.id
         }
+        FeedVideoFocus.shared.setSparksOverlayOpen(true)
     }
 
     /// Close Sparks overlay — mute Spark audio; park live film back into the Shared Media
@@ -2052,6 +2053,7 @@ final class AppState {
             reelsViewerContext = nil
             reelsFocusPostID = nil
         }
+        FeedVideoFocus.shared.setSparksOverlayOpen(false)
 
         // Refill Feed tip + ahead so neighbors are first-frame ready under the finger.
         HomeFeedStore.shared.refillMediaWindowAfterSettle()

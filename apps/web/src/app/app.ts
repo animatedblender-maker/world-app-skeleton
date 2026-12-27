@@ -230,21 +230,29 @@ export class AppComponent {
       this.hushFollowUp = null;
     }
     if (enteringAvSurface) return;
-    queueMicrotask(() => {
+    const hush = () => {
       try {
         VideoPlayerComponent.hardSilenceAll();
       } catch {
         // ignore
       }
-    });
-    this.hushFollowUp = setTimeout(() => {
-      this.hushFollowUp = null;
-      try {
-        VideoPlayerComponent.hardSilenceAll();
-      } catch {
-        // ignore
+    };
+    queueMicrotask(hush);
+    // Cover VideoPlayer kickFocus timers (120/400) that used to re-unmute Feed under other tabs.
+    const passes = [180, 450, 900];
+    let i = 0;
+    const schedule = () => {
+      if (i >= passes.length) {
+        this.hushFollowUp = null;
+        return;
       }
-    }, 180);
+      const ms = passes[i++];
+      this.hushFollowUp = setTimeout(() => {
+        hush();
+        schedule();
+      }, ms);
+    };
+    schedule();
   }
 
   private updateRouteFlags(url: string): void {

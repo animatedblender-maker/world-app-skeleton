@@ -179,77 +179,7 @@ struct MainTabView: View {
             appState.applyMasqueradeUnreadCount(count)
         }
         .onChange(of: appState.selectedTab) { oldTab, tab in
-            if tab == .hubs {
-                hubsDismountTask?.cancel()
-                hubsDismountTask = nil
-                hubsShellMounted = true
-            } else if oldTab == .hubs {
-                // YouTube-style: smooth morph to mini on leave.
-                if appState.hubPlaybackPost != nil,
-                   appState.hubPlaybackExpanded || appState.hubPlaybackLandscapeFullscreen {
-                    appState.minimizeHubPlayback(returnToChat: false, animated: true)
-                }
-                // Keep Hubs mounted like Masquerade — remounting the catalog on every
-                // tab hop froze both leave and return (gesture gate + reshuffle).
-                hubsDismountTask?.cancel()
-                hubsDismountTask = nil
-            }
-            if tab == .anonymous {
-                anonymousShellMounted = true
-            }
-            if tab == .messages {
-                messagesShellMounted = true
-            }
-            // Clear election now; silence feed/Sparks/Masquerade on the hop so audio
-            // cannot keep talking under other tabs. Continuous Hubs mini stays only
-            // when a film is actually docked (YouTube-style PiP).
-            FeedVideoFocus.shared.clearElectionOnly()
-            // Closed or still-open Sparks must not keep talking under Masquerade / Chat / other tabs.
-            if tab != .feed, appState.reelsViewerContext != nil {
-                appState.closeReelsViewer()
-            }
-            let leftFeed = oldTab == .feed && tab != .feed
-            let leftHubs = oldTab == .hubs
-            let leftMasquerade = oldTab == .anonymous && tab != .anonymous
-            let openedHubs = tab == .hubs
-            let openedMasquerade = tab == .anonymous
-            let openedMessages = tab == .messages
-            let hasHubsMini = appState.hubPlaybackPost != nil
-            // One silence pass on the hop frame. No mini → absolute hush (incl. stale continuous).
-            if leftFeed || leftMasquerade || tab != .feed || openedMasquerade || openedMessages {
-                if hasHubsMini {
-                    MediaPlaybackCoordinator.shared.silenceFeedSparksAudioPreservingHubsMini()
-                } else {
-                    MediaPlaybackCoordinator.shared.silenceAllAudioIncludingHubsMini()
-                }
-            }
-            // Catch late Feed/Bunny kicks after opacity-0 Feed stays mounted under other tabs.
-            if tab != .feed {
-                let hushAgain = {
-                    if hasHubsMini {
-                        MediaPlaybackCoordinator.shared.silenceFeedSparksAudioPreservingHubsMini()
-                    } else {
-                        MediaPlaybackCoordinator.shared.silenceAllAudioIncludingHubsMini()
-                    }
-                }
-                DispatchQueue.main.async(execute: hushAgain)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: hushAgain)
-            }
-            if openedMasquerade {
-                // Same-frame media prime — images + tip videos ready like Home Feed enter.
-                AnonymousStore.shared.primeMasqueradeForYouViewport()
-                Task { @MainActor in
-                    await AnonymousStore.shared.reshuffleFeedOnOpen()
-                    AnonymousStore.shared.primeMasqueradeForYouViewport()
-                }
-            }
-            // Tab morph first; bookkeeping off the critical path.
-            appState.noteSelectedTabChanged(from: oldTab, to: tab)
-            Task(priority: .background) { @MainActor in
-                if leftHubs { EngagementTracker.shared.hubsLeft() }
-                if openedHubs { EngagementTracker.shared.hubsOpened() }
-                EngagementTracker.shared.screenOpened(tab.rawValue)
-            }
+            handleSelectedTabChange(from: oldTab, to: tab)
         }
         .onDisappear {
             hubsDismountTask?.cancel()
@@ -379,6 +309,88 @@ struct MainTabView: View {
         guard showsFloatingMiniBar else { return 0 }
         // No tab bar on pushed routes — mini sits at the bottom of the stack.
         return YouTubeMiniPlayerBar.barHeight
+    }
+
+
+    /// Extracted from `body` so the type checker can finish MainTabView.
+    private func handleSelectedTabChange(from oldTab: AppTab, to tab: AppTab) {
+        if tab == .hubs {
+            hubsDismountTask?.cancel()
+            hubsDismountTask = nil
+            hubsShellMounted = true
+        } else if oldTab == .hubs {
+            // YouTube-style: smooth morph to mini on leave.
+            if appState.hubPlaybackPost != nil,
+               appState.hubPlaybackExpanded || appState.hubPlaybackLandscapeFullscreen {
+                appState.minimizeHubPlayback(returnToChat: false, animated: true)
+            }
+            // Keep Hubs mounted like Masquerade — remounting the catalog on every
+            // tab hop froze both leave and return (gesture gate + reshuffle).
+            hubsDismountTask?.cancel()
+            hubsDismountTask = nil
+        }
+        if tab == .anonymous {
+            anonymousShellMounted = true
+        }
+        if tab == .messages {
+            messagesShellMounted = true
+        }
+        // Clear election now; silence feed/Sparks/Masquerade on the hop so audio
+        // cannot keep talking under other tabs. Continuous Hubs mini stays only
+        // when a film is actually docked (YouTube-style PiP).
+        FeedVideoFocus.shared.clearElectionOnly()
+        // Closed or still-open Sparks must not keep talking under Masquerade / Chat / other tabs.
+        if tab != .feed, appState.reelsViewerContext != nil {
+            appState.closeReelsViewer()
+        }
+        let leftFeed = oldTab == .feed && tab != .feed
+        let leftHubs = oldTab == .hubs
+        let leftMasquerade = oldTab == .anonymous && tab != .anonymous
+        let openedHubs = tab == .hubs
+        let openedMasquerade = tab == .anonymous
+        let openedMessages = tab == .messages
+        let hasHubsMini = appState.hubPlaybackPost != nil
+        // One silence pass on the hop frame. No mini → absolute hush (incl. stale continuous).
+        if leftFeed || leftMasquerade || tab != .feed || openedMasquerade || openedMessages {
+            if hasHubsMini {
+                MediaPlaybackCoordinator.shared.silenceFeedSparksAudioPreservingHubsMini()
+            } else {
+                MediaPlaybackCoordinator.shared.silenceAllAudioIncludingHubsMini()
+            }
+        }
+        // Catch late Feed/Bunny kicks after opacity-0 Feed stays mounted under other tabs.
+        if tab != .feed {
+            let hushAgain = {
+                if hasHubsMini {
+                    MediaPlaybackCoordinator.shared.silenceFeedSparksAudioPreservingHubsMini()
+                } else {
+                    MediaPlaybackCoordinator.shared.silenceAllAudioIncludingHubsMini()
+                }
+            }
+            DispatchQueue.main.async(execute: hushAgain)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: hushAgain)
+        }
+        if openedMasquerade {
+            // Same-frame media warm — tip videos ready like Home Feed enter.
+            let posts = AnonymousStore.shared.feed
+            if !posts.isEmpty {
+                AnonymousStore.shared.warmMasqueradeMediaWindow(posts: posts, around: 0, force: true)
+            }
+            Task { @MainActor in
+                await AnonymousStore.shared.reshuffleFeedOnOpen()
+                let refreshed = AnonymousStore.shared.feed
+                if !refreshed.isEmpty {
+                    AnonymousStore.shared.warmMasqueradeMediaWindow(posts: refreshed, around: 0, force: true)
+                }
+            }
+        }
+        // Tab morph first; bookkeeping off the critical path.
+        appState.noteSelectedTabChanged(from: oldTab, to: tab)
+        Task(priority: .background) { @MainActor in
+            if leftHubs { EngagementTracker.shared.hubsLeft() }
+            if openedHubs { EngagementTracker.shared.hubsOpened() }
+            EngagementTracker.shared.screenOpened(tab.rawValue)
+        }
     }
 
     /// White notch clock / battery over dark overlays (side menu scrim, Sparks film).

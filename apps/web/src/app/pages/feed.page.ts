@@ -1381,6 +1381,8 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
   shouldMountVideo(post: CountryPost): boolean {
     if (!this.autoplayUnlocked || !this.isVideoPost(post)) return false;
     if (this.hubsPlayback.isActive) return false;
+    // TabReuse keeps Feed mounted — never keep AV under other tabs.
+    if (!this.isFeedUrl(this.router.url || '')) return false;
     return this.focusPostId === post.id;
   }
 
@@ -1617,12 +1619,11 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
       clearTimeout(this.emptySilenceTimer);
       this.emptySilenceTimer = null;
     }
-    // Immediate microtask + delayed pass (iOS MediaPlaybackCoordinator).
+    // Immediate + delayed passes past VideoPlayer kickFocus (120/400ms).
     queueMicrotask(() => this.silenceFeedForHiddenTab());
-    this.emptySilenceTimer = window.setTimeout(() => {
-      this.emptySilenceTimer = null;
-      this.silenceFeedForHiddenTab();
-    }, 180);
+    for (const ms of [180, 450, 900]) {
+      window.setTimeout(() => this.silenceFeedForHiddenTab(), ms);
+    }
   }
 
   private pauseAllFeedVideos(): void {
