@@ -113,7 +113,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
               [adPostId]="p.id"
               [tapBehavior]="'toggle'"
               [showsControls]="true"
-              [showSparkTimeline]="true"
+              [showSparkTimeline]="false"
               [showPlaybackRate]="true"
               [allowsFullscreen]="true"
               [loop]="true"
@@ -938,7 +938,7 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
             <div
               class="comment"
               *ngFor="let row of flatComments; trackBy: trackFlatComment"
-              [style.padding-left.px]="row.depth * 16"
+              [style.padding-left.px]="commentIndent(row.depth)"
             >
               <div class="post-meta">
                 <span>@{{ row.comment.author.username }}</span>
@@ -1352,7 +1352,8 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
       .anon-body > h1,
       .anon-body > .privacy-card,
       .anon-body > .composer,
-      .anon-body > .feed-state {
+      .anon-body > .feed-state,
+      .anon-body > .comments {
         margin-left: var(--masq-pad);
         margin-right: var(--masq-pad);
       }
@@ -1785,16 +1786,11 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         z-index: 0 !important;
       }
       /* Timeline / chrome must sit above the video and stay tappable. */
-      :host ::ng-deep .post-media.is-video app-video-player.masq-inline-player .matterya-controls,
-      :host ::ng-deep .post-media.is-video app-video-player.masq-inline-player .spark-timeline {
+      :host ::ng-deep .post-media.is-video app-video-player.masq-inline-player .matterya-controls {
         z-index: 40 !important;
         pointer-events: auto !important;
       }
-      :host ::ng-deep .post-media.is-video app-video-player.masq-inline-player .spark-timeline {
-        opacity: 1 !important;
-      }
-      :host ::ng-deep .post-media.is-video app-video-player.masq-inline-player .mc-scrub,
-      :host ::ng-deep .post-media.is-video app-video-player.masq-inline-player .spark-scrub {
+      :host ::ng-deep .post-media.is-video app-video-player.masq-inline-player .mc-scrub {
         touch-action: none;
         cursor: pointer;
       }
@@ -1974,11 +1970,20 @@ const SPACES_ONBOARDING_SEEN_KEY = 'matterya.anonymous.spacesOnboardingSeen.v1';
         padding: 12px 0;
         border-bottom: 0.5px solid var(--m-divider, #e2ded8);
         box-sizing: border-box;
+        max-width: 100%;
+        overflow-wrap: anywhere;
+        word-break: break-word;
       }
       .comments .comment p {
         margin: 6px 0 0;
         color: var(--m-ink, #2c2825);
         white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+      .comments .post-actions {
+        flex-wrap: wrap;
+        max-width: 100%;
       }
       .comments .reply-btn {
         margin-left: 0.35rem;
@@ -3508,6 +3513,14 @@ export class AnonymousPageComponent implements OnInit, AfterViewChecked, OnDestr
   trackComment(_: number, c: AnonymousComment): string {
     return c.id;
   }
+  /** Reply indent — cap on phone so nested threads are not cropped. */
+  commentIndent(depth: number): number {
+    const d = Math.max(0, Math.min(8, Number(depth) || 0));
+    const step = 12;
+    const max = 72;
+    return Math.min(max, d * step);
+  }
+
   trackFlatComment(_: number, row: { rowId: string }): string {
     return row.rowId;
   }
