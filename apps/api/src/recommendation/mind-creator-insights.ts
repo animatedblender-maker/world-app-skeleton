@@ -20,10 +20,25 @@ export type CreatorInsightsAdsAudit = {
   note: string;
 };
 
+/** Creator-side (host) earn from ads viewed on their Hubs posts — Studio ledger. */
+export type CreatorInsightsHostEarn = {
+  channelId: string | null;
+  credits7d: number;
+  amountMinor7d: number;
+  availableMinor: number | null;
+  lifetimeEarnedMinor: number | null;
+  payoutsLive: boolean;
+  note: string;
+};
+
 export type CreatorInsightsEconomy = {
-  /** organic_only = ads slice disabled or user has no advertiser row. */
+  /**
+   * organic_only = ads insights disabled or no advertiser/host ledger signal.
+   * ads_audit = advertiser and/or host earn slice present (still no auction).
+   */
   mode: 'organic_only' | 'ads_audit';
   ads: CreatorInsightsAdsAudit | null;
+  host: CreatorInsightsHostEarn | null;
 };
 
 export type CreatorInsights = {
@@ -142,6 +157,110 @@ async function loadAdsAudit(userId: string): Promise<CreatorInsightsAdsAudit | n
   };
 }
 
+function studioPayoutsLive(): boolean {
+  const v = String(process.env.STUDIO_PAYOUTS_LIVE ?? '')
+    .trim()
+    .toLowerCase();
+  return v === '1' || v === 'true' || v === 'yes' || v === 'on';
+}
+
+async function loadHostEarn(userId: string): Promise<CreatorInsightsHostEarn | null> {
+  let channelId: string | null = null;
+  try {
+    const { rows } = await pool.query<{ id: string }>(
+      `
+      select id::text as id
+      from public.channels
+      where owner_user_id = $1::uuid
+      order by created_at asc
+      limit 1
+      `,
+      [userId]
+    );
+    channelId = rows[0]?.id ?? null;
+  } catch {
+    return null;
+  }
+  if (!channelId) return null;
+
+  let credits7d = 0;
+  let amountMinor7d = 0;
+  try {
+    const { rows } = await pool.query<{ n: number; amount: number }>(
+      `
+      select
+        count(*)::int as n,
+        coalesce(sum(amount_minor), 0)::int as amount
+      from public.studio_earn_ledger
+      where channel_id = $1::uuid
+        and entry_type = 'credit'
+        and source_ref like 'ad_impression:%'
+        and created_at > now() - interval '7 days'
+      `,
+      [channelId]
+    );
+    credits7d = Number(rows[0]?.n) || 0;
+    amountMinor7d = Number(rows[0]?.amount) || 0;
+  } catch {
+    credits7d = 0;
+    amountMinor7d = 0;
+  }
+
+  let availableMinor: number | null = null;
+  let lifetimeEarnedMinor: number | null = null;
+  try {
+    const { rows } = await pool.query<{
+      available_minor: number;
+      lifetime_earned_minor: number;
+    }>(
+      `
+      select available_minor, lifetime_earned_minor
+      from public.studio_earn_balances
+      where channel_id = $1::uuid
+      limit 1
+      `,
+      [channelId]
+    );
+    if (rows[0]) {
+      availableMinor = Number(rows[0].available_minor) || 0;
+      lifetimeEarnedMinor = Number(rows[0].lifetime_earned_minor) || 0;
+    }
+  } catch {
+    availableMinor = null;
+    lifetimeEarnedMinor = null;
+  }
+
+  // Only surface host slice when there is ledger activity or a balance row.
+  if (
+    credits7d === 0 &&
+    amountMinor7d === 0 &&
+    availableMinor == null &&
+    lifetimeEarnedMinor == null
+  ) {
+    return {
+      channelId,
+      credits7d: 0,
+      amountMinor7d: 0,
+      availableMinor: 0,
+      lifetimeEarnedMinor: 0,
+      payoutsLive: studioPayoutsLive(),
+      note:
+        'Host channel found; no ads revshare credits yet. Credits land when ads are viewed on your Hubs posts (idempotent ad_impression:* ledger).',
+    };
+  }
+
+  return {
+    channelId,
+    credits7d,
+    amountMinor7d,
+    availableMinor: availableMinor ?? 0,
+    lifetimeEarnedMinor: lifetimeEarnedMinor ?? 0,
+    payoutsLive: studioPayoutsLive(),
+    note:
+      'Creator host earn from studio_earn_ledger (ads revshare). Withdrawals stay closed until STUDIO_PAYOUTS_LIVE. Not mixed into organic metrics.',
+  };
+}
+
 export async function getCreatorInsights(
   userId: string
 ): Promise<CreatorInsights | null> {
@@ -239,11 +358,15 @@ export async function getCreatorInsights(
   let economy: CreatorInsightsEconomy = {
     mode: 'organic_only',
     ads: null,
+    host: null,
   };
   if (mindAdsInsightsEnabled()) {
-    const ads = await loadAdsAudit(userId);
-    if (ads) {
-      economy = { mode: 'ads_audit', ads };
+    const [ads, host] = await Promise.all([
+      loadAdsAudit(userId),
+      loadHostEarn(userId),
+    ]);
+    if (ads || host) {
+      economy = { mode: 'ads_audit', ads, host };
     }
   }
 
@@ -256,7 +379,7 @@ export async function getCreatorInsights(
     negatives7d,
     deliveries7d,
     topHubs,
-    note: 'Organic engagement + delivery only. Ads live under economy.ads when enabled.',
+    note: 'Organic engagement + delivery only. Ads advertiser + host earn live under economy.* when enabled.',
     economy,
   };
 }

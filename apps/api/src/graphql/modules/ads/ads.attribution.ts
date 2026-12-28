@@ -84,6 +84,7 @@ export async function logClick(
   // Click only within TTL; mark viewed if the client skipped impression.
   const { rows } = await pool.query<{
     id: string;
+    post_id: string | null;
     campaign_id: string;
     creative_id: string;
     viewer_user_id: string | null;
@@ -100,10 +101,11 @@ export async function logClick(
       and i.campaign_id = c.id
       and i.served_at >= now() - ($3::int * interval '1 second')
     returning
-      i.id,
-      i.campaign_id,
-      i.creative_id,
-      i.viewer_user_id,
+      i.id::text as id,
+      i.post_id::text as post_id,
+      i.campaign_id::text as campaign_id,
+      i.creative_id::text as creative_id,
+      i.viewer_user_id::text as viewer_user_id,
       c.advertiser_user_id::text as advertiser_user_id
     `,
     [token, userId, IMPRESSION_TOKEN_TTL_SECONDS]
@@ -121,6 +123,20 @@ export async function logClick(
     console.error('[ads] wallet debit on click failed (non-fatal)', err);
   }
 
+  // Same idempotent creator credit as logImpression (covers click-only clients).
+  try {
+    await creditStudioEarnFromAdImpression({
+      impressionId: row.id,
+      postId: row.post_id,
+    });
+  } catch (err) {
+    console.error('[ads] studio earn credit on click failed (non-fatal)', {
+      impression_id: row.id,
+      post_id: row.post_id,
+      error: err,
+    });
+  }
+
   // One click row per impression (unique index); ignore duplicates.
   await pool.query(
     `
@@ -130,7 +146,7 @@ export async function logClick(
       creative_id,
       viewer_user_id
     )
-    values ($1, $2, $3, $4)
+    values ($1::uuid, $2::uuid, $3::uuid, $4::uuid)
     on conflict (impression_id) do nothing
     `,
     [row.id, row.campaign_id, row.creative_id, row.viewer_user_id]

@@ -77,3 +77,5 @@ Deploy via Render `ios-native` / `apps/api` when authorized. Until then, local `
 - Extended `mind-creator-insights.ts`: organic block unchanged; `economy.ads` audit from `ad_advertisers` / `ad_campaigns` / `ad_impressions` when `MIND_ADS_INSIGHTS_ENABLED` (default on).
 - No payout math, no rank auction, no Masquerade signals.
 - Gap matrix + `/mind` GAPS row → partial; `mindAdsInsights` flag on `/mind/api/status`.
+
+- Follow-up: click-path studio earn credit; insights `economy.host` from studio_earn_ledger (ads revshare).
