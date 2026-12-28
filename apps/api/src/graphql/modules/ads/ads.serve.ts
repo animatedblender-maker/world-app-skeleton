@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 
 import { pool } from '../../../db.js';
+import {
+  mindAdsAuctionEnabled,
+  runAdAuction,
+  type AdAuctionCandidate,
+} from '../../../recommendation/mind-ads-auction.js';
 import { normalizeClickUrl, normalizeCountryCode } from './ads.urls.js';
 
 export type ServeVideoAdInput = {
@@ -66,6 +71,8 @@ type AdSlotRow = {
   creative_updated_at: string;
   impression_count: number;
   click_count: number;
+  country_rank?: number;
+  day_serves?: number;
 };
 
 function normalizeUuidOrNull(value: string | null): string | null {
@@ -132,6 +139,11 @@ export async function serveVideoAd(
   const contentCountry = normalizeCountryCode(input.content_country_code ?? null);
   const effectiveCountry = requestedCountry || contentCountry;
 
+  // Auction ON: pull a small eligible pool and clear in mind-ads-auction.
+  // Auction OFF: legacy SQL order, limit 1 (unchanged product behavior).
+  const auctionOn = mindAdsAuctionEnabled();
+  const poolLimit = auctionOn ? 24 : 1;
+
   const { rows } = await pool.query<AdSlotRow>(
     `
     with campaign_stats as (
@@ -172,6 +184,7 @@ export async function serveVideoAd(
         when $3::text is not null and $3::text = any(c.target_country_codes) then 0
         else 2
       end as country_rank,
+      coalesce(stats.day_serves, 0)::int as day_serves,
       coalesce(stats.impression_count, 0)::int as impression_count,
       coalesce(stats.click_count, 0)::int as click_count
     from public.ad_campaigns c
@@ -208,13 +221,53 @@ export async function serveVideoAd(
       coalesce(stats.day_serves, 0) asc,
       c.created_at asc,
       cr.created_at asc
-    limit 1
+    limit $4
     `,
-    [placement, effectiveCountry, contentCountry]
+    [placement, effectiveCountry, contentCountry, poolLimit]
   );
 
-  const row = rows[0];
+  let row = rows[0];
   if (!row) return null;
+
+  if (auctionOn && rows.length > 1) {
+    try {
+      const candidates: AdAuctionCandidate[] = rows.map((r) => ({
+        campaignId: r.campaign_id,
+        creativeId: r.creative_id,
+        advertiserUserId: r.advertiser_user_id,
+        countryRank: Number(r.country_rank ?? 2),
+        budgetCents: Number(r.budget_cents ?? 0),
+        dailyBudgetCents: Number(r.daily_budget_cents ?? 0),
+        impressionCount: Number(r.impression_count ?? 0),
+        clickCount: Number(r.click_count ?? 0),
+        dayServes: Number(r.day_serves ?? 0),
+      }));
+      const auction = runAdAuction(candidates);
+      const win = auction.winner;
+      if (win) {
+        const picked =
+          rows.find(
+            (r) =>
+              r.campaign_id === win.campaignId &&
+              r.creative_id === win.creativeId
+          ) || rows[0];
+        row = picked!;
+        console.info('[ads.auction]', {
+          version: auction.version,
+          placement,
+          candidateCount: auction.candidateCount,
+          winner: win.campaignId,
+          creative: win.creativeId,
+          score: Number(win.score.toFixed(6)),
+          clearCents: auction.clearCents,
+          // clearCents is audit-only; wallet still debits flat floor on view.
+        });
+      }
+    } catch (err) {
+      console.error('[ads.auction] failed — falling back to SQL order', err);
+      row = rows[0]!;
+    }
+  }
 
   let impressionToken = randomUUID();
   const safePostId = normalizeUuidOrNull(input.post_id ?? null);

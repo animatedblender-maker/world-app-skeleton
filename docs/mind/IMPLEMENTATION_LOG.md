@@ -79,3 +79,9 @@ Deploy via Render `ios-native` / `apps/api` when authorized. Until then, local `
 - Gap matrix + `/mind` GAPS row → partial; `mindAdsInsights` flag on `/mind/api/status`.
 
 - Follow-up: click-path studio earn credit; insights `economy.host` from studio_earn_ledger (ads revshare).
+
+## §14 Ads auction scaffold
+
+- `mind-ads-auction.ts` (`ads.auction.v0-scaffold`): score + second-price clear audit; flag `MIND_ADS_AUCTION_ENABLED` default **off**.
+- `serveVideoAd` pulls pool of 24 when on, picks auction winner; wallet debit stays flat €0.10; organic rank untouched.
+- `/mind/api/status` exposes `mindAdsAuction` + `adsAuction` panel.

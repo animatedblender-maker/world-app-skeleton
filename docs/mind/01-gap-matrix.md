@@ -17,7 +17,7 @@ Status legend: **shipped** · **partial** · **missing** (roadmap)
 | 11 | Exposure ledger | shipped | `feed_video_delivery` on all For You surfaces |
 | 12 | Search / world / rooms | shipped | `GET /v1/search` hybrid + `/v1/world/country` (world still thin) |
 | 13 | Guardian | shipped | `/mind` Guardian panel + report/mod queues (MIND-024 deepen later) |
-| 14 | Ads / economy | partial | Creator insights `economy.ads` + `economy.host` (Studio ads revshare ledger); `MIND_ADS_INSIGHTS_ENABLED`; auction / withdrawals still gated |
+| 14 | Ads / economy | partial | Insights `economy.ads` + `economy.host`; auction scaffold `mind-ads-auction` / `MIND_ADS_AUCTION_ENABLED` (default off, serve-only); withdrawals gated |
 | 15 | GraphQL FeedItem | missing | REST instead (ADR 0002); MIND-006 metadata |
 | 16 | Schema | partial | Delivery + interest-controls migrations; runtime ensure still used |
 | 17 | Workers | partial | Pipeline + frame0 + mind-embeddings cron; not full handbook worker set |

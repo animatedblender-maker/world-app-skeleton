@@ -49,6 +49,10 @@ import {
 import { getGuardianStatus } from '../recommendation/mind-guardian.js';
 import { mindSessionFeaturesEnabled } from '../recommendation/mind-session.js';
 import { mindAdsInsightsEnabled } from '../recommendation/mind-creator-insights.js';
+import {
+  getAdsAuctionStatus,
+  mindAdsAuctionEnabled,
+} from '../recommendation/mind-ads-auction.js';
 import { mindOpportunityEnabled } from '../recommendation/mind-opportunity.js';
 import { mindTrainedRankerEnabled } from '../recommendation/mind-trained-ranker.js';
 import { mindHybridSearchEnabled } from '../recommendation/mind-search.js';
@@ -89,6 +93,13 @@ export type MindStatus = {
     mindRerank: boolean;
     mindMultimodal: boolean;
     mindAdsInsights: boolean;
+    mindAdsAuction: boolean;
+  };
+  adsAuction?: {
+    enabled: boolean;
+    version: string;
+    floorCents: number;
+    note: string;
   };
   guardian?: {
     openPostReports: number;
@@ -734,7 +745,9 @@ async function buildMindStatus(): Promise<MindStatus> {
       mindRerank: rerank.enabled,
       mindMultimodal: multimodal.enabled,
       mindAdsInsights: mindAdsInsightsEnabled(),
+      mindAdsAuction: mindAdsAuctionEnabled(),
     },
+    adsAuction: getAdsAuctionStatus(),
     ledger,
     engagement,
     masquerade,
