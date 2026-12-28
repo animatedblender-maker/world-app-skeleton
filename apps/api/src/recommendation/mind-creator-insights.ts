@@ -1,8 +1,30 @@
 /**
  * MIND-025 — Thin creator insights read API (owner-only).
- * No payout math; organic engagement + delivery proxies only.
+ *
+ * Organic engagement + delivery proxies are always returned.
+ * Ads / economy (§14) is a separate audit slice from existing ad_* tables —
+ * never mixed into organic counts, never payout math, never Masquerade prefs.
+ *
+ * Kill switch: MIND_ADS_INSIGHTS_ENABLED (default on). When off, economy stays
+ * organic_only and ads is null (legacy product gate).
  */
 import { pool } from '../db.js';
+
+export type CreatorInsightsAdsAudit = {
+  isAdvertiser: boolean;
+  campaigns: number;
+  campaignsActive: number;
+  impressions7d: number;
+  clicks7d: number;
+  walletBalanceCents: number | null;
+  note: string;
+};
+
+export type CreatorInsightsEconomy = {
+  /** organic_only = ads slice disabled or user has no advertiser row. */
+  mode: 'organic_only' | 'ads_audit';
+  ads: CreatorInsightsAdsAudit | null;
+};
 
 export type CreatorInsights = {
   userId: string;
@@ -13,8 +35,112 @@ export type CreatorInsights = {
   negatives7d: number;
   deliveries7d: number;
   topHubs: { key: string; count: number }[];
+  /** Always describes the organic block. */
   note: string;
+  economy: CreatorInsightsEconomy;
 };
+
+/** Product gate for §14 ads audit on creator insights (default on). */
+export function mindAdsInsightsEnabled(): boolean {
+  const v = process.env.MIND_ADS_INSIGHTS_ENABLED;
+  if (v == null || v === '') return true;
+  return v === '1' || v.toLowerCase() === 'true' || v === 'yes';
+}
+
+async function loadAdsAudit(userId: string): Promise<CreatorInsightsAdsAudit | null> {
+  let isAdvertiser = false;
+  let walletBalanceCents: number | null = null;
+  try {
+    const { rows } = await pool.query<{
+      user_id: string;
+      wallet_balance_cents: number | null;
+    }>(
+      `
+      select user_id, wallet_balance_cents
+      from public.ad_advertisers
+      where user_id = $1::uuid
+      limit 1
+      `,
+      [userId]
+    );
+    if (!rows[0]) return null;
+    isAdvertiser = true;
+    const bal = rows[0].wallet_balance_cents;
+    walletBalanceCents =
+      bal == null || Number.isNaN(Number(bal)) ? null : Number(bal);
+  } catch {
+    // wallet column may be missing on older envs — retry without it.
+    try {
+      const { rows } = await pool.query<{ user_id: string }>(
+        `
+        select user_id
+        from public.ad_advertisers
+        where user_id = $1::uuid
+        limit 1
+        `,
+        [userId]
+      );
+      if (!rows[0]) return null;
+      isAdvertiser = true;
+      walletBalanceCents = null;
+    } catch {
+      return null;
+    }
+  }
+
+  let campaigns = 0;
+  let campaignsActive = 0;
+  try {
+    const { rows } = await pool.query<{ n: number; active: number }>(
+      `
+      select
+        count(*)::int as n,
+        count(*) filter (where status = 'active')::int as active
+      from public.ad_campaigns
+      where advertiser_user_id = $1::uuid
+      `,
+      [userId]
+    );
+    campaigns = Number(rows[0]?.n) || 0;
+    campaignsActive = Number(rows[0]?.active) || 0;
+  } catch {
+    campaigns = 0;
+    campaignsActive = 0;
+  }
+
+  let impressions7d = 0;
+  let clicks7d = 0;
+  try {
+    const { rows } = await pool.query<{ impressions: number; clicks: number }>(
+      `
+      select
+        count(*) filter (where i.viewed_at is not null)::int as impressions,
+        count(*) filter (where i.clicked_at is not null)::int as clicks
+      from public.ad_impressions i
+      join public.ad_campaigns c on c.id = i.campaign_id
+      where c.advertiser_user_id = $1::uuid
+        and i.served_at > now() - interval '7 days'
+      `,
+      [userId]
+    );
+    impressions7d = Number(rows[0]?.impressions) || 0;
+    clicks7d = Number(rows[0]?.clicks) || 0;
+  } catch {
+    impressions7d = 0;
+    clicks7d = 0;
+  }
+
+  return {
+    isAdvertiser,
+    campaigns,
+    campaignsActive,
+    impressions7d,
+    clicks7d,
+    walletBalanceCents,
+    note:
+      'Ads audit only — from ad_campaigns / ad_impressions / ad_advertisers. No payout math, no rank auction, no Masquerade signals.',
+  };
+}
 
 export async function getCreatorInsights(
   userId: string
@@ -110,6 +236,17 @@ export async function getCreatorInsights(
     topHubs = [];
   }
 
+  let economy: CreatorInsightsEconomy = {
+    mode: 'organic_only',
+    ads: null,
+  };
+  if (mindAdsInsightsEnabled()) {
+    const ads = await loadAdsAudit(userId);
+    if (ads) {
+      economy = { mode: 'ads_audit', ads };
+    }
+  }
+
   return {
     userId,
     posts30d,
@@ -119,6 +256,7 @@ export async function getCreatorInsights(
     negatives7d,
     deliveries7d,
     topHubs,
-    note: 'Organic only — ads/payouts stay on separate product surfaces.',
+    note: 'Organic engagement + delivery only. Ads live under economy.ads when enabled.',
+    economy,
   };
 }

@@ -48,6 +48,7 @@ import {
 } from '../recommendation/mind-rerank.js';
 import { getGuardianStatus } from '../recommendation/mind-guardian.js';
 import { mindSessionFeaturesEnabled } from '../recommendation/mind-session.js';
+import { mindAdsInsightsEnabled } from '../recommendation/mind-creator-insights.js';
 import { mindOpportunityEnabled } from '../recommendation/mind-opportunity.js';
 import { mindTrainedRankerEnabled } from '../recommendation/mind-trained-ranker.js';
 import { mindHybridSearchEnabled } from '../recommendation/mind-search.js';
@@ -87,6 +88,7 @@ export type MindStatus = {
     mindHybridSearch: boolean;
     mindRerank: boolean;
     mindMultimodal: boolean;
+    mindAdsInsights: boolean;
   };
   guardian?: {
     openPostReports: number;
@@ -731,13 +733,14 @@ async function buildMindStatus(): Promise<MindStatus> {
       mindHybridSearch: mindHybridSearchEnabled(),
       mindRerank: rerank.enabled,
       mindMultimodal: multimodal.enabled,
+      mindAdsInsights: mindAdsInsightsEnabled(),
     },
     ledger,
     engagement,
     masquerade,
     seed: readSeedProgress(),
-    // Phase 3b+4.v2 (+ Sparks multimodal); missing = §14 ads auction / §15 GraphQL FeedItem
-    gapSummary: { shipped: 17, partial: 3, missing: 2 },
+    // Phase 3b+4.v2 (+ Sparks multimodal + §14 ads audit); missing = §15 GraphQL FeedItem
+    gapSummary: { shipped: 17, partial: 4, missing: 1 },
     docs: listDocs(),
     recent,
     decisions,

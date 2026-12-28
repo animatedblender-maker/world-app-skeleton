@@ -276,7 +276,7 @@ function mindHtml(): string {
             <h3>Phase 1 → 4.v2</h3>
             <ul class="help">
               <li>Gap matrix §1–§13, §19 shipped (incl. Sparks multimodal thumbs).</li>
-              <li>§14 ads / §15 GraphQL remain roadmap. §18 eval stub; Phase 5 gated (ADR 0004).</li>
+              <li>§14 ads audit on creator insights (partial); auction/revshare gated. §15 GraphQL FeedItem remains REST (ADR 0002). §18 eval stub; Phase 5 gated (ADR 0004).</li>
             </ul>
           </div>
         </div>
@@ -522,7 +522,7 @@ const GAPS = [
   ['11','Exposure ledger','shipped','feed_video_delivery on all For You surfaces'],
   ['12','Search / world','shipped','GET /v1/search hybrid+rerank · /v1/world/country'],
   ['13','Guardian','shipped','/mind Guardian panel + report/mod queues'],
-  ['14','Ads / economy','missing','Product gate (insights organic only)'],
+  ['14','Ads / economy','partial','Insights ads audit (MIND_ADS_INSIGHTS); auction/revshare still gated'],
   ['15','GraphQL FeedItem','missing','REST (ADR 0002)'],
   ['18','ML evaluation','partial','offline-eval + fit-ranker stub; flag default off'],
   ['19','Observability','shipped','Live events, decisions, ledger, seed, guardian'],

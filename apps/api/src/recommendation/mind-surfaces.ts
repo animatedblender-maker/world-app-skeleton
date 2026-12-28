@@ -89,7 +89,8 @@ export const MIND_SURFACE_CATALOG: MindSurfaceCatalogEntry[] = [
   {
     id: 'creator_insights',
     label: 'Creator · Insights',
-    purpose: 'Owner-only organic engagement rollups (MIND-025).',
+    purpose:
+      'Owner-only organic rollups (MIND-025) + optional ads audit slice (§14; MIND_ADS_INSIGHTS_ENABLED).',
     http: 'GET /v1/creator/insights',
     ledgerSurface: null,
     client: 'Creator dashboard',

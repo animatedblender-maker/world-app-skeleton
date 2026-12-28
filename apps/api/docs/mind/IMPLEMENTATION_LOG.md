@@ -71,3 +71,9 @@ Full sklearn/registry training, ads/economy, GraphQL FeedItem, deep Guardian app
 ## Production
 
 Deploy via Render `ios-native` / `apps/api` when authorized. Until then, local `/mind` is the admin surface.
+
+## §14 Ads audit on creator insights (partial)
+
+- Extended `mind-creator-insights.ts`: organic block unchanged; `economy.ads` audit from `ad_advertisers` / `ad_campaigns` / `ad_impressions` when `MIND_ADS_INSIGHTS_ENABLED` (default on).
+- No payout math, no rank auction, no Masquerade signals.
+- Gap matrix + `/mind` GAPS row → partial; `mindAdsInsights` flag on `/mind/api/status`.
