@@ -370,7 +370,8 @@ struct ReelsPagerCard: View {
     /// Optimistic gravity before `onVideoSize`. Default **fit** so landscape ShortForm never
     /// mounts zoom-cropped (clips the bottom dock). Size callback may switch to fill
     /// for true vertical TikTok packs.
-    @State private var useFill: Bool = false
+    /// Optimistic fill under the notch (TikTok / Reels). Landscape may flip to fit after measure.
+    @State private var useFill: Bool = true
     /// Feed→Sparks continue: sticky for this focus so clearing pool flags doesn't flip
     /// `restartFromBeginningToken` and force seek-to-0 (that was the black blink).
     @State private var feedHandoffSticky: Bool
@@ -417,8 +418,8 @@ struct ReelsPagerCard: View {
         }
     }
 
-    /// Optimistic before measure: fit (no crop). Portrait packs flip to fill in `noteVideoSize`.
-    private var prefersFillUntilMeasured: Bool { false }
+    /// Optimistic before measure: **fill** under the notch. Wide packs may flip to fit in `noteVideoSize`.
+    private var prefersFillUntilMeasured: Bool { true }
 
     private var isFeedHandoffContinue: Bool {
         // Sticky / exact-id continue only — never blanket hasContinuingParked (old-spark flash).
@@ -544,6 +545,8 @@ struct ReelsPagerCard: View {
         ZStack(alignment: .bottom) {
             filmStage
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Fill under Dynamic Island — do NOT use `.ignoresSafeArea(.all)` (widens past screen).
+                .ignoresSafeArea(edges: .top)
                 .clipped()
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2) {
