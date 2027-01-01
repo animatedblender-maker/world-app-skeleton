@@ -40,7 +40,7 @@ struct NotificationsPanelView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 8) {
-                        ForEach(appState.notifications) { notification in
+                        ForEach(appState.notifications.filter { !$0.isMessageType }) { notification in
                             Button {
                                 // Open destination on the main actor immediately.
                                 Task { @MainActor in
