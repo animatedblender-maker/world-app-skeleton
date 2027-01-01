@@ -86,6 +86,33 @@ import { VideoPlayerComponent } from './video-player.component';
               <button
                 type="button"
                 role="menuitem"
+                class="overflow-item"
+                *ngIf="!isOwnPost"
+                (click)="whyThisPost()"
+              >
+                Why this post
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                class="overflow-item"
+                *ngIf="!isOwnPost"
+                (click)="hidePost()"
+              >
+                Hide post
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                class="overflow-item"
+                *ngIf="!isOwnPost"
+                (click)="notInterested()"
+              >
+                Not interested
+              </button>
+              <button
+                type="button"
+                role="menuitem"
                 class="overflow-item danger"
                 *ngIf="!isOwnPost"
                 (click)="reportPost()"
@@ -880,6 +907,12 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
   @Output() clipViewed = new EventEmitter<CountryPost>();
   /** Parent should drop this post — media URL failed to load (no fallback art). */
   @Output() mediaFailed = new EventEmitter<CountryPost>();
+  /** Home ⋯ — hide this post (local + ranking signal). */
+  @Output() hideRequested = new EventEmitter<CountryPost>();
+  /** Home ⋯ — not interested (hide + mute creator + ranking signal). */
+  @Output() notInterestedRequested = new EventEmitter<CountryPost>();
+  /** Home ⋯ — why this post (parent shows explain UI). */
+  @Output() whyRequested = new EventEmitter<CountryPost>();
 
   @ViewChild('photoLightbox') photoLightboxRef?: ElementRef<HTMLElement>;
 
@@ -1002,6 +1035,24 @@ export class MatteryaPostCardComponent implements OnInit, OnChanges, OnDestroy {
     } catch {
       // keep silent — report is best-effort from the card
     }
+  }
+
+  hidePost(): void {
+    this.closeOverflow();
+    if (!this.post?.id || this.isOwnPost) return;
+    this.hideRequested.emit(this.post);
+  }
+
+  notInterested(): void {
+    this.closeOverflow();
+    if (!this.post?.id || this.isOwnPost) return;
+    this.notInterestedRequested.emit(this.post);
+  }
+
+  whyThisPost(): void {
+    this.closeOverflow();
+    if (!this.post?.id || this.isOwnPost) return;
+    this.whyRequested.emit(this.post);
   }
 
   /**

@@ -103,6 +103,7 @@ final class FeedFeedbackStore {
     }
 
     /// Not interested — hide post and mildly suppress the creator.
+    /// Durable: merges author into server `mutedCreators` so ranking honors it across devices.
     func notInterested(post: CountryPost) {
         guard !post.id.isEmpty else { return }
         notInterestedPostIDs.insert(post.id)
@@ -121,6 +122,11 @@ final class FeedFeedbackStore {
             ]
         )
         SparkDiscoveryEngine.markImpressed(post.id)
+        let authorID = post.authorID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !authorID.isEmpty else { return }
+        Task {
+            _ = await MindInterestClient.patchInterests(mutedCreators: [authorID], replace: false)
+        }
     }
 
     func filterOutFeedback(_ posts: [CountryPost]) -> [CountryPost] {

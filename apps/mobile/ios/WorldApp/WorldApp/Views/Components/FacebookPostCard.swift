@@ -41,6 +41,8 @@ struct FacebookPostCard: View {
     @State private var showEditSheet = false
     @State private var showDeleteConfirm = false
     @State private var showReportConfirm = false
+    @State private var showWhyAlert = false
+    @State private var whyMessage = "Loading…"
     @State private var actionBusy = false
     @State private var actionMessage: String?
     /// Instagram-style pinch on the photo — lifts above clip until release.
@@ -559,6 +561,11 @@ struct FacebookPostCard: View {
         .matteryaReportDialog("Report this post", isPresented: $showReportConfirm) { reason in
             Task { await reportPost(reason: reason) }
         }
+        .alert("Why you're seeing this", isPresented: $showWhyAlert) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(whyMessage)
+        }
     }
 
     private var authorHeader: some View {
@@ -792,6 +799,11 @@ struct FacebookPostCard: View {
                 Button("Delete", role: .destructive) { showDeleteConfirm = true }
             }
             if !isOwnPost {
+                Button {
+                    Task { await loadWhyThisPost() }
+                } label: {
+                    Label("Why this post", systemImage: "info.circle")
+                }
                 if onHide != nil {
                     Button {
                         onHide?(post.id)
@@ -825,6 +837,15 @@ struct FacebookPostCard: View {
         }
         .buttonStyle(.plain)
         .disabled(actionBusy)
+    }
+
+    private func loadWhyThisPost() async {
+        whyMessage = "Loading…"
+        showWhyAlert = true
+        let reasons = await MindInterestClient.whyPost(postId: post.id)
+        whyMessage = reasons.isEmpty
+            ? "Shown to explore new posts on Matterya."
+            : reasons.joined(separator: "\n")
     }
 
     private var usesYouTubeVideoFrame: Bool {

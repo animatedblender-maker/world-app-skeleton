@@ -34,6 +34,7 @@ import {
 } from '../core/services/surface-page.service';
 import { ContentCacheService } from '../core/services/content-cache.service';
 import { EngagementBatchService } from '../core/services/engagement-batch.service';
+import { MindInterestService } from '../core/services/mind-interest.service';
 import { PostDetailWarmService } from '../core/services/post-detail-warm.service';
 import { RemoteConfigService } from '../core/services/remote-config.service';
 import { HubsPlaybackService } from '../hubs/hubs-playback.service';
@@ -285,6 +286,9 @@ import {
               (openSpark)="openSpark($event)"
               (clipViewed)="onClipViewed($event)"
               (mediaFailed)="onMediaFailed($event)"
+              (hideRequested)="onHidePost($event)"
+              (notInterestedRequested)="onNotInterested($event)"
+              (whyRequested)="onWhyPost($event)"
             ></app-matterya-post-card>
           </div>
 
@@ -938,8 +942,11 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
    * Storage key kept as `matterya.home.viewed.v1` for continuity with prior video ledger.
    */
   private viewedVideoIds = new Set<string>();
+  /** Hide / Not interested — local suppress across refresh (iOS FeedFeedbackStore). */
+  private suppressedIds = new Set<string>();
   private static readonly HOME_VIEWED_KEY = 'matterya.home.viewed.v1';
   private static readonly HOME_LAST_HEAD_KEY = 'matterya.home.lastHead.v1';
+  private static readonly HOME_FEEDBACK_KEY = 'matterya.home.feedback.v1';
   /** Image cards have no onClipViewed — mark seen after a short focus dwell. */
   private static readonly IMAGE_SEEN_DWELL_MS = 900;
   private imageSeenTimer: ReturnType<typeof setTimeout> | null = null;
@@ -980,6 +987,7 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
     private router: Router,
     private cdr: ChangeDetectorRef,
     private engagement: EngagementBatchService,
+    private mindInterest: MindInterestService,
     private remoteConfig: RemoteConfigService,
     private contentCache: ContentCacheService,
     private media: MediaService,
@@ -996,6 +1004,7 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
 
   async ngOnInit(): Promise<void> {
     void this.remoteConfig.refreshIfNeeded();
+    this.loadSuppressedFeedback();
     // Share Sparks + Home viewed ledgers (iOS FILO / endless unwatched).
     try {
       for (const id of this.contentCache.getViewedIds('matterya.sparks.viewed.v1')) {
@@ -1956,7 +1965,11 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
   private scrubFeedPosts(posts: CountryPost[]): CountryPost[] {
     return keepUsableFeedMedia(
       (posts || []).filter(
-        (p) => !!p?.id && !this.postsService.isMoment(p) && !isAdultPost(p)
+        (p) =>
+          !!p?.id &&
+          !this.suppressedIds.has(p.id) &&
+          !this.postsService.isMoment(p) &&
+          !isAdultPost(p)
       )
     );
   }
@@ -1969,6 +1982,68 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
     this.posts = next;
     this.persistHomeCache();
     this.paint();
+  }
+
+  onHidePost(post: CountryPost): void {
+    this.suppressHomePost(post, 'hide');
+  }
+
+  onNotInterested(post: CountryPost): void {
+    this.suppressHomePost(post, 'not_interested');
+    const authorId = String(post.author_id || post.author?.user_id || '').trim();
+    if (authorId) {
+      void this.mindInterest.muteCreators([authorId]);
+    }
+  }
+
+  async onWhyPost(post: CountryPost): Promise<void> {
+    if (!post?.id) return;
+    const reasons = await this.mindInterest.whyPost(post.id);
+    const lines = reasons.length
+      ? reasons.map((r) => r.label).join('\n')
+      : 'Shown to explore new posts on Matterya.';
+    window.alert(`Why you're seeing this\n\n${lines}`);
+  }
+
+  private suppressHomePost(
+    post: CountryPost,
+    kind: 'hide' | 'not_interested'
+  ): void {
+    if (!post?.id) return;
+    this.suppressedIds.add(post.id);
+    this.persistSuppressedFeedback();
+    this.engagement.enqueueRecommendation(kind, {
+      contentId: post.id,
+      authorId: post.author_id || post.author?.user_id || null,
+      surface: this.feedSurface || 'home_for_you',
+      meta: { action: kind },
+    });
+    this.posts = this.posts.filter((p) => p.id !== post.id);
+    this.persistHomeCache();
+    this.paint();
+  }
+
+  private loadSuppressedFeedback(): void {
+    try {
+      const raw = localStorage.getItem(FeedPageComponent.HOME_FEEDBACK_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      this.suppressedIds = new Set(
+        Array.isArray(parsed) ? parsed.map(String).filter(Boolean) : []
+      );
+    } catch {
+      this.suppressedIds = new Set();
+    }
+  }
+
+  private persistSuppressedFeedback(): void {
+    try {
+      localStorage.setItem(
+        FeedPageComponent.HOME_FEEDBACK_KEY,
+        JSON.stringify([...this.suppressedIds].slice(-2000))
+      );
+    } catch {
+      // ignore quota
+    }
   }
 
   /** Instant Home paint from ContentCache — no skeleton when cache is warm. */

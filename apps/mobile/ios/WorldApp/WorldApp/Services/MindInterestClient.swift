@@ -73,6 +73,24 @@ enum MindInterestClient {
         return json?["ok"] as? Bool == true
     }
 
+    /// Why you're seeing this Home card — heuristic + recent decision log.
+    static func whyPost(postId: String) async -> [String] {
+        let id = postId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { return [] }
+        guard let json = await getJSON(
+            path: "/v1/recommendation/why-post",
+            query: ["postId": id]
+        ) else { return [] }
+        guard json["ok"] as? Bool == true,
+              let reasons = json["reasons"] as? [[String: Any]]
+        else { return [] }
+        return reasons.compactMap { row in
+            let label = (row["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let label, !label.isEmpty { return label }
+            return (row["code"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }.filter { !$0.isEmpty }
+    }
+
     static func suggestPeople(limit: Int = 12, countryCode: String? = nil) async -> [PersonSuggestion] {
         var q = ["limit": String(limit)]
         if let countryCode, !countryCode.isEmpty { q["country"] = countryCode }
