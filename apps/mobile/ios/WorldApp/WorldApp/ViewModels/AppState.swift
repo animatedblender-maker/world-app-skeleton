@@ -1315,9 +1315,10 @@ final class AppState {
 
         let before = messagesUnreadCount
         await refreshUnreadCounts()
-        // If server refresh failed or raced ahead of last_read_at, clear locally for this open.
-        if !listed || messagesUnreadCount == before, before > 0 {
-            messagesUnreadCount = 0
+        // listMessages advanced last_read_at but unread query can race — retry once if unchanged.
+        if listed, before > 0, messagesUnreadCount == before {
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            await refreshUnreadCounts()
         }
         await syncAppIconBadge()
     }
