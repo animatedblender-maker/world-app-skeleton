@@ -542,6 +542,139 @@ export async function refreshAllOfficialWelcomeBodies(): Promise<{
   };
 }
 
+/** Happy New Year 2027 — official Feed post. */
+export const HAPPY_NEW_YEAR_2027_POST_BODY = [
+  '**Happy New Year from all of us at Matterya.**',
+  '',
+  'Thank you for being here — for the conversations, the questions, the disagreements, and the quiet moments of honesty that make this place feel alive.',
+  '',
+  '2027 is a blank page. Fill it with curiosity, courage, and the kinds of conversations the world still needs.',
+  '',
+  "Wherever you are, and whoever you're becoming — we're glad you're part of Matterya.",
+  '',
+  "**Here's to a freer, kinder, more interesting year.**",
+  '',
+  '**Matterya Team**',
+].join('\n');
+
+/** Happy New Year 2027 — DM from @matterya to every member. */
+export const HAPPY_NEW_YEAR_2027_MESSAGE = [
+  '**Happy New Year!**',
+  '',
+  "From everyone at Matterya — thank you for being part of this community.",
+  '',
+  "We hope 2027 brings you good people, honest conversations, and a little more room to be yourself.",
+  '',
+  "We're glad you're here. Let's make this year count.",
+  '',
+  '**Matterya Team**',
+].join('\n');
+
+/**
+ * Send a one-shot official DM (not the welcome). Idempotent by body prefix marker
+ * so re-runs do not spam the same blast.
+ */
+export async function sendMatteryaBroadcastMessage(
+  recipientUserId: string,
+  body: string,
+  opts?: { idempotencyPrefix?: string }
+): Promise<{ conversationId: string; messageId: string; created: boolean }> {
+  const officialId = await ensureMatteryaOfficialUser();
+  if (!recipientUserId || recipientUserId === officialId) {
+    throw new Error('invalid_recipient');
+  }
+  await ensureConversationSurfaceColumn();
+  const prefix = (opts?.idempotencyPrefix ?? body.slice(0, 48)).trim();
+
+  const prior = await pool.query<{ conversation_id: string; message_id: string }>(
+    `
+    select c.id::text as conversation_id, m.id::text as message_id
+    from public.conversations c
+    join public.conversation_members a on a.conversation_id = c.id and a.user_id = $1::uuid
+    join public.conversation_members b on b.conversation_id = c.id and b.user_id = $2::uuid
+    join public.messages m on m.conversation_id = c.id and m.sender_id = $1::uuid
+    where c.is_direct = true
+      and coalesce(c.surface, 'primary') = 'primary'
+      and ltrim(m.body) like $3
+    order by m.created_at desc
+    limit 1
+    `,
+    [officialId, recipientUserId, `${prefix}%`]
+  );
+  if (prior.rows[0]) {
+    return {
+      conversationId: prior.rows[0].conversation_id,
+      messageId: prior.rows[0].message_id,
+      created: false,
+    };
+  }
+
+  const svc = new MessagesService();
+  const convo = await startOfficialConversation(officialId, recipientUserId, 'primary');
+  const msg = await svc.sendMessage(convo, officialId, { body });
+  return { conversationId: convo, messageId: msg.id, created: true };
+}
+
+/** Create (or return) the Happy New Year 2027 official Feed post. */
+export async function ensureHappyNewYear2027Post(): Promise<string> {
+  const officialId = await ensureMatteryaOfficialUser();
+  const marker = '**Happy New Year from all of us at Matterya.**';
+  const { rows: existing } = await pool.query<{ id: string; body: string | null }>(
+    `
+    select id::text as id, body
+    from public.posts
+    where author_id = $1::uuid
+      and ltrim(coalesce(body, '')) like $2
+    order by created_at desc
+    limit 1
+    `,
+    [officialId, `${marker}%`]
+  );
+  if (existing[0]?.id) {
+    if (existing[0].body !== HAPPY_NEW_YEAR_2027_POST_BODY) {
+      await pool.query(
+        `update public.posts set body = $2, updated_at = now() where id = $1::uuid`,
+        [existing[0].id, HAPPY_NEW_YEAR_2027_POST_BODY]
+      );
+    }
+    return existing[0].id;
+  }
+
+  // Match the existing official welcome post category (NOT NULL on prod).
+  const { rows: catRows } = await pool.query<{ category_id: string }>(
+    `
+    select category_id::text as category_id
+    from public.posts
+    where author_id = $1::uuid and category_id is not null
+    order by created_at asc
+    limit 1
+    `,
+    [officialId]
+  );
+  const categoryId =
+    catRows[0]?.category_id ??
+    (
+      await pool.query<{ id: string }>(
+        `select id::text as id from public.categories order by created_at asc nulls last limit 1`
+      )
+    ).rows[0]?.id;
+  if (!categoryId) throw new Error('no_category_for_official_post');
+
+  const { rows } = await pool.query<{ id: string }>(
+    `
+    insert into public.posts
+      (author_id, category_id, country_name, country_code, title, body, visibility, moderation_status)
+    values
+      ($1::uuid, $2::uuid, 'Global', 'GL', null, $3, 'public', 'active')
+    returning id::text as id
+    `,
+    [officialId, categoryId, HAPPY_NEW_YEAR_2027_POST_BODY]
+  );
+  const id = rows[0]?.id;
+  if (!id) throw new Error('failed_create_happy_new_year_post');
+  return id;
+}
+
 /** Default avatar path from the iOS app icon asset. */
 export function defaultOfficialAvatarPath(): string {
   const here = path.dirname(fileURLToPath(import.meta.url));
