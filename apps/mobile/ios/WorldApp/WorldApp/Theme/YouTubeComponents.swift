@@ -430,7 +430,7 @@ struct SparksStripTile: View {
     let post: CountryPost
     var width: CGFloat = 108
     var height: CGFloat = 192
-    /// Feed: black tiles only (no posters).
+    /// Feed Sparks for you: true → Frame0 / CDN first-frame (never leave black forever).
     var showsPoster: Bool = true
     let onTap: () -> Void
 

@@ -91,15 +91,15 @@ struct FeedView: View {
             // Fallback if paint happened only at end of reshape (cold empty cache).
             store.noteLaunchPaintMilestonesIfNeeded(source: "feed_task_post_reshape")
             // Audible autoplay unlocks from WorldAppApp after splash dismiss — not here.
-            // Strip network + thumbs only after Feed AV gate opens (no Frame0 under splash).
+            // Strip network + thumbs after AV gate; Frame0 uses allowDuringFeedFilm so
+            // Sparks-for-you tiles are not stuck black once film owns the radio.
             Task { @MainActor in
                 for _ in 0..<40 {
                     if FeedVideoFocus.shared.allowsFeedAVWarm { break }
                     try? await Task.sleep(nanoseconds: 100_000_000)
                 }
                 guard FeedVideoFocus.shared.allowsFeedAVWarm else { return }
-                try? await Task.sleep(nanoseconds: 800_000_000)
-                prefetchStripThumbnails()
+                try? await Task.sleep(nanoseconds: 400_000_000)
                 await refreshFeedReels(network: true)
                 refreshNewOnPlay()
                 await refreshContinueWatching(network: false)
@@ -430,10 +430,11 @@ struct FeedView: View {
                     maxPixelSize: 360,
                     aggressive: false
                 )
-                // First-frame strip thumbs — tiny Frame0 band only (visible lead).
+                // First-frame strip thumbs — tiny Frame0 band (CDN miss → signed webp).
                 Task {
                     await Frame0PosterResolver.shared.prefetch(
-                        postIDs: Array(reels.prefix(8).map(\.id))
+                        postIDs: Array(reels.prefix(8).map(\.id)),
+                        allowDuringFeedFilm: true
                     )
                 }
             }
@@ -519,8 +520,7 @@ struct FeedView: View {
         }
 
         // Same discovery rank as Sparks player — unviewed only.
-        // Do not hard-exclude last strip head here; demote it below so the rail
-        // still fills when the pager is thin.
+        // Demote last strip head; prefer unseen IDs so the rail rotates.
         let ranked = SparkDiscoveryEngine.rankForDiscovery(
             pool.filter {
                 ReelsRankingEngine.isSparkEligible($0)
@@ -531,7 +531,7 @@ struct FeedView: View {
         var seen = Set<String>()
         var fresh: [CountryPost] = []
         var stale: [CountryPost] = []
-        let recentHead = Set(previouslyShown.prefix(12))
+        let recentHead = Set(previouslyShown.prefix(16))
         for post in ranked {
             guard seen.insert(post.id).inserted else { continue }
             guard !SparkDiscoveryEngine.isViewed(post) else { continue }
@@ -540,9 +540,16 @@ struct FeedView: View {
             } else {
                 fresh.append(post)
             }
-            if fresh.count + stale.count >= 14 { break }
+            if fresh.count >= 12 { break }
+            if fresh.count + stale.count >= 20 { break }
         }
-        let merged = Array((fresh + stale).prefix(12))
+        // Need ≥8 new tiles before padding with last-shown — otherwise sticky same clips.
+        var merged = Array(fresh.prefix(12))
+        if merged.count < 8 {
+            for post in stale where merged.count < 12 {
+                merged.append(post)
+            }
+        }
         if !merged.isEmpty {
             feedReels = merged
             Self.writeStripShownIDs(merged.map(\.id))
@@ -554,7 +561,10 @@ struct FeedView: View {
             )
             let frame0IDs = merged.prefix(8).map(\.id)
             Task {
-                await Frame0PosterResolver.shared.prefetch(postIDs: Array(frame0IDs))
+                await Frame0PosterResolver.shared.prefetch(
+                    postIDs: Array(frame0IDs),
+                    allowDuringFeedFilm: true
+                )
             }
         }
     }
@@ -585,7 +595,10 @@ struct FeedView: View {
         if !sparks.isEmpty {
             ImageCache.shared.prefetchPostThumbnails(sparks, maxPixelSize: 360, aggressive: false)
             Task {
-                await Frame0PosterResolver.shared.prefetch(postIDs: sparks.map(\.id))
+                await Frame0PosterResolver.shared.prefetch(
+                    postIDs: sparks.map(\.id),
+                    allowDuringFeedFilm: true
+                )
             }
         }
         if !hubs.isEmpty {

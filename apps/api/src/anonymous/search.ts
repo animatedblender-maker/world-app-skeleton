@@ -129,21 +129,21 @@ export async function searchMasquerade(opts: {
         and s.status in ('active', 'read_only')
         and s.visibility = 'adult_public'
         and s.admission = 'free'
+        -- Posts: title + body only (never author / space slug / space title).
         and (
-          lower(a.username) like $2 escape '\\'
-          or lower(coalesce(p.title, '')) like $2 escape '\\'
-          or lower(s.slug) like $2 escape '\\'
-          or lower(s.title) like $2 escape '\\'
-          or ($3::int >= 3 and (
-            lower(coalesce(p.title, '')) like $1 escape '\\'
-            or lower(a.username) like $1 escape '\\'
-            or lower(left(p.body, 280)) like $1 escape '\\'
-          ))
+          lower(coalesce(p.title, '')) like $1 escape '\\'
+          or lower(p.body) like $1 escape '\\'
         )
-      order by p.created_at desc
-      limit $4
+      order by
+        case
+          when lower(coalesce(p.title, '')) like $2 escape '\\' then 0
+          when lower(coalesce(p.title, '')) like $1 escape '\\' then 1
+          else 2
+        end,
+        p.created_at desc
+      limit $3
       `,
-      [contains, prefix, qLower.length, limit]
+      [contains, prefix, limit]
     ),
   ]);
 
