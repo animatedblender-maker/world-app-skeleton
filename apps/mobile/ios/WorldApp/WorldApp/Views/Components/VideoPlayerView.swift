@@ -3222,17 +3222,20 @@ struct InFrameVideoPlayer: View {
         .onReceive(NotificationCenter.default.publisher(for: .feedVideoFocusDidChange)) { _ in
             refreshFocusWinner()
             adoptSplashWarmFrameIfReady()
-            let alreadyOn = playGate
-            syncPlayGate(immediate: true)
-            if alreadyOn, playGate, sharesFeedMute, !isMuted, shouldPlay,
-               FeedVideoFocus.shared.allowsFeedAVWarm {
-                activatePlaybackAudioIfNeeded(unmuted: true)
+            // Sparks→Feed soft-silence can leave playGate true while the keep tip is paused —
+            // force wasOff remount so warm/unmute runs again.
+            if playGate, sharesFeedMute, shouldPlay, FeedVideoFocus.shared.allowsFeedAVWarm {
+                playGate = false
             }
+            syncPlayGate(immediate: true)
         }
         .onReceive(NotificationCenter.default.publisher(for: .feedAutoplayDidUnlock)) { _ in
             // Seamless splash→Feed: mount paused frame 0 the instant unlock fires.
             adoptSplashWarmFrameIfReady()
             refreshFocusWinner()
+            if playGate, sharesFeedMute {
+                playGate = false
+            }
             syncPlayGate(immediate: true)
         }
         .onReceive(NotificationCenter.default.publisher(for: .feedSplashLayerPaint)) { _ in
