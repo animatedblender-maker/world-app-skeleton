@@ -831,6 +831,9 @@ struct ConversationView: View {
             try? await Task.sleep(nanoseconds: 60_000_000)
             await MainActor.run { requestScrollToBottom() }
             await PushNotificationService.shared.clearDeliveredNotifications(forConversation: conversation.id)
+            // listMessages advanced last_read_at — refresh Messages tab badge (clear may have raced).
+            await appState.refreshUnreadCounts()
+            await appState.syncAppIconBadge()
         } catch {
             await MainActor.run {
                 // Keep disk/memory cache on timeout — never leave an empty forever-spinner.

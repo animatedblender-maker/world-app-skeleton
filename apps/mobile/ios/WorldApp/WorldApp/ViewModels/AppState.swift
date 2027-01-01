@@ -1281,14 +1281,25 @@ final class AppState {
 
         // listMessages (no `before`) updates conversation_members.last_read_at for this
         // thread only — must run before refreshUnreadCounts or the badge sticks.
-        _ = try? await MessagesService.shared.listMessages(
-            conversationID: trimmed,
-            limit: 40,
-            hydrateMedia: false
-        )
+        // Retry: a swallowed list failure left Messages tab badge sticky even when mark-read OK.
+        var listed = false
+        for attempt in 0..<2 {
+            do {
+                _ = try await MessagesService.shared.listMessages(
+                    conversationID: trimmed,
+                    limit: 40,
+                    hydrateMedia: false
+                )
+                listed = true
+                break
+            } catch {
+                if attempt == 0 {
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                }
+            }
+        }
 
         // Thread-scoped notification rows only — never wipe other conversations.
-        // Retry once — a single transport blip left the Messages tab badge sticky.
         var marked = false
         for attempt in 0..<2 {
             do {
@@ -1301,12 +1312,13 @@ final class AppState {
                 }
             }
         }
-        if !marked {
-            // Optimistic local bump so open-thread still clears the badge this session.
-            messagesUnreadCount = max(0, messagesUnreadCount - 1)
-        }
 
+        let before = messagesUnreadCount
         await refreshUnreadCounts()
+        // If server refresh failed or raced ahead of last_read_at, clear locally for this open.
+        if !listed || messagesUnreadCount == before, before > 0 {
+            messagesUnreadCount = 0
+        }
         await syncAppIconBadge()
     }
 
