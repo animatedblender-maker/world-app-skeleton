@@ -2085,10 +2085,12 @@ final class AppState {
             userInfo: ["postIDs": exportIDs]
         )
         _ = SparkWarmPool.shared.parkLiveExportCandidates(matching: exportIDs)
+        // Mark Feed tip/ahead continuing BEFORE soft-silence so silencePreservingContinue
+        // does not pause the keep buffers (park alone may miss Home tip ids).
+        SparkWarmPool.shared.retainForFeedReturn(keeping: keepIDs)
 
         // Mute/pause — keep items + continuing flags (do not hard-drain the pool).
         MediaPlaybackCoordinator.shared.silenceSparksDismissPreservingHubsMini()
-        SparkWarmPool.shared.retainForFeedReturn(keeping: keepIDs)
 
         var transaction = Transaction()
         transaction.disablesAnimations = true
