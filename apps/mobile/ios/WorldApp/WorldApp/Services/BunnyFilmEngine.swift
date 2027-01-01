@@ -75,10 +75,19 @@ final class BunnyFilmEngine {
             if !surfaceChanged, let p = slots[id]?.player, itemReady(p) { continue }
             evict(id)
         }
-        // Over cap: drop soft outside keep first, then oldest ready outside keep.
+        // Over cap: soft slots first, then stale claimed outside keep (Feed/Sparks
+        // cells used to leave claimed forever → slots=0 claimed=cap → black + crash).
         let cap = BunnyFilmBudget.maxSlots(for: surface)
-        while slots.count + claimed.count > cap, let victim = oldestEvictablePreferSoft() {
-            evict(victim)
+        while slots.count + claimed.count > cap {
+            if let victim = oldestEvictablePreferSoft() {
+                evict(victim)
+                continue
+            }
+            if let stale = oldestStaleClaim(except: posts[tip].postID) {
+                disposeClaim(stale)
+                continue
+            }
+            break
         }
 
         // Tip deep first, then neighbors.
@@ -246,6 +255,22 @@ final class BunnyFilmEngine {
             #endif
             return nil
         }
+        // Cap hard — coldClaim used to ignore claimed count → PlayerRemoteXPC + jetsam.
+        let cap = BunnyFilmBudget.maxSlots(for: activeSurface)
+        while slots.count + claimed.count >= cap {
+            if let victim = oldestEvictablePreferSoft() {
+                evict(victim)
+                continue
+            }
+            if let stale = oldestStaleClaim(except: postID) {
+                disposeClaim(stale)
+                continue
+            }
+            #if DEBUG
+            print("[BunnyFilm] coldSkip=\(postID.prefix(8)) reason=cap slots=\(slots.count) claimed=\(claimed.count)")
+            #endif
+            return nil
+        }
         let asset = AVURLAsset(url: play)
         let item = AVPlayerItem(asset: asset)
         item.preferredForwardBufferDuration = BunnyFilmBudget.forwardBufferWarm
@@ -289,7 +314,7 @@ final class BunnyFilmEngine {
         if continuing {
             // Feed→Sparks: keep playhead + rate — never rewind / never pause the handoff.
             slots[postID] = Slot(player: player, parkedAt: Date())
-            print("[BunnyFilm] parkContinue=\(postID.prefix(8)) t=\(String(format: "%.2f", player.currentTime().seconds)) rate=\(String(format: "%.2f", player.rate))")
+            print("[BunnyFilm] parkContinue=\(postID.prefix(8)) t=\(String(format: "%.2f", player.currentTime().seconds)) rate=\(String(format: "%.2f", player.rate)) slots=\(slots.count) claimed=\(claimed.count)")
             return
         }
         player.pause()
@@ -297,6 +322,9 @@ final class BunnyFilmEngine {
         player.volume = 0
         player.rate = 0
         slots[postID] = Slot(player: player, parkedAt: Date())
+        #if DEBUG
+        print("[BunnyFilm] park=\(postID.prefix(8)) slots=\(slots.count) claimed=\(claimed.count)")
+        #endif
         // Already frame-0 ready — skip seek/preroll (that re-entry logged warmSoft churn).
         if itemReady(player), Self.isAtStart(player) {
             Self.forcePausedLayerPaint(player)
@@ -504,11 +532,19 @@ final class BunnyFilmEngine {
         player.pause()
         MediaPlaybackCoordinator.shared.register(player)
 
-        // Cap total live players (parked + claimed). Inactive Feed peeks used to claim
-        // every ready slot while prepare kept filling slots → PlayerRemoteXPC + coldClaim.
+        // Cap total live players (parked + claimed). Stale claimed must be reclaimable
+        // or the pool sticks at slots=0 claimed=cap and every tip goes black.
         let cap = BunnyFilmBudget.maxSlots(for: activeSurface)
-        while slots.count + claimed.count >= cap, let victim = oldestEvictable() {
-            evict(victim)
+        while slots.count + claimed.count >= cap {
+            if let victim = oldestEvictable() {
+                evict(victim)
+                continue
+            }
+            if let stale = oldestStaleClaim(except: postID) {
+                disposeClaim(stale)
+                continue
+            }
+            break
         }
         if slots.count + claimed.count >= cap {
             player.replaceCurrentItem(with: nil)
@@ -673,6 +709,27 @@ final class BunnyFilmEngine {
             return id
         }
         return pool.min(by: { $0.value.parkedAt < $1.value.parkedAt })?.key
+    }
+
+    /// Claimed IDs outside keep/priority — safe to dispose when pool is stuck full.
+    private func oldestStaleClaim(except tipID: String) -> String? {
+        let stale = claimed.keys.filter {
+            $0 != tipID && !keepIDs.contains($0) && !priorityIDs.contains($0)
+        }
+        return stale.first
+    }
+
+    private func disposeClaim(_ postID: String) {
+        guard let p = claimed.removeValue(forKey: postID) else { return }
+        p.pause()
+        p.isMuted = true
+        p.volume = 0
+        p.rate = 0
+        p.replaceCurrentItem(with: nil)
+        MediaPlaybackCoordinator.shared.unregister(p)
+        #if DEBUG
+        print("[BunnyFilm] disposeClaim=\(postID.prefix(8))")
+        #endif
     }
 
     private func evict(_ postID: String) {
