@@ -572,7 +572,7 @@ struct YouTubeAppView: View {
             maxPixelSize: YouTubeMediaLayout.hubsListThumbMaxPixel
         )
         Task(priority: .utility) {
-            await Frame0PosterResolver.shared.prefetch(postIDs: strip.map(\.id))
+            await Frame0PosterResolver.shared.prefetch(postIDs: strip.map(\.id), allowDuringFeedFilm: true)
         }
     }
 
@@ -1367,7 +1367,8 @@ struct YouTubeAppView: View {
                 )
                 Task {
                     await Frame0PosterResolver.shared.prefetch(
-                        postIDs: Array(filtered.prefix(Self.hubsRailPrefetchCount).map(\.id))
+                        postIDs: Array(filtered.prefix(Self.hubsRailPrefetchCount).map(\.id)),
+                        allowDuringFeedFilm: true
                     )
                 }
             }
@@ -2461,7 +2462,7 @@ struct YouTubeAppView: View {
             .map(\.id)
         if !needFrame0.isEmpty {
             Task(priority: .utility) {
-                await Frame0PosterResolver.shared.prefetch(postIDs: needFrame0)
+                await Frame0PosterResolver.shared.prefetch(postIDs: needFrame0, allowDuringFeedFilm: true)
             }
         }
     }

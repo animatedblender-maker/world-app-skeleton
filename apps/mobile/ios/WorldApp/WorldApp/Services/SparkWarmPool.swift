@@ -350,7 +350,7 @@ final class SparkWarmPool {
 
     /// Sparks→Feed dismiss: pause/mute only — keep continuingIDs + decoded frames.
     func softSilencePreservingContinue() {
-        BunnyFilmEngine.shared.silenceAll(hard: true)
+        BunnyFilmEngine.shared.silenceAll(hard: false)
     }
 
     /// After dismiss: mute leftovers outside the Feed-return keep set (never wipe tip).

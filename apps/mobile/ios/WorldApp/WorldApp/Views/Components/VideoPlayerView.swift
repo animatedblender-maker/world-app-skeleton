@@ -172,9 +172,10 @@ struct VideoPlayerView: View {
             return false
         }
         let play = bunnyFilmURL
+        // Require Bunny / media.matterya hosts — bare http(s) took non-Bunny URLs into
+        // claim/coldClaim and stayed black forever on miss.
         return MediaURLResolver.looksLikeBunnyCDNURL(play)
             || play.host?.contains("matterya.com") == true
-            || play.scheme?.hasPrefix("http") == true
     }
 
     /// Progressive Bunny / media.matterya.com — not archive CDN.

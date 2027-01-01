@@ -97,7 +97,7 @@ final class SlugShelfStore {
                 band,
                 maxPixelSize: YouTubeMediaLayout.hubsListThumbMaxPixel
             )
-            await Frame0PosterResolver.shared.prefetch(postIDs: Array(band.prefix(1).map(\.id)))
+            await Frame0PosterResolver.shared.prefetch(postIDs: Array(band.prefix(1).map(\.id)), allowDuringFeedFilm: true)
         }
     }
 
@@ -215,7 +215,7 @@ final class SlugShelfStore {
             .map(\.id)
         if !needFrame0.isEmpty {
             Task {
-                await Frame0PosterResolver.shared.prefetch(postIDs: Array(needFrame0))
+                await Frame0PosterResolver.shared.prefetch(postIDs: Array(needFrame0), allowDuringFeedFilm: true)
             }
         }
 
@@ -353,7 +353,7 @@ final class SlugShelfStore {
                 .map(\.id)
             if !needFrame0.isEmpty {
                 Task {
-                    await Frame0PosterResolver.shared.prefetch(postIDs: Array(needFrame0))
+                    await Frame0PosterResolver.shared.prefetch(postIDs: Array(needFrame0), allowDuringFeedFilm: true)
                 }
             }
             return Page(items: posts, nextCursor: next, slugsUsed: slugsUsed, session: session)

@@ -509,7 +509,7 @@ struct PlayFeedLinkCard: View {
                 } else if liveFrame0URL == nil,
                           Frame0PosterCache.url(for: playPost.id) == nil {
                     // Upgrade YouTube hqdefault → Frame0 when pack path is ready.
-                    _ = await Frame0PosterResolver.shared.prefetch(postIDs: [playPost.id])
+                    _ = await Frame0PosterResolver.shared.prefetch(postIDs: [playPost.id], allowDuringFeedFilm: true)
                     applyFrame0CacheIfNeeded()
                 }
             }

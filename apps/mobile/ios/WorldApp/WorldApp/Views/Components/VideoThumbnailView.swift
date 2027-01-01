@@ -22,9 +22,9 @@ struct VideoThumbnailView: View {
 
     var body: some View {
         ZStack {
-            // Soft canvas until a real poster paints (black forever looked “broken”).
+            // Black under video thumbs — cream/canvas flash reads as white tiles on Sparks strip.
             if post.hasVideo {
-                Theme.canvasDeep
+                Theme.videoVoid
             }
 
             if let posterURL = resolvedPosterURL {
@@ -32,7 +32,7 @@ struct VideoThumbnailView: View {
                     url: posterURL,
                     maxPixelSize: maxPixelSize,
                     contentMode: contentMode,
-                    placeholder: post.hasVideo ? AnyView(Theme.canvasDeep) : placeholder,
+                    placeholder: post.hasVideo ? AnyView(Theme.videoVoid) : placeholder,
                     onLoadFailed: { failed in
                         failedPosterKeys.insert(failed.absoluteString)
                     }

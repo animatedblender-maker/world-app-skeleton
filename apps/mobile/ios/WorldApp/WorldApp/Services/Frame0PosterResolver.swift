@@ -143,14 +143,10 @@ actor Frame0PosterResolver {
             rememberNegative(key)
             return fallback
         }
-        // Feed autoplay owns the radio — defer singles (do NOT poison miss cache;
-        // Sparks-for-you strip + cells must still paint when batch lands).
-        let feedFilmPriority = await MainActor.run { FeedVideoFocus.shared.autoplayUnlocked }
-        if feedFilmPriority {
-            return fallback
-        }
-        // Batch circuit open → defer singles without poisoning. Strip `allowDuringFeedFilm`
-        // batch can still fill Frame0PosterCache after the cooldown.
+        // Batch circuit open → defer singles without poisoning. Prefetch with
+        // `allowDuringFeedFilm` can still fill Frame0PosterCache after the cooldown.
+        // Do not permanently defer singles while Feed film is unlocked — that left
+        // Hubs/Continue/strip miss recovery black forever (batch never re-hit the id).
         if Date() < batchCircuitOpenUntil {
             return fallback
         }

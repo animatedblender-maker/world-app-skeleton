@@ -226,7 +226,7 @@ struct SparkFeedCard: View {
                     InFrameVideoPlayer(
                         url: url,
                         posterURL: nil,
-                        placement: "reel",
+                        placement: nil,
                         countryCode: post.countryCode,
                         contentCountryCode: post.countryCode,
                         postID: post.id,

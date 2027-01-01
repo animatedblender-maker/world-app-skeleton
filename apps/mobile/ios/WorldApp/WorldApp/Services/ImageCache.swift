@@ -169,7 +169,7 @@ final class ImageCache: @unchecked Sendable {
         let frame0IDs = Array(frame0Source.prefix(cap))
         if !frame0IDs.isEmpty {
             Task {
-                await Frame0PosterResolver.shared.prefetch(postIDs: frame0IDs)
+                await Frame0PosterResolver.shared.prefetch(postIDs: frame0IDs, allowDuringFeedFilm: true)
             }
         }
     }
@@ -268,7 +268,7 @@ final class ImageCache: @unchecked Sendable {
         prefetchFeedURLs(posterURLs, maxPixelSize: max(maxPixelSize, 420), maxCount: 24, priority: .utility)
         if mintFrame0IfMissing, !missingFrame0IDs.isEmpty {
             Task {
-                await Frame0PosterResolver.shared.prefetch(postIDs: missingFrame0IDs)
+                await Frame0PosterResolver.shared.prefetch(postIDs: missingFrame0IDs, allowDuringFeedFilm: true)
             }
         }
     }
