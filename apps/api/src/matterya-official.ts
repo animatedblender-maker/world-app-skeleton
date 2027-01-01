@@ -443,6 +443,11 @@ async function startOfficialConversation(
 /**
  * Ensure the canonical @matterya Home feed welcome post exists and matches OFFICIAL_POST_BODY.
  * Returns the post id (for client one-time pin).
+ *
+ * Home must-see-once: any public post with author_id = official is injected into each
+ * real user's `/v1/feed` until `feed_video_delivery` records one `home_for_you` exposure
+ * (see `recommendation/matterya-official-must-see.ts`). Creating/updating here enrolls
+ * every real user automatically on their next Home open — no per-user fanout.
  */
 export async function ensureOfficialWelcomePost(): Promise<string> {
   const officialId = await ensureMatteryaOfficialUser();
@@ -615,7 +620,10 @@ export async function sendMatteryaBroadcastMessage(
   return { conversationId: convo, messageId: msg.id, created: true };
 }
 
-/** Create (or return) the Happy New Year 2027 official Feed post. */
+/**
+ * Create (or return) the Happy New Year 2027 official Feed post.
+ * Enrolls every real user for one Home Feed exposure via official must-see-once.
+ */
 export async function ensureHappyNewYear2027Post(): Promise<string> {
   const officialId = await ensureMatteryaOfficialUser();
   const marker = '**Happy New Year from all of us at Matterya.**';

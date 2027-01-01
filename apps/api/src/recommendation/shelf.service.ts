@@ -39,6 +39,10 @@ import {
 } from './mind-contracts.js';
 import type { CandidateMix } from './mind-candidates.js';
 import { assertSurfaceNamespace } from './mind-isolation.js';
+import {
+  loadUnseenOfficialHomePosts,
+  prependOfficialMustSee,
+} from './matterya-official-must-see.js';
 import { rankCandidates } from './rank.service.js';
 import {
   fetchHubsFollowGraphCandidates,
@@ -1852,19 +1856,51 @@ export async function fetchHomeFeedPage(input: {
         return true;
       })
     : woven;
-  let servedRows = wovenUnwatched.slice(0, want);
+
+  // @matterya official posts — every real user must see each one once on Home.
+  // Served first; ledger reserve marks them seen. Seeds / anon skipped.
+  let officialMustSee: RawPostRow[] = [];
+  if (viewerId) {
+    try {
+      officialMustSee = (await loadUnseenOfficialHomePosts({
+        viewerUserId: viewerId,
+        viewerEmail,
+        under18,
+        hasHubSlug: hasCol,
+      })) as RawPostRow[];
+      if (clientExclude.size && officialMustSee.length) {
+        officialMustSee = officialMustSee.filter(
+          (row) => !clientExclude.has(String(row.id).toLowerCase())
+        );
+      }
+    } catch (err: any) {
+      console.warn('[feed] official must-see failed', err?.message ?? err);
+      officialMustSee = [];
+    }
+  }
+
+  let servedRows = prependOfficialMustSee(
+    wovenUnwatched.slice(0, want),
+    officialMustSee
+  ).slice(0, want);
   let batchId: string | null = null;
   let deliveryPolicy: 'ledger' | 'cursor' = 'cursor';
   const requestId = newMindRequestId();
   assertSurfaceNamespace('home_for_you', 'public');
 
-  if (viewerId && wovenUnwatched.length && mindLedgerEnabled()) {
+  if (
+    viewerId &&
+    (wovenUnwatched.length || officialMustSee.length) &&
+    mindLedgerEnabled()
+  ) {
     const delivered = await loadDeliveredCanonicalKeys(viewerId, 'home_for_you');
     let eligible = wovenUnwatched.filter(
       (row) => !canonicalVideoAliasKeys(row).some((k) => delivered.has(k))
     );
     // Prefer share over original when both somehow remain.
     eligible = dedupeHomeMediaRows(eligible);
+    // Official must-see first so reserveDeliveryBatch always enrolls them.
+    eligible = prependOfficialMustSee(eligible, officialMustSee);
 
     if (eligible.length) {
       let rankedIds = eligible.map((r) => r.id);
@@ -1872,11 +1908,17 @@ export async function fetchHomeFeedPage(input: {
         const ranked = await rankCandidates({
           entityId: viewerId,
           surface: 'home_for_you',
-          candidateIds: rankedIds,
+          candidateIds: rankedIds.filter(
+            (id) => !officialMustSee.some((o) => o.id === id)
+          ),
           limit: Math.min(eligible.length, want * 2),
         });
         if (ranked.items.length) {
-          rankedIds = ranked.items.map((i) => i.id);
+          const officialIds = new Set(officialMustSee.map((o) => o.id));
+          rankedIds = [
+            ...officialMustSee.map((o) => o.id),
+            ...ranked.items.map((i) => i.id).filter((id) => !officialIds.has(id)),
+          ];
         }
       } catch (err: any) {
         console.warn('[feed] rankCandidates failed', err?.message ?? err);
@@ -1887,7 +1929,14 @@ export async function fetchHomeFeedPage(input: {
         .map((id) => byId.get(id))
         .filter((r): r is RawPostRow => !!r);
       // Ranker can re-cluster TikTok — re-weave for variety before delivery reserve.
-      const diversified = diversifyHomeRows(rankedRows, Math.min(rankedRows.length, want * 2));
+      // Keep official pins ahead of diversify scramble.
+      const diversified = prependOfficialMustSee(
+        diversifyHomeRows(
+          rankedRows.filter((r) => !officialMustSee.some((o) => o.id === r.id)),
+          Math.min(rankedRows.length, want * 2)
+        ),
+        officialMustSee
+      );
 
       const reserved = await reserveDeliveryBatch({
         userId: viewerId,
@@ -1901,10 +1950,18 @@ export async function fetchHomeFeedPage(input: {
       });
 
       if (reserved && reserved.videoIds.length) {
-        servedRows = diversifyHomeRows(
-          orderRowsByIds(diversified, reserved.videoIds),
-          want
+        const reservedOfficial = officialMustSee.filter((o) =>
+          reserved.videoIds.includes(o.id)
         );
+        servedRows = prependOfficialMustSee(
+          diversifyHomeRows(
+            orderRowsByIds(diversified, reserved.videoIds).filter(
+              (r) => !reservedOfficial.some((o) => o.id === r.id)
+            ),
+            want
+          ),
+          reservedOfficial
+        ).slice(0, want);
         batchId = reserved.batchId;
         deliveryPolicy = 'ledger';
       } else {
@@ -1915,6 +1972,7 @@ export async function fetchHomeFeedPage(input: {
       // Entire woven window already in the delivery ledger.
       // Keep items empty and advance cursors (hasMore below) so the client can
       // walk /v1/feed — never re-serve delivered ids (Home at-most-once).
+      // Official must-see already filtered against the ledger — if empty here, done.
       servedRows = [];
     }
   }
@@ -1922,8 +1980,21 @@ export async function fetchHomeFeedPage(input: {
   // Ledger / weave produced zero video rows — fill with image cards only so the
   // client does not hit items=[] (scroll stall). Never re-serve ledger-delivered video.
   if (!servedRows.length && imageRows.length) {
-    servedRows = dedupeHomeImageRows(imageRows).slice(0, want);
-    deliveryPolicy = 'cursor';
+    servedRows = prependOfficialMustSee(
+      dedupeHomeImageRows(imageRows),
+      officialMustSee
+    ).slice(0, want);
+    deliveryPolicy = officialMustSee.length ? deliveryPolicy : 'cursor';
+  }
+
+  // Final pin: keep reserved official must-see at the front after diversify/fill.
+  if (officialMustSee.length && servedRows.length) {
+    const present = officialMustSee.filter((o) =>
+      servedRows.some((r) => r.id === o.id)
+    );
+    if (present.length) {
+      servedRows = prependOfficialMustSee(servedRows, present).slice(0, want);
+    }
   }
 
   const items = servedRows.map((row) => rowToCard(row, classifyRow(row)));
