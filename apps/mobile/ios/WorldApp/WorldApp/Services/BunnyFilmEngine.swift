@@ -338,6 +338,28 @@ final class BunnyFilmEngine {
         }
     }
 
+    /// Sparks→Feed: mute all; pause only IDs outside the continue set so tip keep
+    /// buffers stay at playhead (rate preserved) for unlock remount/handoff.
+    func silencePreservingContinue(_ continuing: Set<String>) {
+        for (id, slot) in slots {
+            let p = slot.player
+            p.isMuted = true
+            p.volume = 0
+            if !continuing.contains(id), p.rate > 0.01 {
+                p.pause()
+                p.rate = 0
+            }
+        }
+        for (id, p) in claimed {
+            p.isMuted = true
+            p.volume = 0
+            if !continuing.contains(id), p.rate > 0.01 {
+                p.pause()
+                p.rate = 0
+            }
+        }
+    }
+
     /// Mute/pause everyone except Feed-return keep set (tip + neighbors stay claimable).
     func silenceExcept(keeping ids: Set<String>) {
         for (id, slot) in slots where !ids.contains(id) {
