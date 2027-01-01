@@ -11,7 +11,8 @@ struct VideoPlayerView: View {
     var countryCode: String? = nil
     var contentCountryCode: String? = nil
     var postID: String? = nil
-    var adsEnabled: Bool = true
+    /// Off by default — Feed/Hubs must opt in. Accidental true + placement blocked chrome.
+    var adsEnabled: Bool = false
     var isActive: Bool = true
     var loops: Bool = false
     var muted: Bool = false

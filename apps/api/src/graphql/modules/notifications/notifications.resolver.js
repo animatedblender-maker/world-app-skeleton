@@ -34,6 +34,15 @@ export const notificationsResolvers = {
       return await svc().markRead(user.id, args.id);
     },
 
+    markConversationNotificationsRead: async (_, args, ctx) => {
+      const user = requireAuth(ctx);
+      if (!args?.conversationId) throw new Error('conversationId is required');
+      return await svc().markConversationMessageNotificationsRead(
+        user.id,
+        args.conversationId
+      );
+    },
+
     markAllNotificationsRead: async (_, __, ctx) => {
       const user = requireAuth(ctx);
       return await svc().markAllRead(user.id);

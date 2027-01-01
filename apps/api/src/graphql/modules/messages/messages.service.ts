@@ -353,6 +353,12 @@ export class MessagesService {
         `,
         [conversationId, userId]
       );
+      // Keep type=message notification rows in sync with chat read — bell is social-only
+      // (notificationsUnreadCount already excludes message), but stale unread DM rows confuse
+      // clients that scan the raw notifications list.
+      await this.notifications
+        .markConversationMessageNotificationsRead(userId, conversationId)
+        .catch(() => 0);
     }
     const safeLimit = Math.max(1, Math.min(500, limit || 30));
     const params: Array<string | number> = [conversationId, safeLimit];

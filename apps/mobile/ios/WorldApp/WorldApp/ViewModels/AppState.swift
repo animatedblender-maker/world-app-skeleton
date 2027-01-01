@@ -49,11 +49,14 @@ final class AppState {
     /// Masquerade alerts + Masquerade Inbox DMs — drives the Masquerade tab red dot.
     var masqueradeUnreadCount = 0
 
+    /// Bell / letters badge — social only (like/comment/follow). Never DMs.
+    /// `notifications` is already message-filtered; API `notificationsUnreadCount` also excludes `type=message`.
     var effectiveNotificationsUnreadCount: Int {
         let socialUnread = notifications.filter { !$0.isMessageType && $0.isUnread }.count
         if !notifications.isEmpty {
             return socialUnread
         }
+        // List empty (cold start or only DMs filtered out) — trust social-only server count.
         return notificationsUnreadCount
     }
     var followingIDs: Set<String> = []
