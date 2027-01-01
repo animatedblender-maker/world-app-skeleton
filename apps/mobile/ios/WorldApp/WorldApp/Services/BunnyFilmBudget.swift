@@ -22,8 +22,8 @@ enum BunnyFilmBudget {
     private static var splashPreload: Bool { SplashPreloadGate.isActive }
 
     /// Spec §4.1 light: tip + next. Fat ahead piles lag scroll.
+    /// Splash preload wins over ColdOpen — enter must keep tip+neighbors claimable.
     static func ahead(for surface: Surface) -> Int {
-        if ColdOpenGate.isActive { return 1 }
         if splashPreload {
             switch surface {
             case .feed: return isConstrained ? 2 : 3
@@ -31,6 +31,7 @@ enum BunnyFilmBudget {
             case .hubs: return isConstrained ? 1 : 2
             }
         }
+        if ColdOpenGate.isActive { return 1 }
         switch surface {
         case .sparks:
             return isConstrained ? 2 : 3
@@ -42,10 +43,10 @@ enum BunnyFilmBudget {
     }
 
     static func deepTip(for surface: Surface) -> Int {
-        if ColdOpenGate.isActive { return 0 }
         if splashPreload {
             return isConstrained ? 1 : 2
         }
+        if ColdOpenGate.isActive { return 0 }
         switch surface {
         case .sparks, .feed, .hubs:
             return 1

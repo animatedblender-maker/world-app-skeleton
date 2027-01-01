@@ -125,8 +125,9 @@ struct WorldAppApp: App {
             showsLaunchSplash = false
             state.isLaunchSplashVisible = false
         }
+        // Keep SplashPreloadGate + splashLayerPaintArmed until unlock — clearing here
+        // left shouldMountPlayer false for a tick (black tip) and collapsed warm budgets.
         FeedVideoFocus.shared.setLaunchSplashVisible(false)
-        FeedVideoFocus.shared.armSplashLayerPaint(false)
         // WhisperKit competes with Feed AV for RAM/CPU at unlock — wait until settle.
         Task(priority: .background) {
             try? await Task.sleep(nanoseconds: 25_000_000_000)
@@ -143,6 +144,7 @@ struct WorldAppApp: App {
         )
 
         // Unlock audible play — layers already show frame 0 from under-splash mount.
+        // Unlock path disarms splash paint after autoplayUnlocked and settles SplashPreloadGate.
         FeedVideoFocus.shared.unlockAutoplayAfterFirstPaint(delayMs: 0)
         _ = boot
     }

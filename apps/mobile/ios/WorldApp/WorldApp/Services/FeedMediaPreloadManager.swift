@@ -68,17 +68,9 @@ final class FeedMediaPlane {
         lastIndex = 0
         lastDirection = .forward
         Task { await FeedImageScheduler.shared.bumpGeneration() }
+        // One window only — runWindow already warmVideoBands tip+ahead. A second call with
+        // destinationFeedIndex=ahead inflated spanAhead to 2× budget (enter lag storm).
         runWindow(around: 0, feed: feed, fling: false)
-        // Hard-prime tip + budget ahead only (not MediaBudget 8–15 — that flooded Bunny).
-        warmVideoBand(
-            feed: feed,
-            tipIndex: 0,
-            fling: false,
-            destinationFeedIndex: min(
-                feed.count - 1,
-                BunnyFilmBudget.ahead(for: .feed)
-            )
-        )
     }
 
     func noteVisible(

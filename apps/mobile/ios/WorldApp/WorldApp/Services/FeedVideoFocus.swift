@@ -123,12 +123,12 @@ final class FeedVideoFocus {
     }
 
     /// Mirror `AppState.isLaunchSplashVisible` for non-UI warm gates.
+    /// Dismiss must **not** clear SplashPreloadGate — immediate budget cut (ahead/slots)
+    /// evicts splash-ready neighbors and blacks the tip on enter. Unlock settles the gate.
     func setLaunchSplashVisible(_ visible: Bool) {
         launchSplashVisible = visible
         if visible {
             SplashPreloadGate.begin()
-        } else {
-            SplashPreloadGate.clear()
         }
     }
 
@@ -160,14 +160,15 @@ final class FeedVideoFocus {
     }
 
     /// After splash dismissed + Feed painted: allow election after a short layout settle.
+    /// Keep splash-class ahead/deepTip/maxSlots until tip+neighbors are claimed; ColdOpen
+    /// starve (ahead=1/deepTip=0) on this tick used to evict splash-ready buffers → black tip.
     func unlockAutoplayAfterFirstPaint(delayMs: UInt64 = 100) {
         unlockTask?.cancel()
         unlockTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: delayMs * 1_000_000)
             guard !Task.isCancelled else { return }
             autoplayUnlocked = true
-            // Brief settle only — old 2.5s coldOpen starved concurrent warms (seconds/card).
-            ColdOpenGate.begin(seconds: 0.35)
+            ColdOpenGate.clear()
             PerformanceTelemetry.mark("feed_autoplay_unlock_mark")
             PerformanceTelemetry.milestoneFromLaunch("feed_autoplay_unlock", surface: "app")
             #if DEBUG
@@ -177,6 +178,13 @@ final class FeedVideoFocus {
             scheduleRecompute()
             try? await Task.sleep(nanoseconds: 40_000_000)
             guard !Task.isCancelled else { return }
+            // Unlock owns mount via autoplayUnlocked — safe to drop splash paint arm.
+            splashLayerPaintArmed = false
+            HomeFeedStore.shared.warmVideosAfterAutoplayUnlock()
+            // Hold splash budgets ~2.5s so tip+neighbors stay ready; then normal Feed band.
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard !Task.isCancelled else { return }
+            SplashPreloadGate.clear()
             HomeFeedStore.shared.warmVideosAfterAutoplayUnlock()
         }
     }
