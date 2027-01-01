@@ -3,16 +3,19 @@ import { pool } from '../db.js';
 import { emitContentPosted } from '../engagement/engagement.service.js';
 import { processFrame0 } from '../media/frame0.js';
 import {
-  createR2Client,
+  createMediaStoreClient,
   discoverPacks,
   encodeMediaUrl,
   extractR2KeyFromMediaPath,
   extractR2KeyFromMediaUrl,
   getBucket,
+  getStoreBucket,
   getObjectJson,
+  mediaStoreConfigured,
+  mediaStoreIsBunny,
+  mediaStoreMode,
   packKindFromR2Key,
-  presignGet,
-  r2Configured,
+  playUrlForCatalogKey,
 } from './r2.js';
 import { clearPipelineLog, pipelineLog } from './log.js';
 import { defaultCategoryId, loadOwnersByCountry, pickOwner, pickSharer } from './owners.js';
@@ -94,9 +97,10 @@ export async function runContentPipeline(opts: PipelineOptions = {}): Promise<Pi
   );
 
   try {
-    if (!r2Configured()) {
-      const err =
-        'R2 not configured — set R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_ACCOUNT_ID|R2_ENDPOINT';
+    if (!mediaStoreConfigured()) {
+      const err = mediaStoreIsBunny()
+        ? 'Bunny not configured — set BUNNY_S3_* + BUNNY_MEDIA_BASE (MEDIA_STORE=bunny)'
+        : 'R2 not configured — set R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_ACCOUNT_ID|R2_ENDPOINT (or MEDIA_STORE=bunny)';
       pipelineLog(err, 'error');
       stats.ok = false;
       stats.errors.push(err);
@@ -104,10 +108,14 @@ export async function runContentPipeline(opts: PipelineOptions = {}): Promise<Pi
       return stats;
     }
 
-    pipelineLog(`R2 bucket: ${getBucket()}`, 'ok');
-    pipelineLog('Connecting to R2…', 'step');
-    const client = createR2Client();
-    pipelineLog('R2 client ready', 'ok');
+    const store = mediaStoreMode();
+    pipelineLog(
+      `Media store: ${store} · bucket/zone: ${getStoreBucket()}`,
+      'ok'
+    );
+    pipelineLog(`Connecting to ${store}…`, 'step');
+    const client = createMediaStoreClient();
+    pipelineLog(`${store} client ready`, 'ok');
 
     pipelineLog('Loading real profiles by country (owners)…', 'step');
     const ownersByCc = await loadOwnersByCountry();
@@ -118,13 +126,12 @@ export async function runContentPipeline(opts: PipelineOptions = {}): Promise<Pi
     pipelineLog(`Default category_id: ${categoryId ?? '(none)'}`, 'info');
 
     if (!opts.ingestOnly) {
-      // "Re-sign" is legacy naming: with R2_PUBLIC_BASE_URL this writes permanent public
-      // URLs (no X-Amz expiry). Without it, it mints fresh 7-day presigned GETs.
-      const publicBase = process.env.R2_PUBLIC_BASE_URL?.trim();
+      // Bunny-only: rewrite media_url → permanent media.matterya.com CDN.
+      // Legacy R2: public base or 7-day presign.
       pipelineLog(
-        publicBase
-          ? `Refreshing up to ${maxResign} R2 media URLs → permanent public base…`
-          : `Re-signing up to ${maxResign} R2 media URLs (7-day presign; set R2_PUBLIC_BASE_URL for permanent)…`,
+        mediaStoreIsBunny()
+          ? `Refreshing up to ${maxResign} catalog media URLs → Bunny CDN…`
+          : `Refreshing up to ${maxResign} R2 media URLs (legacy store)…`,
         'step'
       );
       await resignExpiring(client, { dryRun, maxResign, stats, timedOut });
@@ -142,7 +149,7 @@ export async function runContentPipeline(opts: PipelineOptions = {}): Promise<Pi
     }
 
     pipelineLog(
-      'Discovering ALL complete packs in R2 (paginate every prefix — Sparks + ShortForm + LongForm)…',
+      `Discovering ALL complete packs on ${store} (paginate every prefix — Sparks + ShortForm + LongForm)…`,
       'step'
     );
     const packs = await discoverPacks(client);
@@ -413,9 +420,13 @@ async function ingestOriginal(
     caption.startsWith('Spark ') || caption.startsWith('Video ') ? 'warn' : 'info'
   );
 
-  const signed = await presignGet(client, pack.videoKey);
+  const playUrl = await playUrlForCatalogKey(client, pack.videoKey);
+  if (!playUrl) {
+    pipelineLog(`  skip ${pack.videoKey}: no play URL from ${mediaStoreMode()}`, 'warn');
+    return 'skip';
+  }
   const mediaUrl = encodeMediaUrl({
-    signedUrl: signed,
+    signedUrl: playUrl,
     reel: pack.kind === 'spark',
     r2Key: pack.videoKey,
     sourceId: `${pack.countryFolder}/${pack.videoId}`,
@@ -495,14 +506,10 @@ async function ingestOriginal(
   }
   if (!postId) return 'skip';
 
-  // MIND Phase 2b — queue Voyage title/body embed (catch-up cron covers misses).
+  // MIND — text + multimodal embeds (hourly crons cover misses).
   void import('../recommendation/mind-embeddings.js')
-    .then(async ({ scheduleEmbeddingForPost }) => {
-      scheduleEmbeddingForPost(postId);
-      const { scheduleMultimodalForPost } = await import(
-        '../recommendation/mind-multimodal.js'
-      );
-      scheduleMultimodalForPost(postId);
+    .then(({ scheduleMindForPublicPost }) => {
+      scheduleMindForPublicPost(postId);
     })
     .catch(() => undefined);
 
@@ -778,12 +785,8 @@ async function createHubOriginShare(opts: {
   if (!shareId) return false;
 
   void import('../recommendation/mind-embeddings.js')
-    .then(async ({ scheduleEmbeddingForPost }) => {
-      scheduleEmbeddingForPost(shareId);
-      const { scheduleMultimodalForPost } = await import(
-        '../recommendation/mind-multimodal.js'
-      );
-      scheduleMultimodalForPost(shareId);
+    .then(({ scheduleMindForPublicPost }) => {
+      scheduleMindForPublicPost(shareId);
     })
     .catch(() => undefined);
 
@@ -936,12 +939,8 @@ async function createSparkShare(opts: {
   if (!shareId) return false;
 
   void import('../recommendation/mind-embeddings.js')
-    .then(async ({ scheduleEmbeddingForPost }) => {
-      scheduleEmbeddingForPost(shareId);
-      const { scheduleMultimodalForPost } = await import(
-        '../recommendation/mind-multimodal.js'
-      );
-      scheduleMultimodalForPost(shareId);
+    .then(({ scheduleMindForPublicPost }) => {
+      scheduleMindForPublicPost(shareId);
     })
     .catch(() => undefined);
 
@@ -1566,11 +1565,20 @@ async function resignExpiring(
     [opts.maxResign]
   );
 
-  const publicBase = process.env.R2_PUBLIC_BASE_URL?.trim().replace(/\/+$/, '') || '';
+  const bunnyBase =
+    process.env.BUNNY_MEDIA_BASE?.trim().replace(/\/+$/, '') ||
+    (process.env.BUNNY_CDN_HOST?.trim()
+      ? `https://${process.env.BUNNY_CDN_HOST.trim()}`.replace(/\/+$/, '')
+      : '');
+  const publicBase = mediaStoreIsBunny()
+    ? bunnyBase
+    : process.env.R2_PUBLIC_BASE_URL?.trim().replace(/\/+$/, '') || '';
   const usingPublic = publicBase.length > 0;
   pipelineLog(
     `Media URL refresh candidates: ${rows.length}` +
-      (usingPublic ? ` (public base ${publicBase.replace(/^https?:\/\//, '')})` : ' (presigned mode)'),
+      (usingPublic
+        ? ` (public base ${publicBase.replace(/^https?:\/\//, '')})`
+        : ' (presigned mode)'),
     'info'
   );
   let i = 0;
@@ -1596,8 +1604,8 @@ async function resignExpiring(
         continue;
       }
 
-      // Name is legacy: with R2_PUBLIC_BASE_URL this returns a permanent public URL.
-      const playUrl = await presignGet(client, key);
+      const playUrl = await playUrlForCatalogKey(client, key);
+      if (!playUrl) continue;
       let next = playUrl;
       const raw = (row.media_url || '').trim();
       if (raw.startsWith('{')) {
@@ -1675,18 +1683,23 @@ function mediaUrlAlreadyPublic(
   if (mediaUrl.includes('X-Amz-Signature') || mediaUrl.includes('X-Amz-Algorithm')) {
     return false;
   }
-  const expected = `${publicBase.replace(/\/+$/, '')}/${key.replace(/^\/+/, '')}`;
+  const cleanKey = key.replace(/^\/+/, '');
+  const expected = `${publicBase.replace(/\/+$/, '')}/${cleanKey}`;
   const raw = mediaUrl.trim();
+  const looksBunnyPermanent = (u: string) =>
+    (u.includes('media.matterya.com/') || u.includes('.b-cdn.net/')) &&
+    u.includes(cleanKey) &&
+    !u.includes('X-Amz-');
   if (raw.startsWith('{')) {
     try {
       const obj = JSON.parse(raw) as { urls?: unknown[] };
       const first = Array.isArray(obj.urls) ? String(obj.urls[0] ?? '') : '';
-      return first === expected;
+      return first === expected || looksBunnyPermanent(first);
     } catch {
       return false;
     }
   }
-  return raw === expected;
+  return raw === expected || looksBunnyPermanent(raw);
 }
 
 

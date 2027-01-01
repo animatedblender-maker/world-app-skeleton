@@ -1467,15 +1467,11 @@ export class PostsService {
         .catch(() => {});
     }
 
-    // MIND Phase 2b — Voyage title/body embed (best-effort; catch-up cron fills gaps).
+    // MIND — text + multimodal embeds (best-effort; hourly crons fill gaps).
     if (visibility === 'public' && !isMoment) {
       void import('../../../recommendation/mind-embeddings.js')
-        .then(async ({ scheduleEmbeddingForPost }) => {
-          scheduleEmbeddingForPost(String(createdId));
-          const { scheduleMultimodalForPost } = await import(
-            '../../../recommendation/mind-multimodal.js'
-          );
-          scheduleMultimodalForPost(String(createdId));
+        .then(({ scheduleMindForPublicPost }) => {
+          scheduleMindForPublicPost(String(createdId));
         })
         .catch(() => {});
     }
@@ -1708,12 +1704,8 @@ export class PostsService {
       (input.title !== undefined || input.body !== undefined)
     ) {
       void import('../../../recommendation/mind-embeddings.js')
-        .then(async ({ scheduleEmbeddingForPost }) => {
-          scheduleEmbeddingForPost(String(updatedId));
-          const { scheduleMultimodalForPost } = await import(
-            '../../../recommendation/mind-multimodal.js'
-          );
-          scheduleMultimodalForPost(String(updatedId));
+        .then(({ scheduleMindForPublicPost }) => {
+          scheduleMindForPublicPost(String(updatedId));
         })
         .catch(() => {});
     }

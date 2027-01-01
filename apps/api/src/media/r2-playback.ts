@@ -129,10 +129,13 @@ export async function resolvePlayUrlForKey(
   const clean = key.replace(/^\/+/, '').trim();
   if (!clean) return null;
 
-  // Hot delivery: Bunny for ShortForm + LongForm (Hubs) + country-root TikTok.
-  // Feed stays optimistic (no HEAD). /v1/playback probes → R2 on miss.
+  const { mediaStoreIsBunny } = await import('../content-pipeline/r2.js');
+  const bunnyOnly = mediaStoreIsBunny();
+
+  // Hot delivery: Bunny for ShortForm + LongForm (Hubs) + country-root TikTok + Posts
+  // when MEDIA_STORE=bunny. Feed stays optimistic (no HEAD). /v1/playback probes.
   try {
-    if (bunnyMediaBase() && prefersBunnyHotPath(clean)) {
+    if (bunnyMediaBase() && (bunnyOnly || prefersBunnyHotPath(clean))) {
       if (opts?.probeBunny) {
         const { resolveBunnyPlayUrlForKey } = await import('./bunny.js');
         // verifyCdn: pull-zone HEAD — S3 presentCache alone returned dead LongForm URLs.
@@ -144,7 +147,9 @@ export async function resolvePlayUrlForKey(
         }
         // Drop any optimistic Bunny entry so the next resolve does not reuse a 404 host.
         urlCache.delete(clean);
-        // Miss / timeout → fall through to signed R2 (do not return 404 CDN).
+        // Bunny-only cutover: never fall through to signed R2.
+        if (bunnyOnly) return null;
+        // Legacy MEDIA_STORE=r2: miss → signed R2.
       } else {
         const bunnyUrl = bunnyPublicUrl(clean);
         if (bunnyUrl) {
@@ -152,11 +157,15 @@ export async function resolvePlayUrlForKey(
           urlCache.set(clean, { url: bunnyUrl, staleAt: now + 30 * 60 * 1000 });
           return bunnyUrl;
         }
+        if (bunnyOnly) return null;
       }
     }
   } catch (err) {
     console.warn('[r2-playback] bunny resolve failed', clean.slice(0, 80), err);
+    if (bunnyOnly) return null;
   }
+
+  if (bunnyOnly) return null;
 
   const forcePublic = process.env.R2_FORCE_PUBLIC === '1' || process.env.R2_FORCE_PUBLIC === 'true';
   if (forcePublic) {

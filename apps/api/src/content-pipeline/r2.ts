@@ -7,8 +7,116 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { pipelineLog } from './log.js';
 import type { PackKind, R2Pack } from './types.js';
 
-/** R2 practical max for presigned GET. */
+/** R2 practical max for presigned GET (legacy MEDIA_STORE=r2 only). */
 export const PRESIGN_SECONDS = 7 * 24 * 3600;
+
+/**
+ * Durable post identity bucket prefix — keep `r2:matterya-sparks/<key>` even when
+ * bytes live only on Bunny, so ingest idempotency matches existing rows.
+ */
+export const MEDIA_PATH_ID_BUCKET = 'matterya-sparks';
+
+function bunnyEnvConfigured(): boolean {
+  const access =
+    process.env.BUNNY_S3_ACCESS_KEY_ID?.trim() ||
+    process.env.BUNNY_STORAGE_ZONE?.trim() ||
+    '';
+  const secret = process.env.BUNNY_S3_SECRET_ACCESS_KEY?.trim() || '';
+  const endpoint = process.env.BUNNY_S3_ENDPOINT?.trim() || '';
+  return !!(access && secret && endpoint);
+}
+
+function bunnyZoneName(): string {
+  return (
+    process.env.BUNNY_STORAGE_ZONE?.trim() ||
+    process.env.BUNNY_S3_ACCESS_KEY_ID?.trim() ||
+    'matterya-storage'
+  );
+}
+
+function bunnyCdnBase(): string | null {
+  const raw =
+    process.env.BUNNY_MEDIA_BASE?.trim() ||
+    (process.env.BUNNY_CDN_HOST?.trim()
+      ? `https://${process.env.BUNNY_CDN_HOST.trim()}`
+      : '');
+  if (!raw) return null;
+  return raw.replace(/\/+$/, '');
+}
+
+/** Bunny-only cutover: discover/get from Bunny; R2 is legacy until deleted. */
+export function mediaStoreMode(): 'bunny' | 'r2' {
+  const raw = (process.env.MEDIA_STORE ?? '').trim().toLowerCase();
+  if (raw === 'r2' || raw === 'cloudflare' || raw === 'archive') return 'r2';
+  if (raw === 'bunny' || raw === 'cdn') return 'bunny';
+  // Unset → Bunny when configured (safe cutover default).
+  return bunnyEnvConfigured() ? 'bunny' : 'r2';
+}
+
+export function mediaStoreIsBunny(): boolean {
+  return mediaStoreMode() === 'bunny';
+}
+
+/** S3 bucket/zone for list/get of catalog bytes. */
+export function getStoreBucket(): string {
+  return mediaStoreIsBunny() ? bunnyZoneName() : getBucket();
+}
+
+/** Idempotent media_path for a catalog object key. */
+export function mediaPathForKey(key: string): string {
+  const clean = key.replace(/^\/+/, '').trim();
+  return `r2:${MEDIA_PATH_ID_BUCKET}/${clean}`;
+}
+
+function createBunnyStoreClient(): S3Client {
+  const access =
+    process.env.BUNNY_S3_ACCESS_KEY_ID?.trim() ||
+    process.env.BUNNY_STORAGE_ZONE?.trim() ||
+    '';
+  const secret = process.env.BUNNY_S3_SECRET_ACCESS_KEY?.trim() || '';
+  const endpoint = process.env.BUNNY_S3_ENDPOINT?.trim() || '';
+  const region = process.env.BUNNY_S3_REGION?.trim() || 'de';
+  if (!access || !secret || !endpoint) {
+    throw new Error(
+      'Bunny S3 incomplete (BUNNY_S3_ACCESS_KEY_ID / BUNNY_S3_SECRET_ACCESS_KEY / BUNNY_S3_ENDPOINT)'
+    );
+  }
+  return new S3Client({
+    region,
+    endpoint,
+    credentials: { accessKeyId: access, secretAccessKey: secret },
+    forcePathStyle: true,
+  });
+}
+
+/** Object-store client for catalog discover + meta/comments reads. */
+export function createMediaStoreClient(): S3Client {
+  return mediaStoreIsBunny() ? createBunnyStoreClient() : createR2Client();
+}
+
+export function mediaStoreConfigured(): boolean {
+  if (mediaStoreIsBunny()) {
+    return bunnyEnvConfigured() && !!bunnyCdnBase();
+  }
+  return r2Configured();
+}
+
+/**
+ * Playable URL for a catalog key — permanent Bunny CDN when MEDIA_STORE=bunny.
+ * Legacy R2 path still mints presigned GETs.
+ */
+export async function playUrlForCatalogKey(
+  client: S3Client,
+  key: string
+): Promise<string | null> {
+  const clean = key.replace(/^\/+/, '').trim();
+  if (!clean) return null;
+  if (mediaStoreIsBunny()) {
+    const base = bunnyCdnBase();
+    return base ? `${base}/${clean}` : null;
+  }
+  return presignGet(client, clean);
+}
 
 export const FOCUS_COUNTRIES: Array<{
   folder: string;
@@ -57,14 +165,14 @@ export async function presignGet(client: S3Client, key: string): Promise<string>
   // Do NOT short-circuit to R2_PUBLIC_BASE_URL here — public r2.dev bases often 403
   // when bucket ACL is private (that made Hubs "never play" while shelves looked fine).
   // Callers that want a permanent public URL should use publicObjectUrl explicitly.
-  const cmd = new GetObjectCommand({ Bucket: getBucket(), Key: key });
+  const cmd = new GetObjectCommand({ Bucket: getStoreBucket(), Key: key });
   return getSignedUrl(client, cmd, { expiresIn: PRESIGN_SECONDS });
 }
 
 export async function getObjectText(client: S3Client, key: string): Promise<string | null> {
   try {
     const out = await client.send(
-      new GetObjectCommand({ Bucket: getBucket(), Key: key })
+      new GetObjectCommand({ Bucket: getStoreBucket(), Key: key })
     );
     const body = out.Body;
     if (!body) return null;
@@ -140,7 +248,7 @@ export async function discoverPacks(
         if (videoId === 'LongForm' || videoId === 'ShortForm') continue;
         if (isExcludedFunnyPackId(videoId)) continue;
         const videoKey = `${c.folder}/${videoId}/video.mp4`;
-        const mediaPath = `r2:${getBucket()}/${videoKey}`;
+        const mediaPath = mediaPathForKey(videoKey);
         if (seen.has(mediaPath)) continue;
         seen.add(mediaPath);
         packs.push({
@@ -163,7 +271,7 @@ export async function discoverPacks(
       for (const { id: videoId, lastModifiedMs } of sfIds) {
         if (isExcludedFunnyPackId(videoId)) continue;
         const videoKey = `ShortForm/${c.folder}/${videoId}/video.mp4`;
-        const mediaPath = `r2:${getBucket()}/${videoKey}`;
+        const mediaPath = mediaPathForKey(videoKey);
         if (seen.has(mediaPath)) continue;
         seen.add(mediaPath);
         packs.push({
@@ -185,7 +293,7 @@ export async function discoverPacks(
       for (const { id: videoId, lastModifiedMs } of lfIds) {
         if (isExcludedFunnyPackId(videoId)) continue;
         const videoKey = `LongForm/${c.folder}/${videoId}/video.mp4`;
-        const mediaPath = `r2:${getBucket()}/${videoKey}`;
+        const mediaPath = mediaPathForKey(videoKey);
         if (seen.has(mediaPath)) continue;
         seen.add(mediaPath);
         packs.push({
@@ -208,7 +316,7 @@ export async function discoverPacks(
     for (const { id: videoId, lastModifiedMs, primaryImageKey } of postIds) {
       if (isExcludedFunnyPackId(videoId)) continue;
       if (!isAmiuglyPackId(videoId)) continue;
-      const mediaPath = `r2:${getBucket()}/${primaryImageKey}`;
+      const mediaPath = mediaPathForKey(primaryImageKey);
       if (seen.has(mediaPath)) continue;
       seen.add(mediaPath);
       packs.push({
@@ -254,7 +362,7 @@ async function listVideoPackIds(
   do {
     const page = await client.send(
       new ListObjectsV2Command({
-        Bucket: getBucket(),
+        Bucket: getStoreBucket(),
         Prefix: prefix,
         ContinuationToken: token,
         MaxKeys: 1000,
@@ -309,7 +417,7 @@ async function listImagePackIds(
   do {
     const page = await client.send(
       new ListObjectsV2Command({
-        Bucket: getBucket(),
+        Bucket: getStoreBucket(),
         Prefix: prefix,
         ContinuationToken: token,
         MaxKeys: 1000,

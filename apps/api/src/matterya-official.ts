@@ -489,6 +489,11 @@ export async function ensureOfficialWelcomePost(): Promise<string> {
   );
   const id = rows[0]?.id;
   if (!id) throw new Error('failed_create_official_welcome_post');
+  void import('./recommendation/mind-embeddings.js')
+    .then(({ scheduleMindForPublicPost }) => {
+      scheduleMindForPublicPost(id);
+    })
+    .catch(() => undefined);
   return id;
 }
 
@@ -680,6 +685,11 @@ export async function ensureHappyNewYear2027Post(): Promise<string> {
   );
   const id = rows[0]?.id;
   if (!id) throw new Error('failed_create_happy_new_year_post');
+  void import('./recommendation/mind-embeddings.js')
+    .then(({ scheduleMindForPublicPost }) => {
+      scheduleMindForPublicPost(id);
+    })
+    .catch(() => undefined);
   return id;
 }
 

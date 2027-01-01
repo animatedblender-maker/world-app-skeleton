@@ -169,6 +169,21 @@ export function scheduleEmbeddingForPost(postId: string | null | undefined): voi
   void pumpEmbedQueue();
 }
 
+/**
+ * Schedule text + Sparks/image multimodal embeds for a new Public post.
+ * Prefer this from upload/pipeline/create paths so both Voyage lanes stay warm.
+ */
+export function scheduleMindForPublicPost(postId: string | null | undefined): void {
+  const id = String(postId ?? '').trim();
+  if (!id) return;
+  scheduleEmbeddingForPost(id);
+  void import('./mind-multimodal.js')
+    .then(({ scheduleMultimodalForPost }) => {
+      scheduleMultimodalForPost(id);
+    })
+    .catch(() => undefined);
+}
+
 async function pumpEmbedQueue(): Promise<void> {
   if (embedPumping) return;
   embedPumping = true;
@@ -205,8 +220,12 @@ export async function backfillEmbeddings(opts?: {
     select p.id::text, p.title, p.body
     from public.posts p
     left join public.mind_content_embeddings e on e.post_id = p.id
-    where e.post_id is null
-       or e.model_version is distinct from $3
+    where p.visibility = 'public'
+      and coalesce(p.moderation_status, 'active') not in ('hidden', 'deleted')
+      and (
+        e.post_id is null
+        or e.model_version is distinct from $3
+      )
     order by p.created_at desc nulls last
     offset $1
     limit $2
