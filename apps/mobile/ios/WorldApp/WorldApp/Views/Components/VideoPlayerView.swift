@@ -3234,7 +3234,14 @@ struct InFrameVideoPlayer: View {
             if playGate, sharesFeedMute {
                 playGate = false
             }
+            // Soft-silence left tip muted; restore feed mute preference immediately.
+            if sharesFeedMute {
+                isMuted = appState.feedVideosMuted
+            }
             syncPlayGate(immediate: true)
+            if sharesFeedMute, !isMuted, shouldPlay || playGate {
+                activatePlaybackAudioIfNeeded(unmuted: true)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .feedSplashLayerPaint)) { _ in
             // Under glow: attach ready paused film before splash dismiss (kills void flash).

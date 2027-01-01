@@ -166,10 +166,16 @@ final class SparkWarmPool {
         lastClaimWasContinuing = continuing
         guard let player = BunnyFilmEngine.shared.claim(postID) else { return nil }
         // Surface detach used to pause mid-handoff; resume so Sparks tip is never rate=0 black.
-        if continuing, player.rate < 0.05, player.currentItem != nil {
-            player.isMuted = false
-            player.volume = 1
-            player.safePlayImmediately(atRate: 1.0)
+        // Soft Sparks→Feed silence can leave rate>0 while muted — still unmute continue tips.
+        if continuing, player.currentItem != nil {
+            if player.rate < 0.05 {
+                player.isMuted = false
+                player.volume = 1
+                player.safePlayImmediately(atRate: 1.0)
+            } else if player.isMuted || player.volume < 0.05 {
+                player.isMuted = false
+                player.volume = 1
+            }
         }
         return player
     }
