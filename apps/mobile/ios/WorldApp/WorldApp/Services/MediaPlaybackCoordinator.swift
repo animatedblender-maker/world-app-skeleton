@@ -677,9 +677,12 @@ final class MediaPlaybackCoordinator {
         sparkPageEpoch &+= 1
         soloPlayingThroughInterrupt = nil
         let keep = protectedContinuousPlayer
+        // Mute registered players without force-pause — BunnyFilm softSilencePreservingContinue
+        // pauses only non-continuing IDs so Feed tip keep buffers stay at playhead.
         for player in players.allObjects {
             if let keep, player === keep { continue }
-            hardSilence(player)
+            player.isMuted = true
+            player.volume = 0
         }
         SparkWarmPool.shared.softSilencePreservingContinue()
         if let keep, keep.currentItem != nil {
