@@ -304,7 +304,23 @@ final class FeedMediaPlane {
             behind: spanBehind
         )
 
-        // Priority deep-warm: tip + destination first, then outward (Instagram pool order).
+        // Mid-fling: tip only — ahead warmSingle storms hitch the finger.
+        if fling {
+            let post = videos[warmIdx]
+            if !SparkWarmPool.shared.isReadyAtStart(postID: post.id),
+               let raw = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post) {
+                let url = MediaURLResolver.bunnyCDNURL(rewriting: raw) ?? raw
+                SparkWarmPool.shared.warmSingle(
+                    postID: post.id,
+                    url: url,
+                    deep: true,
+                    prioritize: true
+                )
+            }
+            return
+        }
+
+        // Settled: tip + destination first, then outward.
         var priority: [Int] = [warmIdx, destWarm]
         for step in 1...max(spanAhead, spanBehind) {
             let a = warmIdx + step
@@ -327,13 +343,10 @@ final class FeedMediaPlane {
             let distance = abs(vi - warmIdx)
             let deep = distance <= tipDeep
             let boost = tipBoost < tipDeep
-            // Tip/boost: fail-fast AV. Far-ahead LongForm waits for probe-OK so 404s
-            // do not starve Sparks first-frame warm (device logs: many longform misses).
             if BunnyHotPathGate.shared.shouldDeferWarm(url: url) {
                 BunnyHotPathGate.shared.probeURL(url, postID: post.id)
-                if !boost {
-                    continue
-                }
+                // Tip always warms; far LongForm can wait on miss-only defer.
+                if !boost { continue }
             }
             tipBoost += 1
             SparkWarmPool.shared.warmSingle(

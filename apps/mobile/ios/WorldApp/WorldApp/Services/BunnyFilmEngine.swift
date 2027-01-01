@@ -114,11 +114,12 @@ final class BunnyFilmEngine {
             #endif
             return
         }
-        // LongForm Bunny 404s stole splash/scroll slots. Only tip focus may fail-fast AV.
+        // LongForm Bunny 404s stole splash/scroll slots. Tip + prioritized neighbors
+        // still warm (Hubs-on-Feed was cold until probe finished → "takes a while").
         if BunnyHotPathGate.shared.shouldDeferWarm(url: play) {
             BunnyHotPathGate.shared.probeURL(play, postID: postID)
             let isTip = FeedVideoFocus.shared.matchesPostID(postID)
-            if !isTip {
+            if !isTip, !prioritize {
                 #if DEBUG
                 if warmSkipLogged.insert("probe:\(postID)").inserted {
                     print("[BunnyFilm] warmSkip=\(postID.prefix(8)) reason=longformProbe")
@@ -498,6 +499,7 @@ final class BunnyFilmEngine {
         let ok = await seekToStartAndPaint(postID: postID, player: player)
         if ok {
             BunnyHotPathGate.shared.markOK(url: playURL)
+            notePresentationAspect(postID: postID, player: player)
             print("[BunnyFilm] warmOK=\(postID.prefix(8)) ready=\(itemReady(player)) deep=\(deep)")
         } else if player.status == .failed || item.status == .failed {
             BunnyHotPathGate.shared.markMissing(url: playURL, postID: postID)
@@ -522,6 +524,7 @@ final class BunnyFilmEngine {
                     if self.itemReady(player) {
                         BunnyHotPathGate.shared.markOK(url: playURL)
                         Self.forcePausedLayerPaint(player)
+                        self.notePresentationAspect(postID: postID, player: player)
                         print("[BunnyFilm] warmLateOK=\(postID.prefix(8))")
                         return
                     }
@@ -608,6 +611,14 @@ final class BunnyFilmEngine {
         guard let item = player.currentItem else { return false }
         if player.status == .failed || item.status == .failed { return false }
         return item.status == .readyToPlay || player.status == .readyToPlay
+    }
+
+    /// Seed Feed Spark card height before the cell paints (no tall→short jump).
+    private func notePresentationAspect(postID: String, player: AVPlayer) {
+        guard let item = player.currentItem else { return }
+        let size = item.presentationSize
+        guard size.width > 2, size.height > 2 else { return }
+        SparkFeedAspectCache.storePresentationSize(postID, size: size)
     }
 
     private func deepenForPlay(_ player: AVPlayer) {

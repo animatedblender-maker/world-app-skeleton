@@ -809,7 +809,8 @@ final class MessagesService {
         return result.deleteConversation
     }
 
-    func messagesUnreadCount() async -> Int {
+    /// `nil` on network/auth failure — callers keep the previous badge value.
+    func messagesUnreadCount() async -> Int? {
         struct Response: Decodable {
             let messagesUnreadCount: Int
         }
@@ -819,7 +820,7 @@ final class MessagesService {
             let result: Response = try await gql.authenticatedRequest(query: query)
             return result.messagesUnreadCount
         } catch {
-            return 0
+            return nil
         }
     }
 

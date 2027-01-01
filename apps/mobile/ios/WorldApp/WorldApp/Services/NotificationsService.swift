@@ -31,7 +31,8 @@ final class NotificationsService {
         }
     }
 
-    func unreadCount() async -> Int {
+    /// `nil` on network/auth failure — callers keep the previous badge value.
+    func unreadCount() async -> Int? {
         struct Response: Decodable { let notificationsUnreadCount: Int }
         let query = "query { notificationsUnreadCount }"
         do {
@@ -41,13 +42,29 @@ final class NotificationsService {
             #if DEBUG
             print("[Notifications] unreadCount failed: \(error.localizedDescription)")
             #endif
-            return 0
+            return nil
         }
     }
 
     func markRead(_ id: String) async throws {
         let mutation = "mutation($id: ID!) { markNotificationRead(id: $id) }"
         let _: EmptyMutation = try await gql.authenticatedRequest(query: mutation, variables: ["id": id])
+    }
+
+    /// Marks only `type=message` rows for this conversation — does not wipe other threads.
+    @discardableResult
+    func markConversationNotificationsRead(conversationID: String) async throws -> Int {
+        struct Response: Decodable { let markConversationNotificationsRead: Int }
+        let mutation = """
+        mutation MarkConversationNotificationsRead($conversationId: ID!) {
+          markConversationNotificationsRead(conversationId: $conversationId)
+        }
+        """
+        let result: Response = try await gql.authenticatedRequest(
+            query: mutation,
+            variables: ["conversationId": conversationID]
+        )
+        return result.markConversationNotificationsRead
     }
 
     func markAllRead() async throws {

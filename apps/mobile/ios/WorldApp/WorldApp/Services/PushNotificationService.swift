@@ -630,7 +630,7 @@ final class PushNotificationService: NSObject, UNUserNotificationCenterDelegate 
         // Social / message banners: tone + banner (WhatsApp-class). Navigate on tap (didReceive).
         await refreshFromForegroundPayload(payload)
         let type = ((payload["type"] as? String) ?? (payload["category"] as? String) ?? "").lowercased()
-        if type == "message" || type == "chat" || type == "dm" {
+        if Self.isMessagePushType(type) {
             // Extra short system chime when app is foreground (APNs sound alone can be muted by focus).
             AudioServicesPlaySystemSound(1003) // SMSReceived-ish short tone
         }
@@ -641,9 +641,15 @@ final class PushNotificationService: NSObject, UNUserNotificationCenterDelegate 
     @MainActor
     private func shouldSuppressMessageBanner(for payload: [String: Any]) -> Bool {
         let type = ((payload["type"] as? String) ?? (payload["category"] as? String) ?? "").lowercased()
-        guard type == "message" else { return false }
+        // Match willPresent's message/chat/dm set — previously only "message" was suppressed,
+        // so chat/dm banners still fired while that thread was open.
+        guard Self.isMessagePushType(type) else { return false }
         guard let conversationID = extractConversationID(from: payload) else { return false }
         return ActiveConversationFocus.isViewing(conversationID)
+    }
+
+    nonisolated private static func isMessagePushType(_ type: String) -> Bool {
+        type == "message" || type == "chat" || type == "dm"
     }
 
     /// Removes Notification Center banners for a chat (call when opening that conversation).
@@ -704,7 +710,7 @@ final class PushNotificationService: NSObject, UNUserNotificationCenterDelegate 
     @MainActor
     private func refreshFromForegroundPayload(_ payload: [String: Any]) {
         let type = ((payload["type"] as? String) ?? (payload["category"] as? String) ?? "").lowercased()
-        if type == "message", let conversationID = extractConversationID(from: payload) {
+        if Self.isMessagePushType(type), let conversationID = extractConversationID(from: payload) {
             NotificationCenter.default.post(
                 name: .conversationMessagesDidChange,
                 object: nil,
@@ -755,7 +761,7 @@ final class PushNotificationService: NSObject, UNUserNotificationCenterDelegate 
 
         let conversationID = extractConversationID(from: payload)
 
-        if type == "message", let conversationID {
+        if Self.isMessagePushType(type), let conversationID {
             NotificationCenter.default.post(
                 name: .conversationMessagesDidChange,
                 object: nil,

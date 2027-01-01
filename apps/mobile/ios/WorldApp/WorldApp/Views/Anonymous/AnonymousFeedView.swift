@@ -9,15 +9,18 @@ struct AnonymousFeedView: View {
             .toolbar(.hidden, for: .navigationBar)
             // Paint cache instantly, then reshuffle For you so each open differs.
             .task {
+                // Cache paint first — then ranked For you + full viewport media prime.
                 if store.feed.isEmpty {
                     await store.loadFeed(force: true)
                 } else {
+                    store.primeMasqueradeForYouViewport()
                     await store.reshuffleFeedOnOpen()
                 }
-                // Prefetch comments for the first screen only — keep feed light.
-                AnonymousCommentsWarmCache.shared.warmMany(store.feed.prefix(6).map(\.id))
-                // Heavy media: seed image + video first-frames for the head of For you.
-                store.warmMasqueradeMediaWindow(posts: store.feed, around: 0, force: true)
+                store.primeMasqueradeForYouViewport()
+                // Endless headroom — never wait until the last cards.
+                if store.feed.count < 40 {
+                    Task { await store.loadMoreFeed() }
+                }
             }
     }
 
@@ -59,20 +62,17 @@ struct AnonymousFeedView: View {
                             store.pushPost(post)
                         }
                         .onAppear {
-                            // Prefetch comments only for head / near-tail (not every row).
                             if let index = store.feed.firstIndex(where: { $0.id == post.id }) {
-                                if index < 6 || index >= store.feed.count - 3 {
+                                if index < 8 || index >= store.feed.count - 4 {
                                     AnonymousCommentsWarmCache.shared.warm(post.id)
                                 }
-                                // Heavy media: keep image + AV first-frames ahead of the viewport.
+                                // Image + video first-frames ahead of the finger (Feed-class).
                                 store.warmMasqueradeMediaWindow(posts: store.feed, around: index)
-                                // Light-speed endless — top up well before the last card.
                                 let remaining = store.feed.count - index
                                 if remaining <= AnonymousService.feedPrefetchRemaining {
                                     Task { await store.loadMoreFeed() }
                                 }
                             }
-                            // Session suppress — next refresh/load-more skips already-seen cards.
                             store.markFeedPostSeen(post.id)
                         }
                     }

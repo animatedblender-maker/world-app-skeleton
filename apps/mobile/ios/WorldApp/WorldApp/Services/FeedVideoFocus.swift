@@ -89,14 +89,13 @@ final class FeedVideoFocus {
     /// Debounced silence when no winner — layout flaps used to kill in-frame hubs audio.
     private var silenceWhenEmptyTask: Task<Void, Never>?
 
-    /// Elect / start once this much of the player is on-screen.
-    /// Earlier than ¼ so play kicks while the card is still sliding in.
-    static let playThreshold: CGFloat = 0.12
+    /// Elect / start only when most of the card height is on-screen.
+    static let playThreshold: CGFloat = 0.55
     /// Keep current winner until it drops below this (hysteresis under playThreshold).
-    static let keepThreshold: CGFloat = 0.06
-    /// Peek ratio: silent first-frame mount. Ahead deep-warm is owned by
-    /// `prepareFeedWindow` / Sparks prepare — must finish *before* this fires.
-    static let preloadThreshold: CGFloat = 0.01
+    static let keepThreshold: CGFloat = 0.40
+    /// Peek ratio: silent Sparks first-frame mount only (Hubs stay poster until play).
+    /// Ahead deep-warm is owned by `prepareFeedWindow`.
+    static let preloadThreshold: CGFloat = 0.08
     private var minVisibleToPlay: CGFloat { Self.playThreshold }
     private var minVisibleToKeep: CGFloat { Self.keepThreshold }
     /// Challenger must beat winner by this many points of visible height to steal.
@@ -141,6 +140,17 @@ final class FeedVideoFocus {
     /// Sparks overlay open/close — Feed AV warm must yield while Sparks owns Bunny.
     func setSparksOverlayOpen(_ open: Bool) {
         sparksOverlayOpen = open
+        if open {
+            silentPrewarmAllowed = false
+        } else {
+            silentPrewarmAllowed = true
+            scheduleRecompute(immediate: true)
+        }
+    }
+
+    /// Wake Feed election after Sparks dismiss (same-second tip claim).
+    func recomputeAfterSparksReturn() {
+        scheduleRecompute(immediate: true)
     }
 
     /// Feed page landed — start muted pool fill before unlock (Instagram open path).
@@ -162,6 +172,7 @@ final class FeedVideoFocus {
             #if DEBUG
             print("[FeedVideoFocus] autoplay unlocked")
             #endif
+            NotificationCenter.default.post(name: .feedAutoplayDidUnlock, object: nil)
             scheduleRecompute()
             try? await Task.sleep(nanoseconds: 40_000_000)
             guard !Task.isCancelled else { return }

@@ -129,15 +129,16 @@ struct VideoPlayerView: View {
     }
 
     var body: some View {
-        // Bare BunnyFilmPlayer has no tap chrome. Hubs (and any showsControls path)
-        // must use playerStage so mute / scrub / FS / CC still appear on tap.
+        // Sparks (no chrome) → BunnyFilmPlayer.
+        // Hubs (showsControls / tap chrome) → playerStage: timeline scrubber + play/±10s
+        // + mute/FS, tap to show, auto-hide after 3s (scheduleChromeHide).
         if usesBareBunnyFilm, let id = postID {
             BunnyFilmPlayer(
                 url: bunnyFilmURL,
                 postID: id,
                 posterURL: nil,
                 isActive: isActive,
-                isMuted: sharesFeedMute ? appState.feedVideosMuted : muted,
+                isMuted: sharesFeedMute ? appState.feedVideosMuted : isMuted,
                 loops: loops,
                 fillsFrame: fillsFrame,
                 startTime: startTime,
@@ -160,12 +161,12 @@ struct VideoPlayerView: View {
         }
     }
 
-    /// Feed Sparks (no chrome) → BunnyFilmPlayer (self-contained warm + coldClaim).
-    /// Hubs chrome stays on playerStage. Disabling this left Feed on claim-only void = all black.
+    /// Feed Sparks → BunnyFilmPlayer. Hubs keep playerStage for full timeline chrome.
     private var usesBareBunnyFilm: Bool {
         guard BunnyFilmBudget.engineEnabled else { return false }
         guard postID != nil else { return false }
         if ArchiveVideoPlayback.isArchiveURL(url) { return false }
+        // Hubs: timeline + play/±10s + 3s tap-hide live on playerStage — never strip chrome.
         if showsControls || tapToRevealControls || allowsFullscreen || allowsCaptions {
             return false
         }
@@ -465,18 +466,22 @@ struct VideoPlayerView: View {
 
     @ViewBuilder
     private var transportChromeOverlay: some View {
-        if shouldShowChrome {
+        // Always keep a tap catcher while transport chrome is allowed — otherwise
+        // after 3s auto-hide there is nothing to tap to bring timeline/play back.
+        if showsControls, !shouldShowAd, player != nil {
             ZStack {
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture {
                         toggleChromeFromTap()
                     }
-                lightPathTransportControls
+                if shouldShowChrome {
+                    lightPathTransportControls
+                        .transition(.opacity)
+                }
             }
             .padding(.top, topChromeReserve)
             .padding(.bottom, bottomChromeReserve)
-            .transition(.opacity)
         }
     }
 
@@ -1008,9 +1013,13 @@ struct VideoPlayerView: View {
             showChrome = true
             scheduleChromeHide()
         } else if !visible {
+            // Brief playGate blips: cancel pending hide, but keep reveal state so a
+            // soft focus loss does not require a mystery re-tap after return.
             chromeTask?.cancel()
             chromeTask = nil
-            showChrome = false
+            if !tapToRevealControls {
+                showChrome = false
+            }
         }
     }
 
@@ -1299,11 +1308,13 @@ struct VideoPlayerView: View {
     private func scheduleChromeHide() {
         guard showsControls else { return }
         chromeTask?.cancel()
-        // Tap video → show; idle 3s → hide (or earlier tap dismisses).
+        // Tap video → show; idle 3s while playing → hide.
+        // While paused, keep play/scrubber visible (Archive hubs parity).
         chromeTask = Task {
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run {
+                guard isPlaying else { return }
                 withAnimation(.easeInOut(duration: 0.2)) {
                     showChrome = false
                 }
@@ -2863,6 +2874,8 @@ struct InFrameVideoPlayer: View {
     var preferArchivePlayer: Bool = false
     /// Full transport chrome (play/pause + scrubber + mute) while this slot is active.
     var showsControls: Bool = true
+    /// Tip Hubs on Feed: skippable preroll (cell only mounts on playGate).
+    var adsEnabled: Bool = false
     /// When true, only a mute chip is shown (Sparks feed) — no scrubber / play-pause.
     var muteOnlyControls: Bool = false
     /// Feed hubs: chrome hidden until tap; 3s auto-hide; tap again dismisses.
@@ -2916,6 +2929,7 @@ struct InFrameVideoPlayer: View {
         loops: Bool = true,
         preferArchivePlayer: Bool = false,
         showsControls: Bool = true,
+        adsEnabled: Bool = false,
         muteOnlyControls: Bool = false,
         fillsFrame: Bool = true,
         topChromeReserve: CGFloat = 0,
@@ -2941,6 +2955,7 @@ struct InFrameVideoPlayer: View {
         self.loops = loops
         self.preferArchivePlayer = preferArchivePlayer
         self.showsControls = showsControls
+        self.adsEnabled = adsEnabled
         self.muteOnlyControls = muteOnlyControls
         self.fillsFrame = fillsFrame
         self.topChromeReserve = topChromeReserve
@@ -2981,7 +2996,9 @@ struct InFrameVideoPlayer: View {
     }
 
     private var transportChrome: Bool {
-        showsControls && !muteOnlyControls && playGate
+        // Keep chrome capability mounted while the card is alive; gate playback with
+        // playGate/isActive only. Tying chrome to playGate wiped scrubber on soft focus blips.
+        showsControls && !muteOnlyControls
     }
 
     /// Mount AV for silent preload or active play.
@@ -2998,6 +3015,10 @@ struct InFrameVideoPlayer: View {
                 else { return false }
                 return true
             }
+        }
+        // Hubs poster path: mount AV only when ≥ playThreshold in frame — peek stays poster.
+        if showsPosterUnderlay {
+            return playGate
         }
         guard preloadGate || playGate else { return false }
         return true
@@ -3100,15 +3121,15 @@ struct InFrameVideoPlayer: View {
                             onFullscreenToggle: allowsFullscreen ? onFullscreenRequest : nil,
                             onReady: {
                                 onViewed?()
-                            },
-                            onPlayingChange: { playing in
-                                if !playing, showsPosterUnderlay {
-                                    framesReady = false
+                                if showsPosterUnderlay, playGate {
+                                    markInFrameFramesReady()
                                 }
                             },
+                            onPlayingChange: { _ in
+                                // Never clear framesReady on pause — that left Hubs white forever.
+                            },
                             onProgress: { current, _ in
-                                // Instant film: lift as soon as playhead moves. Poster path: longer band.
-                                let threshold = showsPosterUnderlay ? 0.12 : 0.04
+                                let threshold = showsPosterUnderlay ? 0.02 : 0.04
                                 if (playGate || (!showsPosterUnderlay && preloadGate)),
                                    current >= threshold {
                                     markInFrameFramesReady()
@@ -3124,7 +3145,7 @@ struct InFrameVideoPlayer: View {
                             countryCode: countryCode,
                             contentCountryCode: contentCountryCode,
                             postID: postID,
-                            adsEnabled: false,
+                            adsEnabled: adsEnabled && placement != nil,
                             isActive: playGate,
                             loops: loops,
                             muted: isMuted,
@@ -3138,9 +3159,7 @@ struct InFrameVideoPlayer: View {
                             fillsFrame: fillsFrame,
                             topChromeReserve: topChromeReserve,
                             bottomChromeReserve: bottomChromeReserve,
-                            // Always allow silent claim while mounted — flipping this with playGate
-                            // remounted the player and flashed black on enter-frame.
-                            preloadsWhenInactive: true,
+                            preloadsWhenInactive: !showsPosterUnderlay,
                             onViewed: onViewed,
                             onFramesReady: {
                                 if showsPosterUnderlay {
@@ -3154,8 +3173,7 @@ struct InFrameVideoPlayer: View {
                         )
                     }
                 }
-                // 657 instant film: Feed keeps AV opacity 1 once warm-mounted (frame 0 already
-                // decoded). Poster path hides black AV until framesReady.
+                // Poster path: hide AV until frames. Instant film: opacity 1.
                 .opacity(showsPosterUnderlay ? (framesReady ? 1 : 0) : 1)
                 .animation(nil, value: framesReady)
 

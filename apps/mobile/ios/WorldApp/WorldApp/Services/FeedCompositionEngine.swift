@@ -17,6 +17,13 @@ enum FeedCompositionEngine {
     ///   - blockedAuthorIDs: hard eligibility (blocks/mutes)
     ///   - alreadyServedIDs: session / page de-dupe
     ///   - followingIDs: relationship boost context
+    /// Personal affinity snapshot (likes / skips / author penalties) — off-main safe value copy.
+    struct AffinityContext: Sendable {
+        var authorLikes: [String: Double] = [:]
+        var contentSkips: [String: Double] = [:]
+        var authorPenalties: [String: Double] = [:]
+    }
+
     static func compose(
         candidates: [CountryPost],
         policy: RecommendationSurfacePolicy,
@@ -24,7 +31,8 @@ enum FeedCompositionEngine {
         alreadyServedIDs: Set<String> = [],
         followingIDs: Set<String> = [],
         limit: Int? = nil,
-        sessionSeed: UInt64 = 0
+        sessionSeed: UInt64 = 0,
+        affinity: AffinityContext = AffinityContext()
     ) -> [CountryPost] {
         let pageLimit = max(1, limit ?? policy.pageSize)
         let scored = scoreCandidates(
@@ -33,7 +41,8 @@ enum FeedCompositionEngine {
             blockedAuthorIDs: blockedAuthorIDs,
             alreadyServedIDs: alreadyServedIDs,
             followingIDs: followingIDs,
-            sessionSeed: sessionSeed
+            sessionSeed: sessionSeed,
+            affinity: affinity
         )
         return greedyRerank(scored, policy: policy, limit: pageLimit).map(\.post)
     }
@@ -46,7 +55,8 @@ enum FeedCompositionEngine {
         alreadyServedIDs: Set<String> = [],
         followingIDs: Set<String> = [],
         limit: Int? = nil,
-        sessionSeed: UInt64 = 0
+        sessionSeed: UInt64 = 0,
+        affinity: AffinityContext = AffinityContext()
     ) -> [RecommendationCandidate] {
         let pageLimit = max(1, limit ?? policy.pageSize)
         let scored = scoreCandidates(
@@ -55,7 +65,8 @@ enum FeedCompositionEngine {
             blockedAuthorIDs: blockedAuthorIDs,
             alreadyServedIDs: alreadyServedIDs,
             followingIDs: followingIDs,
-            sessionSeed: sessionSeed
+            sessionSeed: sessionSeed,
+            affinity: affinity
         )
         return greedyRerank(scored, policy: policy, limit: pageLimit)
     }
@@ -68,7 +79,8 @@ enum FeedCompositionEngine {
         blockedAuthorIDs: Set<String>,
         alreadyServedIDs: Set<String>,
         followingIDs: Set<String>,
-        sessionSeed: UInt64 = 0
+        sessionSeed: UInt64 = 0,
+        affinity: AffinityContext = AffinityContext()
     ) -> [RecommendationCandidate] {
         var out: [RecommendationCandidate] = []
         var seen = Set<String>()
@@ -79,6 +91,8 @@ enum FeedCompositionEngine {
             if alreadyServedIDs.contains(post.id) { continue }
             // Hard eligibility: blocked/muted authors (caller supplies set — MainActor-safe).
             if blockedAuthorIDs.contains(post.authorID) { continue }
+            // Local not-interested author floor (≥0.7) — faster than waiting for 0.85 block.
+            if (affinity.authorPenalties[post.authorID] ?? 0) >= 0.7 { continue }
 
             // Surface format gates.
             switch policy.surface {
@@ -106,7 +120,23 @@ enum FeedCompositionEngine {
             if followingIDs.contains(post.authorID) {
                 sources.append(.following)
                 // Soft boost — hard +2.5 pinned every follow to the same head forever.
-                score += 1.35
+                score += 1.55
+                // Followee posts <6h — recsys §6.4 "show follows' new posts first".
+                if let created = post.createdDate {
+                    let ageHours = max(0, now - created.timeIntervalSince1970) / 3600
+                    if ageHours < 6 { score += 2.2 }
+                }
+            }
+            // Personal like affinity (exceeds Phase-0 unviewed+follows).
+            if let like = affinity.authorLikes[post.authorID], like > 0 {
+                score += min(2.4, like * 0.85)
+            }
+            let skipKey = post.homeFeedContentKey.isEmpty ? post.id : post.homeFeedContentKey
+            if let skips = affinity.contentSkips[skipKey], skips > 0 {
+                score -= min(4.0, skips * 1.6)
+            }
+            if let pen = affinity.authorPenalties[post.authorID], pen > 0 {
+                score -= pen * 3.5
             }
             // Per-session jitter so the same candidate pool never freezes into one order.
             if sessionSeed != 0 {
@@ -117,6 +147,8 @@ enum FeedCompositionEngine {
                 if ageHours < 24 {
                     sources.append(.fresh)
                     score += max(0, 1.2 - ageHours / 24)
+                } else if ageHours < 48 {
+                    score += 0.35
                 }
             }
             if post.isSparkFeedShare || post.isReel || PlayPlatformBridge.isSparkFeedCard(post) {
@@ -146,7 +178,7 @@ enum FeedCompositionEngine {
             // Exploration: slight boost for never-seen so cold items can enter.
             if policy.explorationBudget > 0, !viewed,
                !followingIDs.contains(post.authorID) {
-                score += policy.explorationBudget * 0.8
+                score += policy.explorationBudget * 1.1
                 if !sources.contains(.exploration) {
                     sources.append(.exploration)
                 }
@@ -162,26 +194,21 @@ enum FeedCompositionEngine {
             )
         }
         // Prefer unviewed videos. Written/text stay in the fresh pool.
+        // NEVER empty / thin the page — that left Home on 1 card + forever spinner.
         if policy.preferUnviewed {
             func isFreshVideo(_ c: RecommendationCandidate) -> Bool {
                 (PlayPlatformBridge.isWrittenHomePost(c.post) && !PlayPlatformBridge.isHomeImageCard(c.post))
                     || !SparkDiscoveryEngine.isViewed(c.post)
             }
             let fresh = out.filter(isFreshVideo)
-            let minHead = max(8, policy.pageSize / 3)
+            let viewed = out.filter { !isFreshVideo($0) }
+            let minHead = max(policy.pageSize, 24)
             if fresh.count >= minHead {
                 out = fresh
-            } else if !fresh.isEmpty {
-                if policy.allowRecycleWhenExhausted {
-                    let viewed = out.filter { !isFreshVideo($0) }
-                    out = fresh + viewed
-                } else {
-                    out = fresh
-                }
-            } else if !policy.allowRecycleWhenExhausted {
-                out = []
+            } else {
+                // Recycle LRV under the fresh spine so Feed never collapses.
+                out = fresh + viewed
             }
-            // else: library exhausted — keep low-score recycle candidates
         }
         return out.sorted { $0.baseScore > $1.baseScore }
     }
@@ -244,20 +271,20 @@ enum FeedCompositionEngine {
         let window = selected.suffix(max(1, policy.creatorWindow))
         let sameCreator = window.filter { $0.post.authorID == c.post.authorID }.count
         if sameCreator >= policy.maxSameCreatorInWindow {
-            s -= 8.0
+            s -= 20.0
         } else if sameCreator > 0 {
-            s -= Double(sameCreator) * 1.8
+            s -= Double(sameCreator) * 3.2
         }
 
-        // Consecutive same author — hard soft-block.
+        // Consecutive same author — hard reject when alternatives exist (recsys §6.4).
         if let last = selected.last, last.post.authorID == c.post.authorID {
-            s -= 5.0
+            s -= 100.0
         }
 
         // Near-duplicate body / media key.
         if let last = selected.last {
             if last.post.homeFeedContentKey == c.post.homeFeedContentKey {
-                s -= 12.0
+                s -= 100.0
             }
         }
 
@@ -301,10 +328,13 @@ enum FeedCompositionEngine {
             if isSpark, hubStreak >= 2 { s += 1.2 }
             if isSpark, sparkStreak >= 3 { s -= 1.4 }
             // Break photo piles — consecutive / head image streaks lose hard.
-            if isImage, imageStreak >= 1 { s -= 4.5 }
-            if isImage, imageStreak >= 2 { s -= 6.0 }
-            if isImage, selected.count < 8, imageStreak >= 1 { s -= 3.0 }
-            if (isSpark || isHub), imageStreak >= 2 { s += 2.4 }
+            if isImage, imageStreak >= 1 { s -= 8.0 }
+            if isImage, imageStreak >= 2 { s -= 100.0 }
+            if isImage, selected.count < 12, imageStreak >= 1 { s -= 6.0 }
+            if (isSpark || isHub), imageStreak >= 1 { s += 3.2 }
+            // Media-type streak: ≤3 same family in a row (recsys §6.4).
+            if isSpark, sparkStreak >= 3 { s -= 100.0 }
+            if isHub, hubStreak >= 3 { s -= 100.0 }
             // Rare pull after a long media streak (~50) — never a written pile at the head.
             if isWritten, mediaStreak >= 50, writtenStreak == 0 { s += 1.0 }
             if isWritten, writtenStreak >= 1 { s -= 3.0 }

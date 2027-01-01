@@ -3,37 +3,53 @@ import SwiftUI
 import UIKit
 
 /// Standalone Sparks ad card — its own swipe page, never an overlay on organic Sparks.
+/// Film uses the same BunnyFilmEngine path as organic Sparks (warm tip+neighbors).
 struct SparkAdStandaloneCard: View {
     let post: CountryPost
     let isActive: Bool
+    var fillsFrame: Bool = true
 
-    @State private var player: AVPlayer?
     @State private var impressionLogged = false
-    @State private var endObserver: NSObjectProtocol?
-    @State private var timeObserver: Any?
 
     private var slot: AdSlot? { SparkAdRegistry.slot(forPostID: post.id) }
+
+    private var playURL: URL? {
+        if let raw = post.mediaURL, let url = AdURL.media(raw) { return url }
+        return post.playableVideoURL ?? MediaURLResolver.videoURL(for: post)
+    }
+
+    /// Sit under SparksTopChrome (notch + 44pt bar) so Sponsored never covers X / ⋯.
+    private var chromeClearance: CGFloat {
+        Self.notchInset + 44 + 10
+    }
 
     var body: some View {
         ZStack {
             Color.black
-            if let player {
-                AdFillPlayerView(player: player)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-            } else if let url = post.playableVideoURL ?? AdURL.media(post.mediaURL ?? "") {
-                Color.black
-                    .task(id: post.id) { mount(url: url) }
+
+            if let url = playURL {
+                BunnyFilmPlayer(
+                    url: url,
+                    postID: post.id,
+                    posterURL: nil,
+                    isActive: isActive,
+                    isMuted: false,
+                    loops: true,
+                    fillsFrame: fillsFrame,
+                    onFramesReady: { markImpression() }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .allowsHitTesting(false)
             }
 
             LinearGradient(
-                colors: [.black.opacity(0.32), .clear, .black.opacity(0.55)],
+                colors: [.black.opacity(0.28), .clear, .black.opacity(0.55)],
                 startPoint: .top,
                 endPoint: .bottom
             )
             .allowsHitTesting(false)
 
-            VStack {
+            VStack(spacing: 0) {
                 HStack {
                     Text("Sponsored")
                         .font(.caption.weight(.bold))
@@ -41,18 +57,12 @@ struct SparkAdStandaloneCard: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(Theme.matte.opacity(0.92), in: Capsule())
-                    Spacer()
-                    Text("Swipe up")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Theme.ink.opacity(0.85))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Theme.matte.opacity(0.75), in: Capsule())
+                    Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 56)
+                .padding(.top, chromeClearance)
 
-                Spacer()
+                Spacer(minLength: 0)
 
                 VStack(alignment: .leading, spacing: 10) {
                     if let title = post.title, !title.isEmpty {
@@ -85,40 +95,30 @@ struct SparkAdStandaloneCard: View {
                 .padding(.bottom, 40)
             }
         }
+        .onAppear {
+            warmIfNeeded()
+            if isActive { markImpression() }
+        }
         .onChange(of: isActive) { _, active in
             if active {
-                player?.play()
+                warmIfNeeded()
                 markImpression()
-            } else {
-                player?.pause()
             }
         }
-        .onDisappear { cleanup() }
     }
 
-    private func mount(url: URL) {
-        cleanup()
-        let item = AVPlayerItem(url: url)
-        let av = AVPlayer(playerItem: item)
-        av.automaticallyWaitsToMinimizeStalling = false
-        player = av
-        endObserver = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemDidPlayToEndTime,
-            object: item,
-            queue: .main
-        ) { _ in
-            av.seek(to: .zero)
-            if isActive { av.play() }
-        }
-        timeObserver = av.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
-            queue: .main
-        ) { _ in
-            if av.rate > 0 { markImpression() }
-        }
-        if isActive {
-            av.play()
-            markImpression()
+    /// Same pool as organic Sparks — tip deep warm before enter (always prioritize ads).
+    private func warmIfNeeded() {
+        guard let url = playURL else { return }
+        BunnyFilmEngine.shared.warm(
+            postID: post.id,
+            url: url,
+            deep: true,
+            prioritize: true
+        )
+        // Also keep AVURLAsset warm for Hubs preroll reuse of the same creative.
+        if let raw = post.mediaURL {
+            AdServeCache.warmMedia(raw)
         }
     }
 
@@ -136,16 +136,14 @@ struct SparkAdStandaloneCard: View {
         UIApplication.shared.open(url, options: [:], completionHandler: nil)
     }
 
-    private func cleanup() {
-        if let timeObserver, let player {
-            player.removeTimeObserver(timeObserver)
+    private static var notchInset: CGFloat {
+        if let scene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }),
+           let top = scene.windows.first(where: \.isKeyWindow)?.safeAreaInsets.top,
+           top > 20 {
+            return top
         }
-        if let endObserver {
-            NotificationCenter.default.removeObserver(endObserver)
-        }
-        timeObserver = nil
-        endObserver = nil
-        player?.pause()
-        player = nil
+        return UIScreen.main.bounds.height >= 900 ? 54 : 50
     }
 }

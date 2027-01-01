@@ -23,6 +23,8 @@ extension Notification.Name {
     static let masqueradeUnreadDidChange = Notification.Name("matterya.masquerade.unreadDidChange")
     /// Splash head buffers ready — Feed cards attach paused frame-0 under the glow.
     static let feedSplashLayerPaint = Notification.Name("matterya.feed.splashLayerPaint")
+    /// Feed autoplay unlocked after splash — cells remount / kick tip playback.
+    static let feedAutoplayDidUnlock = Notification.Name("feedAutoplayDidUnlock")
     /// Sparks timeline scrub active — userInfo: `active` (Bool). Locks vertical paging.
     static let sparksTimelineScrubbing = Notification.Name("matterya.sparks.timelineScrubbing")
 }

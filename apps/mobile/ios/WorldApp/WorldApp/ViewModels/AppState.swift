@@ -286,9 +286,16 @@ final class AppState {
             stampLaunchGenerationIfNeeded()
             markSessionReady()
             Task { await finishSessionWarmup() }
+            Task {
+                await refreshUnreadCounts()
+                await syncAppIconBadge()
+            }
             return
         }
         await prepareSession()
+        // Badge can go stale while backgrounded (90s poll + no push wake).
+        await refreshUnreadCounts()
+        await syncAppIconBadge()
         // Returning from background after 5+ min off feed → new mix (watched stay gone).
         if selectedTab != .feed, let left = feedLeftAt,
            Date().timeIntervalSince(left) >= feedStaleAwayInterval {
@@ -374,6 +381,11 @@ final class AppState {
             hubsLeftAt = Date()
         }
         if new == .feed, old != .feed {
+            // Messages badge often updates while off Feed; refresh without waiting for 90s poll.
+            Task(priority: .utility) {
+                await refreshUnreadCounts()
+                await syncAppIconBadge()
+            }
             // Only reshuffle after a real away — quick tab hops were starving/reloading the feed.
             if let left = feedLeftAt, Date().timeIntervalSince(left) >= feedStaleAwayInterval {
                 #if DEBUG
@@ -398,10 +410,9 @@ final class AppState {
         // nil hubsLeftAt must NOT count as "stale" (that forced a reshuffle on every first hop).
         if new == .hubs, old != .hubs {
             // Warm ad inventory on tab enter so the first video open is cache-hit, not spinner.
-            AdsService.shared.prefetchServe(
-                placement: "video",
-                countryCode: currentProfile?.countryCode
-            )
+            let adCountry = currentProfile?.countryCode
+            AdsService.shared.prefetchServe(placement: "video", countryCode: adCountry)
+            AdsService.shared.prefetchServe(placement: "reel", countryCode: adCountry)
             if hubPlaybackPost == nil {
                 if let left = hubsLeftAt {
                     let away = Date().timeIntervalSince(left)
@@ -836,15 +847,23 @@ final class AppState {
 
         let all = await listTask
         notifications = all.filter { !$0.isMessageType }
-        notificationsUnreadCount = await notifCountTask
-        messagesUnreadCount = await messagesCountTask
+        if let notifCount = await notifCountTask {
+            notificationsUnreadCount = notifCount
+        }
+        if let messagesCount = await messagesCountTask {
+            messagesUnreadCount = messagesCount
+        }
     }
 
     func refreshUnreadCounts() async {
         async let notificationsCount = notificationsService.unreadCount()
         async let messagesCount = MessagesService.shared.messagesUnreadCount()
-        notificationsUnreadCount = await notificationsCount
-        messagesUnreadCount = await messagesCount
+        if let notificationsCount = await notificationsCount {
+            notificationsUnreadCount = notificationsCount
+        }
+        if let messagesCount = await messagesCount {
+            messagesUnreadCount = messagesCount
+        }
     }
 
     func loadFloatingPosts() async {
@@ -1257,12 +1276,16 @@ final class AppState {
 
         await PushNotificationService.shared.clearDeliveredNotifications(forConversation: trimmed)
 
-        // Mark DB rows (type=message, entity=conversation) so they don't linger unread.
-        // Cap work: only scan recent notifications once when opening a chat (not per message).
-        let all = await notificationsService.list(limit: 40)
-        for item in all where item.isMessageType && item.isUnread && item.conversationID == trimmed {
-            try? await notificationsService.markRead(item.id)
-        }
+        // listMessages (no `before`) updates conversation_members.last_read_at for this
+        // thread only — must run before refreshUnreadCounts or the badge sticks.
+        _ = try? await MessagesService.shared.listMessages(
+            conversationID: trimmed,
+            limit: 40,
+            hydrateMedia: false
+        )
+
+        // Thread-scoped notification rows only — never wipe other conversations.
+        _ = try? await notificationsService.markConversationNotificationsRead(conversationID: trimmed)
 
         await refreshUnreadCounts()
         await syncAppIconBadge()
@@ -1989,6 +2012,7 @@ final class AppState {
         // Pause hubs mini only — keep the same AVPlayer + item so close resumes mid-clip.
         if hubPlaybackPost != nil {
             hubPlaybackPlaying = false
+            MediaPlaybackCoordinator.shared.yieldContinuousHubsForSparks()
         }
         var seeds = seedPosts
         if seeds.isEmpty {
@@ -2035,6 +2059,7 @@ final class AppState {
 
         // Export live Sparks players into the pool BEFORE tearing the cover down.
         let exportIDs = Array(keepIDs)
+        markContinuePlayback(for: exportIDs)
         NotificationCenter.default.post(
             name: .matteryaExportPlaybackForHandoff,
             object: nil,
@@ -2042,9 +2067,8 @@ final class AppState {
         )
         _ = SparkWarmPool.shared.parkLiveExportCandidates(matching: exportIDs)
 
-        // Mute/pause — keep items (do not drain the pool).
+        // Mute/pause — keep items + continuing flags (do not hard-drain the pool).
         MediaPlaybackCoordinator.shared.silenceSparksDismissPreservingHubsMini()
-        SparkWarmPool.shared.hardSilenceAllBuffered()
         SparkWarmPool.shared.retainForFeedReturn(keeping: keepIDs)
 
         var transaction = Transaction()
@@ -2055,8 +2079,10 @@ final class AppState {
         }
         FeedVideoFocus.shared.setSparksOverlayOpen(false)
 
-        // Refill Feed tip + ahead so neighbors are first-frame ready under the finger.
+        // Refill Feed tip + ahead — surface=.feed prepare keeps return buffers.
         HomeFeedStore.shared.refillMediaWindowAfterSettle()
+        NotificationCenter.default.post(name: .feedAutoplayDidUnlock, object: nil)
+        FeedVideoFocus.shared.recomputeAfterSparksReturn()
 
         // Hubs mini only (no global resume broadcast — that leaked Sparks audio into Feed).
         if resumeHubs, hubPlaybackPost != nil {
@@ -2067,16 +2093,15 @@ final class AppState {
             )
         }
 
-        // Catch late Sparks cell kicks after the cover tears down — silence only, never drain.
-        let silenceAgain = {
-            SparkWarmPool.shared.hardSilenceAllBuffered()
-            MediaPlaybackCoordinator.shared.silenceSparksDismissPreservingHubsMini()
+        // Catch late Sparks kicks — mute leftovers only; never wipe Feed tip continue.
+        let kept = keepIDs
+        let silenceLeftovers = {
+            SparkWarmPool.shared.silenceExcept(keeping: kept)
         }
-        DispatchQueue.main.async(execute: silenceAgain)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: silenceAgain)
+        DispatchQueue.main.async(execute: silenceLeftovers)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: silenceLeftovers)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-            silenceAgain()
-            // Keep Feed-return buffers; only re-assert hubs mini if needed.
+            silenceLeftovers()
             if resumeHubs, self.hubPlaybackPost != nil {
                 self.hubPlaybackPlaying = true
                 MediaPlaybackCoordinator.shared.reassertContinuousHubsAudio(
@@ -2179,25 +2204,20 @@ final class AppState {
             limit: max(8, SparkWarmPool.MediaBudget.playerAheadSparks + 4)
         )
 
-        // BEFORE overlay: deep-warm focus + next clips so Sparks mounts onto hot buffers.
+        // BEFORE overlay: tip+ahead warm. Tip handoff buffer already continuing-parked.
         Self.warmSparksOpenHandoff(seeds: instantSeeds, focusIndex: 0)
-        SparkWarmPool.shared.preparePlayerWindow(
-            posts: instantSeeds,
-            around: 0,
-            policy: .landing
-        )
-
-        // Solo the parked / feed-exported buffer NOW (still muted) for zero-black open.
+        MediaPlaybackCoordinator.shared.yieldContinuousHubsForSparks()
+        // Keep the Feed tip AVPlayer playing into Sparks at the same second.
         if let parked = SparkWarmPool.shared.parkedPlayer(for: start.id)
             ?? (fromFeedPost.flatMap { SparkWarmPool.shared.parkedPlayer(for: $0.id) })
-            ?? SparkWarmPool.shared.parkedPlayer(for: start.id)
         {
-            _ = MediaPlaybackCoordinator.shared.soloSparkAudio(keeping: parked)
-            parked.isMuted = true
-            parked.volume = 0
+            _ = MediaPlaybackCoordinator.shared.soloSparkAudio(keeping: parked, aggressive: true)
+            parked.isMuted = false
+            parked.volume = 1
             if parked.rate < 0.05 {
                 parked.safePlayImmediately(atRate: 1.0)
             }
+            print("[BunnyFilm] openHandoff id=\(start.id.prefix(8)) t=\(String(format: "%.2f", parked.currentTime().seconds)) rate=\(String(format: "%.2f", parked.rate))")
         }
 
         SparkDiscoveryEngine.markWatched(start)
@@ -2222,7 +2242,6 @@ final class AppState {
                 limit: seedLimit
             )
             Self.warmSparksOpenHandoff(seeds: expanded, focusIndex: 0)
-            SparkWarmPool.shared.preparePlayerWindow(posts: expanded, around: 0, policy: .landing)
             guard expanded.count < seedLimit else { return }
             _ = await PostsService.shared.loadSparksDiscoveryCatalog(
                 forceRefresh: false,
@@ -2234,7 +2253,7 @@ final class AppState {
                 limit: seedLimit
             )
             if richer.count > expanded.count {
-                SparkWarmPool.shared.preparePlayerWindow(posts: richer, around: 0)
+                Self.warmSparksOpenHandoff(seeds: richer, focusIndex: 0)
             }
         }
     }
@@ -2292,6 +2311,24 @@ final class AppState {
     /// Deep-warm focus + next ahead before Sparks overlay paints (Feed→player instant).
     private static func warmSparksOpenHandoff(seeds: [CountryPost], focusIndex: Int) {
         guard seeds.indices.contains(focusIndex) else { return }
+        if BunnyFilmBudget.engineEnabled {
+            let refs: [BunnyFilmEngine.PostRef] = seeds.compactMap { p in
+                guard let u = p.playableVideoURL ?? MediaURLResolver.videoURL(for: p) else { return nil }
+                return .init(postID: p.id, url: u)
+            }
+            let tipRef = refs.firstIndex(where: { $0.postID == seeds[focusIndex].id }) ?? 0
+            BunnyFilmEngine.shared.prepare(posts: refs, tipIndex: tipRef, surface: .sparks)
+            if let url = seeds[focusIndex].playableVideoURL
+                ?? MediaURLResolver.videoURL(for: seeds[focusIndex]) {
+                BunnyFilmEngine.shared.warm(
+                    postID: seeds[focusIndex].id,
+                    url: url,
+                    deep: true,
+                    prioritize: true
+                )
+            }
+            return
+        }
         let focus = seeds[focusIndex]
         if let url = focus.playableVideoURL ?? MediaURLResolver.videoURL(for: focus) {
             SparkWarmPool.shared.warmSingle(postID: focus.id, url: url, deep: true)
@@ -2350,7 +2387,7 @@ final class AppState {
         }
         // Warm focus + 1 ahead before present — first swipe stays instant, rest stay light.
         let head = Array(reels.prefix(max(4, SparkWarmPool.MediaBudget.playerAheadSparks + 2)))
-        SparkWarmPool.shared.preparePlayerWindow(posts: head, around: 0, policy: .landing)
+        Self.warmSparksOpenHandoff(seeds: head, focusIndex: 0)
         openReelsViewer(startingPost: first, seedPosts: reels)
     }
 
@@ -2364,7 +2401,7 @@ final class AppState {
                 return
             }
             let head = Array(reels.prefix(max(4, SparkWarmPool.MediaBudget.playerAheadSparks + 2)))
-            SparkWarmPool.shared.preparePlayerWindow(posts: head, around: 0, policy: .landing)
+            Self.warmSparksOpenHandoff(seeds: head, focusIndex: 0)
             openReelsViewer(startingPost: first, seedPosts: reels)
         }
     }

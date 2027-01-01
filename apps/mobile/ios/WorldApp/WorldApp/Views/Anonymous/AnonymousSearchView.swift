@@ -368,6 +368,7 @@ struct AnonymousSearchView: View {
         AnonymousPostCard(
             post: post,
             style: .feed,
+            highlightQuery: queryDebounceKey,
             onOpenSpace: {
                 if let slug = post.spaceSlug, !slug.isEmpty {
                     commitHistory()
@@ -435,6 +436,16 @@ struct AnonymousSearchView: View {
         reloadRecent()
     }
 
+    /// Posts search surface: title + body only (never author / space name).
+    private static func postMatchesTitleOrBody(_ post: AnonymousPost, query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return false }
+        let title = (post.displayTitle ?? post.title ?? "")
+        let body = post.displayBody
+        return title.localizedCaseInsensitiveContains(q)
+            || body.localizedCaseInsensitiveContains(q)
+    }
+
     @MainActor
     private func runSearchDebounced() async {
         let q = queryDebounceKey
@@ -459,9 +470,15 @@ struct AnonymousSearchView: View {
         do {
             let remote = try await AnonymousService.search(query: q, limit: 40)
             guard searchGeneration == generation, queryDebounceKey == q else { return }
-            results = remote
+            // Title + body only — drop posts that only matched author/space (old API).
+            let posts = remote.posts.filter { Self.postMatchesTitleOrBody($0, query: q) }
+            results = AnonymousSearchResults(
+                people: remote.people,
+                spaces: remote.spaces,
+                posts: posts
+            )
             lastSubmitted = q
-            for post in remote.posts {
+            for post in posts {
                 store.rememberPost(post)
             }
             // Do not record here — typing must not create Recent rows.

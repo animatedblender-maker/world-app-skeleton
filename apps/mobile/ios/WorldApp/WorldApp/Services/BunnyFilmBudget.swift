@@ -21,33 +21,30 @@ enum BunnyFilmBudget {
     /// True while Matterya splash is covering Feed — warm a pile before enter.
     private static var splashPreload: Bool { SplashPreloadGate.isActive }
 
-    /// Spec §4.1: current > next 1 > next 2 > previous 1. Cap to pool size.
-    /// Splash preload + post-enter Feed keep a deep ahead so the pile survives unlock.
+    /// Spec §4.1 light: tip + next. Fat ahead piles lag scroll.
     static func ahead(for surface: Surface) -> Int {
         if ColdOpenGate.isActive { return 1 }
         if splashPreload {
             switch surface {
-            // Full first viewport + one peek under the finger.
-            case .feed: return isConstrained ? 5 : 7
-            case .sparks: return isConstrained ? 3 : 5
-            case .hubs: return isConstrained ? 2 : 3
+            case .feed: return isConstrained ? 2 : 3
+            case .sparks: return isConstrained ? 2 : 3
+            case .hubs: return isConstrained ? 1 : 2
             }
         }
         switch surface {
-        case .sparks, .feed:
-            // Keep ready neighbors; too-wide ahead caused PlayerRemoteXPC + jetsam (SIGKILL).
-            return isConstrained ? 2 : 4
+        case .sparks:
+            return isConstrained ? 2 : 3
+        case .feed:
+            return isConstrained ? 1 : 2
         case .hubs:
             return isConstrained ? 1 : 2
         }
     }
 
-    /// Tip + next that must reach paused frame 0 before enter.
     static func deepTip(for surface: Surface) -> Int {
         if ColdOpenGate.isActive { return 0 }
         if splashPreload {
-            // Deep-preroll the whole first viewport so enter is film, not void.
-            return isConstrained ? 3 : 5
+            return isConstrained ? 1 : 2
         }
         switch surface {
         case .sparks, .feed, .hubs:
@@ -55,19 +52,19 @@ enum BunnyFilmBudget {
         }
     }
 
-    /// Spec §4.2: default 3 players (prev / current / next); +1 on high-end.
-    /// Splash holds more so enter lands on a ready pile.
     static func maxSlots(for surface: Surface) -> Int {
         if splashPreload {
             switch surface {
-            case .feed: return isConstrained ? 6 : 8
-            case .sparks: return isConstrained ? 4 : 6
-            case .hubs: return isConstrained ? 3 : 4
+            case .feed: return isConstrained ? 3 : 4
+            case .sparks: return isConstrained ? 3 : 4
+            case .hubs: return isConstrained ? 2 : 3
             }
         }
         switch surface {
-        case .sparks, .feed:
-            return isConstrained ? 4 : 7
+        case .sparks:
+            return isConstrained ? 3 : 4
+        case .feed:
+            return isConstrained ? 2 : 3
         case .hubs:
             return isConstrained ? 2 : 3
         }
@@ -77,31 +74,24 @@ enum BunnyFilmBudget {
     nonisolated(unsafe) static var networkExpensive = false
 
     static func maxConcurrentWarms(for surface: Surface) -> Int {
-        // Cellular / expensive: serialize warms so tip frame-0 wins over soft pile.
         let expensive = networkExpensive
         if splashPreload {
-            switch surface {
-            case .feed: return expensive ? 1 : (isConstrained ? 2 : 4)
-            case .sparks: return expensive ? 1 : (isConstrained ? 2 : 3)
-            case .hubs: return 1
-            }
+            return expensive ? 1 : (isConstrained ? 1 : 2)
         }
         switch surface {
         case .sparks:
-            return expensive ? 1 : (isConstrained ? 2 : 3)
+            return expensive ? 1 : (isConstrained ? 1 : 2)
         case .feed, .hubs:
-            return expensive || isConstrained ? 1 : 2
+            return 1
         }
     }
 
-    /// Splash enter gate: entire first viewport on frame 0 before glow lifts.
     static var splashReadyTarget: Int {
-        isConstrained ? 4 : 6
+        isConstrained ? 2 : 3
     }
 
-    /// How many head cards to attach as paused layers under splash (viewport paint).
     static var splashViewportPaintCount: Int {
-        isConstrained ? 4 : 6
+        isConstrained ? 2 : 3
     }
 
     static var maxConcurrentWarms: Int { maxConcurrentWarms(for: .feed) }

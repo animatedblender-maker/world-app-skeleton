@@ -251,7 +251,7 @@ struct FeedView: View {
                             store.drainQueuedLoadMoreIfNeeded()
                             store.requestLoadMore(forceNetwork: true)
                         }
-                    if store.isLoadingMore, store.displayedPosts.count < 6 {
+                    if store.isLoadingMore, store.hasMore {
                         ProgressView()
                             .padding(.vertical, 16)
                             .frame(maxWidth: .infinity)

@@ -107,6 +107,16 @@ final class SparkWarmPool {
 
     func prepareHubsWindow(posts: [CountryPost], around index: Int) {
         enginePrepare(posts: posts, tip: index, surface: .hubs)
+        // Tip deep + prioritize — Hubs watch must not cold-open after Sparks-class preload.
+        guard posts.indices.contains(index),
+              let url = posts[index].playableVideoURL ?? MediaURLResolver.videoURL(for: posts[index])
+        else { return }
+        BunnyFilmEngine.shared.warm(
+            postID: posts[index].id,
+            url: url,
+            deep: true,
+            prioritize: true
+        )
     }
 
     func prepareMasqueradeWindow(videos: [(id: String, url: URL)], around index: Int) {
@@ -152,8 +162,16 @@ final class SparkWarmPool {
     // MARK: - Claim / park
 
     func claim(postID: String) -> AVPlayer? {
-        lastClaimWasContinuing = continuingIDs.contains(postID)
-        return BunnyFilmEngine.shared.claim(postID)
+        let continuing = continuingIDs.contains(postID)
+        lastClaimWasContinuing = continuing
+        guard let player = BunnyFilmEngine.shared.claim(postID) else { return nil }
+        // Surface detach used to pause mid-handoff; resume so Sparks tip is never rate=0 black.
+        if continuing, player.rate < 0.05, player.currentItem != nil {
+            player.isMuted = false
+            player.volume = 1
+            player.safePlayImmediately(atRate: 1.0)
+        }
+        return player
     }
 
     func claimReadyOrAdopt(postID: String) -> AVPlayer? {

@@ -38,6 +38,13 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .socialNotificationsDidChange)) { _ in
             Task { await appState.refreshNotifications() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .conversationMessagesDidChange)) { _ in
+            // Foreground DM push / open-thread mark-read — keep Messages tab badge fresh.
+            Task {
+                await appState.refreshUnreadCounts()
+                await appState.syncAppIconBadge()
+            }
+        }
         .overlay(alignment: .bottom) {
             if appState.isAuthenticated {
                 CreateMenuOverlay()

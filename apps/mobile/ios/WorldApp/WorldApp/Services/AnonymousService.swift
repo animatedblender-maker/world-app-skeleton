@@ -5,15 +5,15 @@ import Foundation
 enum AnonymousService {
     /// First paint stays under a soft budget; one retry covers cold wakes.
     private static let timeout: TimeInterval = 45
-    /// Lean pages — 48 media cards/hop was thrashing ImageIO + video poster extract.
-    private static let feedFirstLimit = 16
-    static let feedPageLimit = 16
+    /// First page + hops sized for endless For you without ImageIO thrash.
+    private static let feedFirstLimit = 20
+    static let feedPageLimit = 24
     /// Soft-recycle earlier so RAM does not hold thousands of signed media posts.
-    static let feedSoftCap = 180
-    /// Prefetch when this many cards remain.
-    static let feedPrefetchRemaining = 6
+    static let feedSoftCap = 220
+    /// Prefetch well before the tail so endless never hitch-stalls.
+    static let feedPrefetchRemaining = 14
     /// First paint stays lean — endless load-more fills the rest.
-    static let spacePostsPageLimit = 16
+    static let spacePostsPageLimit = 20
 
     // MARK: - Session / identity
 

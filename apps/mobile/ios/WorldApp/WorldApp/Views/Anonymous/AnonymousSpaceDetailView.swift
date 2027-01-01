@@ -340,6 +340,8 @@ struct AnonymousPostCard: View {
 
     let post: AnonymousPost
     var style: Style = .feed
+    /// When set (Masquerade search), highlight matches in title + body only.
+    var highlightQuery: String? = nil
     /// Opens the Space from the feed meta chip.
     var onOpenSpace: (() -> Void)? = nil
     /// Like (1) / dislike (-1) / clear (0). Tap active side again to clear.
@@ -514,12 +516,23 @@ struct AnonymousPostCard: View {
                 .frame(minWidth: 0, maxWidth: .infinity)
 
                 if let title = post.displayTitle, !title.isEmpty {
-                    Text(title)
-                        .font(.system(size: 22, weight: .regular, design: .serif))
-                        .foregroundStyle(Theme.ink)
-                        .multilineTextAlignment(.leading)
-                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Group {
+                        if let q = highlightQuery, !q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            HighlightedSearchText(
+                                text: title,
+                                query: q,
+                                font: .system(size: 22, weight: .regular, design: .serif),
+                                color: Theme.ink
+                            )
+                        } else {
+                            Text(title)
+                                .font(.system(size: 22, weight: .regular, design: .serif))
+                                .foregroundStyle(Theme.ink)
+                        }
+                    }
+                    .multilineTextAlignment(.leading)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
 
                 if post.isFlagged {
@@ -537,12 +550,24 @@ struct AnonymousPostCard: View {
                 }
 
                 if !bodyText.isEmpty {
-                    MatteryaRichText(
-                        text: bodyText,
-                        font: .body,
-                        color: Theme.inkSecondary,
-                        lineLimit: style == .thread ? nil : Self.feedLineLimit
-                    )
+                    Group {
+                        if let q = highlightQuery, !q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            HighlightedSearchText(
+                                text: bodyText,
+                                query: q,
+                                font: .body,
+                                color: Theme.inkSecondary,
+                                lineLimit: style == .thread ? nil : Self.feedLineLimit
+                            )
+                        } else {
+                            MatteryaRichText(
+                                text: bodyText,
+                                font: .body,
+                                color: Theme.inkSecondary,
+                                lineLimit: style == .thread ? nil : Self.feedLineLimit
+                            )
+                        }
+                    }
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
 

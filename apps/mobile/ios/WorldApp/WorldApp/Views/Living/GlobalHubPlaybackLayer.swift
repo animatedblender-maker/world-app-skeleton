@@ -438,9 +438,9 @@ struct GlobalHubPlaybackLayer: View {
                 let morphing = forceMiniLayout || isPullingMinimize
                     || appState.hubPlaybackPullProgress > 0.02
                 let fitFilm = !settledMini
+                // Expanded + miniplayer — ad must play before long-form (not expand-only).
                 let needsHubPreroll =
-                    showExpandedStage
-                    && !SubscriptionService.shared.isPremium
+                    !SubscriptionService.shared.isPremium
                     && hubAdFinishedPostID != post.id
                     && resumeAt < 1.5
                 // Settled mini + mid-morph: AV layer alone. Poster decode/layout mid-shrink

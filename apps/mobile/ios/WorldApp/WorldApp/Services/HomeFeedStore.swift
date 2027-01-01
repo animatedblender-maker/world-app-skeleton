@@ -147,6 +147,7 @@ final class HomeFeedStore {
     }
 
     /// Remove a known Bunny CDN miss from the Home pool (session-only; not DeletedPosts).
+    /// Always refill — LongForm 404 storms used to shrink the pool until Feed felt finite.
     func dropBunnyHotPathMiss(postID: String?) {
         guard MediaURLResolver.bunnyOnlyNoR2Backup else { return }
         let before = posts.count
@@ -158,6 +159,14 @@ final class HomeFeedStore {
             #if DEBUG
             print("[HomeFeed] bunnyMissDrop pool=\(posts.count) was=\(before)")
             #endif
+            // Keep LazyVStack window on the live pool (do not leave window past end).
+            if windowLimit > posts.count {
+                windowLimit = max(firstWindow, posts.count)
+            }
+            hasMore = true
+            loadMoreQueuedNearTail = true
+            // Immediate Sparks/network top-up so endless Feed never dies mid-scroll.
+            requestLoadMore(forceNetwork: true)
         }
     }
 
@@ -220,14 +229,17 @@ final class HomeFeedStore {
         let myUser = sessionMyUserID
         let seed = sessionRankSeed
         let blocked = Set(BlockService.shared.blocked.map(\.userID))
-        let penalizedAuthors = Set(
-            FeedFeedbackStore.shared.authorPenalties
-                .filter { $0.value >= 0.85 }
-                .map(\.key)
-        )
+        let snap = FeedFeedbackStore.shared.affinitySnapshot()
+        let penalizedAuthors = Set(snap.penalties.filter { $0.value >= 0.7 }.map(\.key))
         let blockedUnion = blocked.union(penalizedAuthors)
+        let affinity = FeedCompositionEngine.AffinityContext(
+            authorLikes: snap.likes,
+            contentSkips: snap.skips,
+            authorPenalties: snap.penalties
+        )
         let sessionId = feedSessionId
         let pageSize = policy.pageSize
+        let warmPool = posts
 
         let local: [CountryPost] = await Task.detached(priority: .userInitiated) {
             let baseline = SparkDiscoveryEngine.sessionHomeFeedOrder(
@@ -243,9 +255,18 @@ final class HomeFeedStore {
                 alreadyServedIDs: [],
                 followingIDs: following,
                 limit: max(baseline.count, pageSize),
-                sessionSeed: seed
+                sessionSeed: seed,
+                affinity: affinity
             )
-            return composed.isEmpty ? baseline : composed
+            let ranked = composed.isEmpty ? baseline : composed
+            // sessionHomeFeedOrder drops viewed — restore depth + video from the warm pool.
+            let dense = Self.ensureVideoDenseHead(
+                ranked,
+                warmPool: warmPool,
+                headSize: max(24, pageSize),
+                minVideos: 8
+            )
+            return Self.ensureMinimumFeedDepth(dense, warmPool: warmPool, minimum: max(24, pageSize))
         }.value
 
         if !local.isEmpty {
@@ -278,10 +299,12 @@ final class HomeFeedStore {
         )
 
         let blocked = Set(BlockService.shared.blocked.map(\.userID))
-        let penalizedAuthors = Set(
-            FeedFeedbackStore.shared.authorPenalties
-                .filter { $0.value >= 0.85 }
-                .map(\.key)
+        let snap = FeedFeedbackStore.shared.affinitySnapshot()
+        let penalizedAuthors = Set(snap.penalties.filter { $0.value >= 0.7 }.map(\.key))
+        let affinity = FeedCompositionEngine.AffinityContext(
+            authorLikes: snap.likes,
+            contentSkips: snap.skips,
+            authorPenalties: snap.penalties
         )
         let composed = FeedCompositionEngine.compose(
             candidates: baseline,
@@ -290,9 +313,21 @@ final class HomeFeedStore {
             alreadyServedIDs: [],
             followingIDs: sessionFollowingIDs,
             limit: max(baseline.count, policy.pageSize),
-            sessionSeed: sessionRankSeed
+            sessionSeed: sessionRankSeed,
+            affinity: affinity
         )
-        let local = composed.isEmpty ? baseline : composed
+        let ranked = composed.isEmpty ? baseline : composed
+        let dense = Self.ensureVideoDenseHead(
+            ranked,
+            warmPool: posts,
+            headSize: max(24, policy.pageSize),
+            minVideos: 8
+        )
+        let local = Self.ensureMinimumFeedDepth(
+            dense,
+            warmPool: posts,
+            minimum: max(24, policy.pageSize)
+        )
         if !local.isEmpty {
             RecommendationDecisionLog.shared.logServedPage(
                 surface: surface,
@@ -308,6 +343,88 @@ final class HomeFeedStore {
             )
         }
         return local
+    }
+
+    /// Id + content-key unique — share + original of the same clip must not both appear.
+    nonisolated private static func uniqueFeedPosts(_ posts: [CountryPost]) -> [CountryPost] {
+        var seenIDs = Set<String>()
+        var seenKeys = Set<String>()
+        var out: [CountryPost] = []
+        out.reserveCapacity(posts.count)
+        for post in posts {
+            guard seenIDs.insert(post.id).inserted else { continue }
+            let key = post.homeFeedContentKey
+            if !key.isEmpty, !seenKeys.insert(key).inserted { continue }
+            out.append(post)
+        }
+        return out
+    }
+
+    /// Never paint / rank down to a handful of cards — that stuck Home on 1 post + spinner.
+    /// Append remaining warm-pool rows (viewed OK) until `minimum` — never re-add same clip.
+    nonisolated private static func ensureMinimumFeedDepth(
+        _ ranked: [CountryPost],
+        warmPool: [CountryPost],
+        minimum: Int
+    ) -> [CountryPost] {
+        var out = uniqueFeedPosts(ranked)
+        guard out.count < minimum else { return out }
+        var seenIDs = Set(out.map(\.id))
+        var seenKeys = Set(out.map(\.homeFeedContentKey).filter { !$0.isEmpty })
+        for post in warmPool {
+            guard seenIDs.insert(post.id).inserted else { continue }
+            let key = post.homeFeedContentKey
+            if !key.isEmpty, !seenKeys.insert(key).inserted { continue }
+            out.append(post)
+            if out.count >= minimum { break }
+        }
+        return out
+    }
+
+    /// When unviewed video is thin, `sessionHomeFeedOrder` drops the LRV floor and Home
+    /// collapses to photos. Interleave least-recently-viewed videos into the head.
+    /// `nonisolated` so `rankForSessionAsync` can call it from `Task.detached`.
+    nonisolated private static func ensureVideoDenseHead(
+        _ ranked: [CountryPost],
+        warmPool: [CountryPost],
+        headSize: Int,
+        minVideos: Int
+    ) -> [CountryPost] {
+        guard !ranked.isEmpty else { return ranked }
+        let headN = min(headSize, ranked.count)
+        let head = Array(ranked.prefix(headN))
+        let videoInHead = head.reduce(into: 0) { n, p in
+            if !isHomeImageCard(p) { n += 1 }
+        }
+        if videoInHead >= minVideos { return ranked }
+
+        let headIDs = Set(head.map(\.id))
+        let need = minVideos - videoInHead
+        var fillers = SparkDiscoveryEngine.rankForDiscovery(
+            warmPool.filter { !isHomeImageCard($0) && !headIDs.contains($0.id) }
+        )
+        if fillers.isEmpty {
+            fillers = SparkDiscoveryEngine.rankForDiscovery(
+                ranked.dropFirst(headN).filter { !isHomeImageCard($0) }
+            )
+        }
+        guard !fillers.isEmpty else { return ranked }
+
+        var out = ranked
+        var insertAt = 0
+        var used = 0
+        var fillerIdx = 0
+        while used < need, fillerIdx < fillers.count, insertAt <= out.count {
+            // Prefer odd slots so weave stays video-led (slot 0,2,4… stay open for cold).
+            let slot = min(out.count, insertAt + (insertAt % 2 == 0 ? 1 : 0))
+            let fill = fillers[fillerIdx]
+            fillerIdx += 1
+            if out.contains(where: { $0.id == fill.id }) { continue }
+            out.insert(fill, at: min(slot, out.count))
+            used += 1
+            insertAt = slot + 2
+        }
+        return uniqueFeedPosts(out)
     }
 
     /// After a network page lands, ask the server ranker to personalize order (scale path).
@@ -345,7 +462,9 @@ final class HomeFeedStore {
         // Keep any local-only ids (non-UUID seeds) that server dropped.
         var used = headIDs.union(tail.map(\.id))
         let orphans = snapshot.filter { used.insert($0.id).inserted }
-        let merged = head + tail + orphans
+        // Re-weave under the pin — server reorder alone re-clumps photos/kinds.
+        let wovenTail = Self.weaveWrittenAmongMedia(tail + orphans)
+        let merged = head + wovenTail
         guard merged.map(\.id) != snapshot.map(\.id) else { return }
         var t = Transaction()
         t.disablesAnimations = true
@@ -396,7 +515,7 @@ final class HomeFeedStore {
         return fresh + stale
     }
 
-    private static func isHomeImageCard(_ post: CountryPost) -> Bool {
+    nonisolated private static func isHomeImageCard(_ post: CountryPost) -> Bool {
         PlayPlatformBridge.isHomeImageCard(post)
     }
 
@@ -662,14 +781,18 @@ final class HomeFeedStore {
                 // already locked empty above
             } else if !livePool.isEmpty {
                 catalogForcedEmpty = false
+                // CRITICAL PATH: live filter + demote + weave only. Full compose rank
+                // after paint — ranking here made cold open / Hubs-on-Feed feel dead.
                 var rankedFast = Self.liveOnlyPosts(livePool)
                 if rankedFast.isEmpty { rankedFast = livePool }
-                // Always session-rank on a fresh open so the head isn't identical every launch.
                 if forceReplace || !paintedBefore {
-                    rankedFast = demoteRecentHead(rankForSessionSync(rankedFast))
+                    rankedFast = Self.weaveWrittenAmongMedia(demoteRecentHead(rankedFast))
+                } else {
+                    rankedFast = Self.weaveWrittenAmongMedia(rankedFast)
                 }
                 // Paint a thin head fast; background fill walks the cursor deep (≥50+).
                 let head = Array(rankedFast.prefix(forceReplace ? 48 : 32))
+                let shouldRankAfterPaint = forceReplace || !paintedBefore
                 if !head.isEmpty {
                     // Never yank the list under a mid-scroll finger — cache may have
                     // painted, user scrolled, then thin network returned with forceReplace.
@@ -689,6 +812,23 @@ final class HomeFeedStore {
                     hasMore = thin.nextCursor != nil || head.count >= 8
                     noteLaunchPaintMilestonesIfNeeded(source: "thin_feed")
                     Task { await warmHead(lite: true) }
+                    // Personalize off the finger — never block first frames.
+                    if shouldRankAfterPaint {
+                        let genCapture = gen
+                        Task(priority: .utility) { [weak self] in
+                            guard let self else { return }
+                            try? await Task.sleep(nanoseconds: 120_000_000)
+                            guard genCapture == self.generation else { return }
+                            await self.applyServerRankIfPossible()
+                            let reshaped = self.demoteRecentHead(self.rankForSessionSync(self.posts))
+                            guard genCapture == self.generation, !reshaped.isEmpty else { return }
+                            if self.userEngagedThisSession || ScrollBudget.isFlinging {
+                                await self.softMergePreservingHead(reshaped)
+                            } else {
+                                self.applyPosts(reshaped, replace: true, sessionId: self.feedSessionId, alreadyRanked: true)
+                            }
+                        }
+                    }
 
                     // Always fill inventory in the background after paint (not only pull-to-refresh).
                     scheduleBackgroundInventoryFill(generation: gen)
@@ -870,24 +1010,28 @@ final class HomeFeedStore {
         // Engaged → pin the on-screen window. Pre-engage → pin a short head only so a
         // photo-heavy disk paint can still be reshaped by the network weave.
         if !posts.isEmpty {
-            let pinCount = userEngagedThisSession
+            var pinCount = userEngagedThisSession
                 ? pinnedPrefixCount(poolCount: posts.count)
                 : min(6, posts.count)
-            let head = Array(posts.prefix(pinCount))
-            let below = Array(posts.dropFirst(pinCount))
+            var head = Array(posts.prefix(pinCount))
+            // Pre-engage photo-head reshape deferred to background rank — doing it
+            // inline on every soft-merge stalled Feed scroll under the finger.
+            // Rebuild-aware: anything not in the (possibly reshaped) head is "below".
             var seen = Set(head.map(\.id))
             var contentKeys = Set(head.map(\.homeFeedContentKey))
 
             var preservedBelow: [CountryPost] = []
-            for post in below where seen.insert(post.id).inserted {
-                contentKeys.insert(post.homeFeedContentKey)
+            for post in posts where seen.insert(post.id).inserted {
+                let key = post.homeFeedContentKey
+                if !key.isEmpty { contentKeys.insert(key) }
                 preservedBelow.append(post)
             }
 
             var newcomers: [CountryPost] = []
             for post in clean {
                 guard seen.insert(post.id).inserted else { continue }
-                guard contentKeys.insert(post.homeFeedContentKey).inserted else { continue }
+                let key = post.homeFeedContentKey
+                if !key.isEmpty, !contentKeys.insert(key).inserted { continue }
                 newcomers.append(post)
             }
             // Prefer unviewed below the pin; keep LRV videos so the tail stays video-dense.
@@ -897,10 +1041,20 @@ final class HomeFeedStore {
                 : await rankForSessionAsync(newcomers)
             // Re-weave everything under the pin — newcomers alone used to append an image
             // block under a photo-heavy cache head.
-            let wovenTail = Self.weaveWrittenAmongMedia(cleanedBelow + rankedNew)
+            var wovenTail = Self.weaveWrittenAmongMedia(cleanedBelow + rankedNew)
+            // Never soft-merge down to a stub feed — pad from newcomers/clean if thin.
+            if head.count + wovenTail.count < firstWindow {
+                wovenTail = Self.ensureMinimumFeedDepth(
+                    wovenTail,
+                    warmPool: clean + preservedBelow,
+                    minimum: max(0, firstWindow - head.count)
+                )
+            }
 
-            let merged = head + wovenTail
+            let merged = Self.uniqueFeedPosts(head + wovenTail)
             guard merged.map(\.id) != posts.map(\.id) else { return }
+            // Never shrink the on-screen pool under the finger.
+            guard merged.count >= min(posts.count, 8) || !userEngagedThisSession else { return }
             var t = Transaction()
             t.disablesAnimations = true
             withTransaction(t) { posts = merged }
@@ -970,6 +1124,21 @@ final class HomeFeedStore {
             }
             return .tiktok
         }
+    }
+
+    /// Soft-break media/author streaks where the existing pool meets a loadMore append.
+    /// Keeps the engaged visible prefix untouched; weaves only a local junction window.
+    private static func weaveLoadMoreJunction(
+        existing: [CountryPost],
+        append: [CountryPost]
+    ) -> [CountryPost] {
+        guard !append.isEmpty else { return existing }
+        guard !existing.isEmpty else { return weaveWrittenAmongMedia(append) }
+        let keepPrefix = max(0, existing.count - 12)
+        let prefix = Array(existing.prefix(keepPrefix))
+        let junction = Array(existing.suffix(existing.count - keepPrefix)) + append
+        let woven = weaveWrittenAmongMedia(junction)
+        return uniqueFeedPosts(prefix + woven)
     }
 
     /// Variety weave: ShortForm / Hubs / TikTok / image / text —
@@ -1192,14 +1361,9 @@ final class HomeFeedStore {
         } else {
             let existingLive = posts.filter { !$0.isStory }
             let realBatch = Self.liveOnlyPosts(live + existingLive)
-            // Variety weave: ShortForm Sparks between hubs/images/TikTok (no same-family stacks).
-            let mixed = Self.weaveWrittenAmongMedia(realBatch)
-            let capped: [CountryPost]
-            if fromThin {
-                capped = Array(mixed.prefix(min(mixed.count, 90)))
-            } else {
-                capped = Array((await rankForSessionAsync(mixed)).prefix(min(mixed.count, 90)))
-            }
+            // FAST first paint — demote + weave only. Full session rank after enter.
+            let mixed = Self.weaveWrittenAmongMedia(demoteRecentHead(realBatch))
+            let capped = Array(mixed.prefix(min(mixed.count, 90)))
 
             if !capped.isEmpty {
                 applyPosts(capped, replace: true, sessionId: feedSessionId, alreadyRanked: true)
@@ -1212,6 +1376,19 @@ final class HomeFeedStore {
                 #if DEBUG
                 print("[HomeFeed] firstPaint total=\(capped.count) network=\(live.count) thin=\(fromThin)")
                 #endif
+                let genCapture = generation
+                Task(priority: .utility) { [weak self] in
+                    guard let self else { return }
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                    guard genCapture == self.generation else { return }
+                    let ranked = await self.rankForSessionAsync(self.posts)
+                    guard genCapture == self.generation, !ranked.isEmpty else { return }
+                    if self.userEngagedThisSession || ScrollBudget.isFlinging {
+                        await self.softMergePreservingHead(ranked)
+                    } else {
+                        self.applyPosts(ranked, replace: true, sessionId: self.feedSessionId, alreadyRanked: true)
+                    }
+                }
             } else if posts.isEmpty {
                 applyPosts([], replace: true, sessionId: feedSessionId)
                 ContentCache.shared.invalidate(.homeFeed)
@@ -1282,7 +1459,8 @@ final class HomeFeedStore {
             if !isHomeImageCard(post) { count += 1 }
         }
         // Enough unviewed video → drop viewed. Otherwise keep viewed videos at the tail.
-        if coldVideos >= 8 || warmVideos.isEmpty {
+        // Floor raised so photo piles cannot win when the cold spine is merely "ok".
+        if coldVideos >= 12 || warmVideos.isEmpty {
             return cold.isEmpty ? base : cold
         }
         return cold + SparkDiscoveryEngine.rankForDiscovery(warmVideos)
@@ -1299,18 +1477,20 @@ final class HomeFeedStore {
         var rest: [CountryPost] = []
         for p in posts.dropFirst(pin) {
             guard seen.insert(p.id).inserted else { continue }
-            // Match by normalized discovery keys (id/share/r2/clip), content key, or ledger.
+            // Drop only this clip's keys / content key — keep other viewed videos as depth pad.
             let pKeys = SparkDiscoveryEngine.discoveryKeys(for: p)
             if pKeys.contains(where: { keys.contains($0) }) { continue }
             if !contentKey.isEmpty, p.homeFeedContentKey == contentKey { continue }
-            if SparkDiscoveryEngine.isViewed(p) { continue }
             rest.append(p)
         }
-        let next = head + rest
+        let next = Self.ensureMinimumFeedDepth(head + rest, warmPool: posts, minimum: max(24, pageSize))
         guard next.map(\.id) != posts.map(\.id) else { return }
         var t = Transaction()
         t.disablesAnimations = true
         withTransaction(t) { posts = next }
+        if next.count < minBufferedPool {
+            requestLoadMore(forceNetwork: true)
+        }
     }
 
     // MARK: - Scroll / prefetch
@@ -1756,7 +1936,7 @@ final class HomeFeedStore {
                 cursor: cursor,
                 idempotencyKey: idem,
                 session: feedSessionId,
-                excludeIds: Array(existingIDs.prefix(48))
+                excludeIds: Array(existingIDs.prefix(12))
             ) {
                 thinFeedFailStreak = 0
                 thinFeedCoolUntil = nil
@@ -1804,7 +1984,9 @@ final class HomeFeedStore {
             let pageDeduped = pageItems.dedupeHomeFeedContent()
             for post in pageDeduped {
                 guard seen.insert(post.id).inserted else { continue }
-                guard contentKeys.insert(post.homeFeedContentKey).inserted else { continue }
+                let key = post.homeFeedContentKey
+                // Empty content key must not collapse every unknown row into one slot.
+                if !key.isEmpty, !contentKeys.insert(key).inserted { continue }
                 if SparkDiscoveryEngine.isViewed(post),
                    !(PlayPlatformBridge.isWrittenHomePost(post) && !Self.isHomeImageCard(post)) {
                     continue
@@ -1850,13 +2032,25 @@ final class HomeFeedStore {
             }
             for post in mixed {
                 guard seen.insert(post.id).inserted else { continue }
-                guard contentKeys.insert(post.homeFeedContentKey).inserted else { continue }
-                // Home never soft-recycles watched — even if a top-up transiently ran dry.
+                let key = post.homeFeedContentKey
+                if !key.isEmpty, !contentKeys.insert(key).inserted { continue }
+                // Prefer unviewed; if every top-up is viewed, still append video so Feed never dies.
                 if SparkDiscoveryEngine.isViewed(post),
                    !(PlayPlatformBridge.isWrittenHomePost(post) && !Self.isHomeImageCard(post)) {
                     continue
                 }
                 appended.append(post)
+            }
+            // Last resort — viewed LongForm/Sparks LRV so endless Home never hard-stops.
+            if appended.isEmpty {
+                for post in mixed {
+                    guard seen.insert(post.id).inserted else { continue }
+                    let key = post.homeFeedContentKey
+                    if !key.isEmpty, !contentKeys.insert(key).inserted { continue }
+                    guard Self.isFeedWarmVideo(post) else { continue }
+                    appended.append(post)
+                    if appended.count >= min(8, pageSize) { break }
+                }
             }
         }
 
@@ -1916,7 +2110,9 @@ final class HomeFeedStore {
         let orderedAppend = pageItems.isEmpty ? await rankForSessionAsync(appended) : appended
         var poolIDs = Set(posts.map(\.id))
         let dedupedAppend = orderedAppend.filter { poolIDs.insert($0.id).inserted }
-        posts.append(contentsOf: dedupedAppend)
+        // Junction weave: break media/author streaks where the old pool meets the append.
+        let junction = Self.weaveLoadMoreJunction(existing: posts, append: dedupedAppend)
+        posts = junction
         // New rows are visible immediately — no second appear cycle / window drip.
         var t = Transaction()
         t.disablesAnimations = true
@@ -1958,8 +2154,7 @@ final class HomeFeedStore {
         // Prefer caller-provided rank (off-main). Sync re-rank only for small/legacy paths.
         let ranked = alreadyRanked ? next : rankForSessionSync(next)
         // Stable unique by id — duplicate keys crash Dictionary(uniqueKeysWithValues) on rank/open.
-        var seen = Set<String>()
-        let unique = ranked.filter { seen.insert($0.id).inserted }
+        let unique = alreadyRanked ? Self.uniqueFeedPosts(ranked) : ranked.dedupeHomeFeedContent()
         // Always interleave media kinds — never leave a scored image pile at the head.
         let ordered = Self.weaveWrittenAmongMedia(unique)
         let pinned = withOfficialWelcomePinned(ordered)
@@ -1968,17 +2163,31 @@ final class HomeFeedStore {
         withTransaction(t) {
             posts = pinned
             if replace {
-                // Only shrink/reset the window when the user has not started watching yet.
-                // Resetting windowLimit mid-watch felt like a full feed refresh.
+                // Never leave the window at 1–2 cards — that stuck Home on a spinner.
+                let floor = min(firstWindow, max(pinned.count, 0))
                 if !userEngagedThisSession {
-                    windowLimit = min(firstWindow, max(pinned.count, 0))
+                    windowLimit = max(floor, min(firstWindow, pinned.count))
                 } else {
-                    windowLimit = min(max(windowLimit, firstWindow), max(pinned.count, 0))
+                    windowLimit = max(windowLimit, floor, min(firstWindow, pinned.count))
+                }
+                // If the ranked pool is still thin, open the whole pool immediately.
+                if pinned.count < firstWindow {
+                    windowLimit = pinned.count
                 }
             }
         }
         // Preserve existing nextCursor from Surface/GraphQL — don't clobber with ISO.
         hasMore = true
+        // Thin paint → refill NOW. Never sit on one card waiting for scroll.
+        if pinned.count < firstWindow {
+            let gen = generation
+            Task(priority: .userInitiated) { [weak self] in
+                guard let self else { return }
+                await self.ensureBufferedPool(targetOverride: self.minBufferedPool, maxPasses: 8)
+                guard gen == self.generation else { return }
+                self.requestLoadMore(forceNetwork: true)
+            }
+        }
         Task { await ensureOfficialWelcomeCached() }
     }
 
@@ -2064,29 +2273,18 @@ final class HomeFeedStore {
         return post.hasVideo && post.playableVideoURL != nil
     }
 
-    /// Sparks / ShortForm first. Unprobed LongForm stays out of the warm queue until
-    /// Bunny probe-OK (404s were the “some videos don’t work” cases in device logs).
+    /// Preserve Feed visual order. Sparks-first / round-robin pulled LongForm into the
+    /// warm tip during Sparks scroll and lagged the finger. Ahead-of-tip warms whatever
+    /// is next on screen — including the next Hub when you approach it.
     static func feedWarmVideoQueue(from posts: [CountryPost]) -> [CountryPost] {
-        let videos = posts.filter(isFeedWarmVideo)
-        var sparks: [CountryPost] = []
-        var hubsOK: [CountryPost] = []
-        sparks.reserveCapacity(videos.count)
-        hubsOK.reserveCapacity(videos.count / 4)
-        for post in videos {
+        posts.filter { post in
+            guard isFeedWarmVideo(post) else { return false }
             let raw = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post)
             let url = raw.flatMap { MediaURLResolver.bunnyCDNURL(rewriting: $0) ?? $0 }
-            let isLong = url.map { MediaURLResolver.isLongFormPlaybackURL($0) } ?? false
-            if isLong || PlayPlatformBridge.isHubFeedCardVideo(post) {
-                if let url, BunnyHotPathGate.shared.shouldDeferWarm(url: url) {
-                    BunnyHotPathGate.shared.probeURL(url, postID: post.id)
-                    continue
-                }
-                hubsOK.append(post)
-            } else {
-                sparks.append(post)
-            }
+            if let url, BunnyHotPathGate.shared.isMissing(url: url) { return false }
+            if BunnyHotPathGate.shared.isMissing(postID: post.id) { return false }
+            return true
         }
-        return sparks + hubsOK
     }
 
     /// Index in the video-only queue for sliding-window warm. If the visible row is not a

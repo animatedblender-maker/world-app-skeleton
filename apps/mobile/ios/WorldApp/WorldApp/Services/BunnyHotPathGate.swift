@@ -30,9 +30,11 @@ final class BunnyHotPathGate: @unchecked Sendable {
     private var missingKeys = Set<String>()
     private var missingPostIDs = Set<String>()
     private var okKeys = Set<String>()
+    /// Probed once (any outcome except hard 404) — stop forever-deferring Hubs warm.
+    private var probedKeys = Set<String>()
     private var inflightKeys = Set<String>()
-    /// One probe at a time — parallel probes stole Bunny QUIC from tip AV (-1001).
-    private let maxInflightProbes = 1
+    /// Two probes — one was a backlog that left many Hubs unwarmed on Feed.
+    private let maxInflightProbes = 2
 
     func isMissingKey(_ key: String) -> Bool {
         guard !key.isEmpty else { return false }
@@ -80,6 +82,11 @@ final class BunnyHotPathGate: @unchecked Sendable {
         #if DEBUG
         print("[BunnyGate] miss=\(key.prefix(48)) post=\(postID?.prefix(8) ?? "-")")
         #endif
+        if let postID, !postID.isEmpty {
+            Task { @MainActor in
+                BunnyFilmEngine.shared.noteWarmDenied(postID: postID)
+            }
+        }
         var info: [String: Any] = ["key": key]
         if let postID { info["postID"] = postID }
         DispatchQueue.main.async {
@@ -93,6 +100,7 @@ final class BunnyHotPathGate: @unchecked Sendable {
         lock.lock()
         missingKeys.remove(key)
         okKeys.insert(key)
+        probedKeys.insert(key)
         lock.unlock()
     }
 
@@ -104,12 +112,13 @@ final class BunnyHotPathGate: @unchecked Sendable {
         return okKeys.contains(key)
     }
 
-    /// LongForm must be probe-OK before AV warm (many Bunny 404s). ShortForm/country always OK to warm.
+    /// LongForm: never block AV warm on probe. Probe runs async to mark hard 404s only.
+    /// Deferring warm until probe finished left Hubs white on Feed while Sparks ate the budget.
     func shouldDeferWarm(url: URL) -> Bool {
         guard MediaURLResolver.bunnyOnlyNoR2Backup else { return false }
         guard MediaURLResolver.isLongFormPlaybackURL(url) else { return false }
-        if isMissing(url: url) { return true }
-        return !isKnownOK(url: url)
+        // Hard miss only — unprobed LongForm warms immediately (lighter + plays).
+        return isMissing(url: url)
     }
 
     /// Drop known-missing video posts (bunny-only). Non-video / unprobed stay.
@@ -167,6 +176,7 @@ final class BunnyHotPathGate: @unchecked Sendable {
         defer {
             lock.lock()
             inflightKeys.remove(key)
+            probedKeys.insert(key)
             lock.unlock()
         }
 
@@ -179,13 +189,17 @@ final class BunnyHotPathGate: @unchecked Sendable {
         do {
             let (_, resp) = try await URLSession.shared.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            if code == 404 || code == 403 {
+            // Only hard 404 empties the Feed. 403/401 on Range is often CDN auth/policy —
+            // treating it as miss wiped Home (bunnyMissDrop 24→6) and killed endless scroll.
+            if code == 404 {
                 markMissing(url: url, postID: postID)
-            } else if (200..<400).contains(code) {
+            } else if (200..<400).contains(code) || code == 416 || code == 403 || code == 401 {
+                // Object exists (or CDN policy on Range) — let AV warm; do not defer forever.
                 markOK(url: url)
             }
+            // Other codes: probedKeys (defer block) still clears shouldDeferWarm.
         } catch {
-            // Transient network — do not mark missing.
+            // Transient network — probedKeys allows AV to try; do not mark missing.
         }
     }
 }

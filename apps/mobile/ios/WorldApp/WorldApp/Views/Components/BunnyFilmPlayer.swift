@@ -72,8 +72,13 @@ struct BunnyFilmPlayer: View {
             attach(existing, preferLiveHead: true)
             return
         }
+        // Tip only prioritizes + coldClaims. Off-tip soft warm (scroll stays light).
+        if !isActive {
+            BunnyFilmEngine.shared.warm(postID: postID, url: url, deep: false, prioritize: false)
+            return
+        }
         BunnyFilmEngine.shared.warm(postID: postID, url: url, deep: true, prioritize: true)
-        await ensureClaimed(coldAfterMs: isActive ? 200 : 900)
+        await ensureClaimed(coldAfterMs: 200)
     }
 
     @MainActor

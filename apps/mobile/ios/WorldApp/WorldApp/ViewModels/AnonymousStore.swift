@@ -779,20 +779,20 @@ final class AnonymousStore {
     }
 
     /// Sliding image + video first-frame preload for Masquerade For you / Space lists.
-    /// Images get a **wider** ahead band than AV (decode is cheaper than warm players).
+    /// Same speed class as Home Feed: wide image ahead + tip-deep Bunny warm.
     func warmMasqueradeMediaWindow(posts: [AnonymousPost], around index: Int, force: Bool = false) {
         guard !posts.isEmpty else { return }
         let idx = min(max(0, index), posts.count - 1)
 
         // Photos: deep ahead so For you never paints canvasMuted placeholders.
-        let imageAhead = ScrollBudget.isFlinging ? 4 : (force ? 28 : 18)
-        let imageBehind = ScrollBudget.isFlinging ? 0 : 2
+        let imageAhead = ScrollBudget.isFlinging ? 6 : (force ? 36 : 24)
+        let imageBehind = ScrollBudget.isFlinging ? 1 : 3
         let imageLo = max(0, idx - imageBehind)
         let imageHi = min(posts.count, idx + imageAhead + 1)
         if imageLo < imageHi {
             let imageBand = Array(posts[imageLo..<imageHi])
             var imageURLs: [URL] = []
-            imageURLs.reserveCapacity(imageBand.count)
+            imageURLs.reserveCapacity(imageBand.count * 2)
             for post in imageBand {
                 if post.hasImage, let u = post.mediaURLValue {
                     imageURLs.append(u)
@@ -805,8 +805,8 @@ final class AnonymousStore {
             if !imageURLs.isEmpty {
                 ImageCache.shared.prefetchFeedURLs(
                     imageURLs,
-                    maxPixelSize: 420,
-                    maxCount: force ? 36 : 24,
+                    maxPixelSize: force ? 540 : 420,
+                    maxCount: force ? 48 : 32,
                     priority: ScrollBudget.isFlinging ? .utility : .userInitiated
                 )
             }
@@ -814,7 +814,8 @@ final class AnonymousStore {
 
         let allVideos: [(id: String, url: URL)] = posts.compactMap { post in
             guard post.hasVideo, let u = post.mediaURLValue else { return nil }
-            return (id: "masq:\(post.id)", url: u)
+            let play = MediaURLResolver.bunnyCDNURL(rewriting: u) ?? u
+            return (id: "masq:\(post.id)", url: play)
         }
         guard !allVideos.isEmpty else { return }
         let focusKey = "masq:\(posts[idx].id)"
@@ -826,6 +827,14 @@ final class AnonymousStore {
             return min(prior, allVideos.count - 1)
         }()
         SparkWarmPool.shared.prepareMasqueradeWindow(videos: allVideos, around: videoIndex)
+    }
+
+    /// Tab open / For you replace — prime first viewport images + videos immediately.
+    func primeMasqueradeForYouViewport() {
+        feedSort = .forYou
+        guard !feed.isEmpty else { return }
+        warmMasqueradeMediaWindow(posts: feed, around: 0, force: true)
+        AnonymousCommentsWarmCache.shared.warmMany(feed.prefix(8).map(\.id))
     }
 
     /// Effective membership — prefers optimistic override over directory / space payload.
@@ -1093,7 +1102,7 @@ final class AnonymousStore {
                 let rest = page.items.filter { !lastHead.contains($0.id) }
                 preferred = rest + head
             }
-            var merged = mergeOwnRecentPosts(into: preferred)
+            var merged = diversifyMediaMix(mergeOwnRecentPosts(into: preferred))
             // Never let a thin ranked page wipe a healthy feed (ledger exhaustion).
             if merged.count < 6, feed.count > merged.count {
                 let incomingIds = Set(merged.map(\.id))
@@ -1101,7 +1110,9 @@ final class AnonymousStore {
                 let keepAny = keep.isEmpty
                     ? feed.filter { !incomingIds.contains($0.id) }
                     : keep
-                merged = mergeOwnRecentPosts(into: Array((merged + keepAny).prefix(48)))
+                merged = diversifyMediaMix(
+                    mergeOwnRecentPosts(into: Array((merged + keepAny).prefix(48)))
+                )
             }
             for item in merged {
                 sessionSeenFeedIds.insert(item.id)
@@ -1178,11 +1189,12 @@ final class AnonymousStore {
                 }
                 feedCursor = page.nextCursor
                 if !appended.isEmpty {
-                    feed.append(contentsOf: appended)
+                    let mixed = diversifyMediaMix(appended)
+                    feed.append(contentsOf: mixed)
                     feedHasMore = true
                     cacheFeed(feed, cursor: feedCursor)
                     // Prefetch media on the newly appended band (near previous tail).
-                    let warmAt = max(0, feed.count - appended.count - 2)
+                    let warmAt = max(0, feed.count - mixed.count - 2)
                     warmMasqueradeMediaWindow(posts: feed, around: warmAt, force: true)
                     return
                 }
@@ -1478,6 +1490,47 @@ final class AnonymousStore {
     /// Keep the viewer's freshly published posts near the top for a short window only.
     /// Longer sticky own-posts were freezing For you under the algorithm.
     private static let ownRecentPinMaxAge: TimeInterval = 2 * 60 * 60
+
+    /// Light client mix: avoid long runs of only images or only videos after ranked For you.
+    private func diversifyMediaMix(_ items: [AnonymousPost]) -> [AnonymousPost] {
+        guard items.count >= 4 else { return items }
+        var videos: [AnonymousPost] = []
+        var images: [AnonymousPost] = []
+        var other: [AnonymousPost] = []
+        videos.reserveCapacity(items.count / 2)
+        images.reserveCapacity(items.count / 2)
+        for post in items {
+            if post.hasVideo {
+                videos.append(post)
+            } else if post.hasImage {
+                images.append(post)
+            } else {
+                other.append(post)
+            }
+        }
+        guard !videos.isEmpty, !images.isEmpty else { return items }
+        var out: [AnonymousPost] = []
+        out.reserveCapacity(items.count)
+        var vi = 0
+        var ii = 0
+        var takeVideo = items.first?.hasVideo == true
+        while out.count < items.count - other.count {
+            if takeVideo, vi < videos.count {
+                out.append(videos[vi]); vi += 1
+            } else if !takeVideo, ii < images.count {
+                out.append(images[ii]); ii += 1
+            } else if vi < videos.count {
+                out.append(videos[vi]); vi += 1
+            } else if ii < images.count {
+                out.append(images[ii]); ii += 1
+            } else {
+                break
+            }
+            takeVideo.toggle()
+        }
+        out.append(contentsOf: other)
+        return out
+    }
 
     private func rememberFeedHead(_ posts: [AnonymousPost]) {
         let ids = Array(posts.prefix(12).map(\.id))

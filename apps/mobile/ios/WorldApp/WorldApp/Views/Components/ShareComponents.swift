@@ -64,6 +64,48 @@ enum SparkFeedAspectCache {
         lock.unlock()
     }
 
+    /// Store from warm `presentationSize` so the next Feed paint already has the right height.
+    static func storePresentationSize(_ postID: String, size: CGSize) {
+        guard size.width > 2, size.height > 2 else { return }
+        let aspect = size.width / size.height
+        store(postID, aspect: aspect)
+    }
+
+    /// Hint before first paint when cache miss — long-form/hub → 16:9; else nil (tall Spark default).
+    static func hintAspect(for post: CountryPost) -> CGFloat? {
+        if let cached = aspect(for: post.id) { return cached }
+        if PlayPlatformBridge.isHubFeedCardVideo(post)
+            || PlayPlatformBridge.isR2LongFormMedia(post) {
+            return FacebookMediaLayout.feedVideoAspect
+        }
+        if let url = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post),
+           MediaURLResolver.isLongFormPlaybackURL(url) {
+            return FacebookMediaLayout.feedVideoAspect
+        }
+        // media_url JSON may stamp width/height (pipeline).
+        if let raw = post.mediaURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+           raw.hasPrefix("{"),
+           let data = raw.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let w = (obj["width"] as? Double)
+                ?? (obj["width"] as? Int).map(Double.init)
+                ?? (obj["w"] as? Double)
+                ?? (obj["w"] as? Int).map(Double.init)
+            let h = (obj["height"] as? Double)
+                ?? (obj["height"] as? Int).map(Double.init)
+                ?? (obj["h"] as? Double)
+                ?? (obj["h"] as? Int).map(Double.init)
+            if let w, let h, w > 2, h > 2 {
+                let a = CGFloat(w / h)
+                if a.isFinite, a > 0.05, a < 4 {
+                    store(post.id, aspect: a)
+                    return a
+                }
+            }
+        }
+        return nil
+    }
+
     static func height(forAspect aspect: CGFloat?, width: CGFloat) -> CGFloat {
         let w = max(200, width.isFinite ? width : UIScreen.main.bounds.width)
         guard let a = aspect, a.isFinite, a > 0.05 else {
@@ -101,14 +143,12 @@ struct SparkFeedCard: View {
     }
 
     @State private var stageSize: CGSize = .zero
-    /// Locked once — never retarget card height while the cell is on screen.
-    @State private var lockedHeight: CGFloat?
+    /// Locked in init — never retarget card height while the cell is on screen.
+    @State private var lockedHeight: CGFloat
     @State private var mediaAspect: CGFloat?
-    /// Portrait Sparks default to fill; landscape decides via SparksStageLayout.
+    /// Portrait Sparks default to fill; landscape seeds fit when aspect known before paint.
     @State private var useFill = true
     @State private var gravityLocked = false
-    /// Allow one early tall↔short correction only in the first ~150ms (warm/poster race).
-    @State private var heightLockAt: Date = .distantPast
 
     init(
         post: CountryPost,
@@ -120,16 +160,17 @@ struct SparkFeedCard: View {
         self.edgeToEdge = edgeToEdge
         self.autoplaySurface = autoplaySurface
         self.onOpen = onOpen
-        let cached = SparkFeedAspectCache.aspect(for: post.id)
         let w = UIScreen.main.bounds.width
-        _mediaAspect = State(initialValue: cached)
-        // Lock height in init when cache hit — first paint is already correct size.
-        if let cached {
-            _lockedHeight = State(initialValue: SparkFeedAspectCache.height(forAspect: cached, width: w))
-            _useFill = State(initialValue: cached < 1.0)
+        // Cache / warm presentationSize / media JSON — first paint must already be final height.
+        let seed = SparkFeedAspectCache.hintAspect(for: post)
+        _mediaAspect = State(initialValue: seed)
+        _lockedHeight = State(initialValue: SparkFeedAspectCache.height(forAspect: seed, width: w))
+        if let seed {
+            _useFill = State(initialValue: seed < 1.0)
+            _gravityLocked = State(initialValue: true)
         } else {
-            _lockedHeight = State(initialValue: nil)
             _useFill = State(initialValue: true)
+            _gravityLocked = State(initialValue: false)
         }
     }
 
@@ -137,20 +178,7 @@ struct SparkFeedCard: View {
         stageSize.width > 2 ? stageSize.width : UIScreen.main.bounds.width
     }
 
-    private var cardHeight: CGFloat {
-        if let lockedHeight { return lockedHeight }
-        return SparkFeedAspectCache.height(forAspect: mediaAspect, width: cardWidth)
-    }
-
-    private func commitHeight(aspect: CGFloat?) {
-        let h = SparkFeedAspectCache.height(forAspect: aspect, width: cardWidth)
-        if let cur = lockedHeight {
-            // One early correction only — warm/poster often lands just after first layout.
-            guard Date().timeIntervalSince(heightLockAt) < 0.15, abs(cur - h) > 12 else { return }
-        }
-        lockedHeight = h
-        heightLockAt = Date()
-    }
+    private var cardHeight: CGFloat { lockedHeight }
 
     private func applyVideoSize(_ size: CGSize) {
         guard size.width > 2, size.height > 2 else { return }
@@ -158,20 +186,18 @@ struct SparkFeedCard: View {
         guard aspect.isFinite, aspect > 0.05 else { return }
         SparkFeedAspectCache.store(post.id, aspect: aspect)
         mediaAspect = aspect
-        // Height: lock (or early-correct) from reliable aspect — no mid-scroll jump after 150ms.
-        commitHeight(aspect: aspect)
+        // Height stays locked from init — never tall→short (or reverse) on screen.
         guard !gravityLocked else { return }
-        let stageH = lockedHeight ?? SparkFeedAspectCache.height(forAspect: aspect, width: cardWidth)
         useFill = SparksStageLayout.shouldFillWithoutCrop(
             videoSize: size,
-            stageSize: CGSize(width: cardWidth, height: stageH)
+            stageSize: CGSize(width: cardWidth, height: lockedHeight)
         )
         gravityLocked = true
     }
 
-    /// Sync path — ImageCache / Frame0 memory only (no await) so first layout can lock short.
+    /// Sync path — ImageCache / Frame0 memory only. Updates fill + next-visit cache; never height.
     private func syncSeedAspectFromMemory() {
-        guard lockedHeight == nil, mediaAspect == nil else { return }
+        guard !gravityLocked else { return }
         let candidates: [URL?] = [
             Frame0PosterCache.url(for: post.id),
             MediaURLResolver.posterURL(for: post),
@@ -301,41 +327,32 @@ struct SparkFeedCard: View {
             }
         }
         .onChange(of: post.id) { _, newID in
-            let cached = SparkFeedAspectCache.aspect(for: newID)
-            mediaAspect = cached
-            lockedHeight = cached.map { SparkFeedAspectCache.height(forAspect: $0, width: cardWidth) }
-            useFill = cached.map { $0 < 1.0 } ?? true
-            gravityLocked = false
+            // New identity only (cell reuse) — re-seed final height before paint; never mid-clip.
+            let seed = SparkFeedAspectCache.hintAspect(for: post)
+                ?? SparkFeedAspectCache.aspect(for: newID)
+            mediaAspect = seed
+            lockedHeight = SparkFeedAspectCache.height(forAspect: seed, width: cardWidth)
+            if let seed {
+                useFill = seed < 1.0
+                gravityLocked = true
+            } else {
+                useFill = true
+                gravityLocked = false
+            }
             syncSeedAspectFromMemory()
         }
         .task(id: post.id) {
-            // Aspect before height commit: cache → sync poster → async poster → warm pool.
-            if lockedHeight == nil {
-                syncSeedAspectFromMemory()
-            }
-            if lockedHeight == nil, mediaAspect == nil {
+            // Fill/cache only — height already locked in init. Never retarget on screen.
+            syncSeedAspectFromMemory()
+            if !gravityLocked {
                 await seedAspectFromPosterAsync()
             }
-            // Warm often finishes presentationSize before this cell is focused —
-            // wait briefly so landscape locks short *before* first stable paint.
-            if lockedHeight == nil, mediaAspect == nil {
-                for _ in 0..<30 {
-                    if let a = SparkFeedAspectCache.aspect(for: post.id) {
-                        mediaAspect = a
-                        useFill = a < 1.0
-                        break
-                    }
-                    try? await Task.sleep(nanoseconds: 20_000_000)
-                }
-            }
-            // Lock once — never tall→short (or reverse) while on frame after this.
-            commitHeight(aspect: mediaAspect)
         }
     }
 
     @MainActor
     private func seedAspectFromPosterAsync() async {
-        guard lockedHeight == nil else { return }
+        guard !gravityLocked else { return }
         let candidates: [URL?] = [
             Frame0PosterCache.url(for: post.id),
             MediaURLResolver.posterURL(for: post),
@@ -353,7 +370,6 @@ struct SparkFeedCard: View {
             }
         }
         // Never hit /v1/poster here — instant-film Feed + cell radio must stay on Bunny AV.
-        // Aspect locks from warm presentationSize / embedded poster only.
     }
 
     private func openFullPlayer() {

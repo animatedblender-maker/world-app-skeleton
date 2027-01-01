@@ -63,9 +63,9 @@ enum SurfacePageClient {
             "cursor": cursor,
         ]
         if let slug, !slug.isEmpty { q["slug"] = slug }
-        // Compact exclude only — 400 long r2: paths blew past URL limits, timed out
-        // the shared URLSession, and froze tab switches (gesture gate).
-        if let exclude = compactExcludeQuery(excludeIds), !exclude.isEmpty {
+        // Tight exclude — long UUID lists + Bunny warm saturated cellular → -1001.
+        if let exclude = compactExcludeQuery(excludeIds, maxIds: 12, maxChars: 480),
+           !exclude.isEmpty {
             q["exclude"] = exclude
         }
         let query = q.compactMapValues { $0 }
@@ -133,7 +133,8 @@ enum SurfacePageClient {
         // In-pager IDs only on the wire. Do NOT send the viewed ledger — that starved
         // Sparks into a tiny recycle loop (same web limited-pool failure). Walk the
         // cursor through the library and filter viewed on device.
-        var serverExclude = Array(excluding.prefix(32))
+        // Tight wire exclude — long UUID lists timed out `/v1/sparks` and stalled endless.
+        var serverExclude = Array(excluding.prefix(12))
         var seenEx = Set<String>()
         serverExclude = serverExclude.filter { seenEx.insert($0).inserted }
         // Walk deeper when skipping viewed so we still fill from the big library.

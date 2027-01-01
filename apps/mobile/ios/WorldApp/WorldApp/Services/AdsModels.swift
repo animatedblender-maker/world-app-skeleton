@@ -21,7 +21,7 @@ enum AdDeliveryPolicy {
     /// Skip control becomes available after this many seconds (clamped with server value).
     static let skipAfterSecondsClamp = 3...5
     /// GraphQL serve timeout for cold pre-roll (seconds). Skip to film fast — never hang on spinner.
-    static let serveTimeoutSeconds: Double = 2.5
+    static let serveTimeoutSeconds: Double = 1.4
 
     /// Premium gate — must hop to MainActor with `SubscriptionService`.
     @MainActor
@@ -235,7 +235,8 @@ enum AdServeCache {
     }
 
     private static func warmAssetKeys(_ asset: AVURLAsset) {
-        asset.loadValuesAsynchronously(forKeys: ["playable", "duration"]) {
+        // playable + duration + tracks — so AdPreroll mounts and plays without a cold stall.
+        asset.loadValuesAsynchronously(forKeys: ["playable", "duration", "tracks"]) {
             // Keep asset retained in warmAssets; values load into AVFoundation cache.
         }
     }

@@ -127,29 +127,27 @@ struct AdPrerollView: View {
             return
         }
 
-        // Instant path: play cached creative while a fresh serve runs.
-        if let cached = AdServeCache.peek(placement: placement),
+        // Instant path: any warm placement (video ↔ reel share cache).
+        if let cached = AdServeCache.peek(placement: placement)
+            ?? AdServeCache.peek(placement: placement == "reel" ? "video" : "reel"),
            AdURL.media(cached.creative.mediaURL) != nil {
-            mount(slot: cached)
             isLoading = false
+            mount(slot: cached)
             Task { await refreshServeInBackground() }
             return
         }
 
-        isLoading = true
+        // No spinner flash — skip to film if serve is slow; never block Hubs/Feed.
+        isLoading = false
         do {
             let slot = try await fetchSlot()
             guard let slot, AdURL.media(slot.creative.mediaURL) != nil else {
-                isLoading = false
                 onComplete()
                 return
             }
             AdServeCache.store(slot, placement: placement)
             mount(slot: slot)
-            isLoading = false
         } catch {
-            // Timeout / network — never block the hub film on a cold serve spinner.
-            isLoading = false
             onComplete()
         }
     }
@@ -198,11 +196,22 @@ struct AdPrerollView: View {
             onComplete()
             return
         }
+        // Also tip-warm BunnyFilm so Sparks/Feed ad pages share the same pool.
+        if let url = AdURL.media(slot.creative.mediaURL) {
+            BunnyFilmEngine.shared.warm(
+                postID: "ad:\(slot.creative.id)",
+                url: url,
+                deep: true,
+                prioritize: true
+            )
+        }
         // Short forward buffer — ad skip is near; leave bandwidth for the hub film underneath.
-        item.preferredForwardBufferDuration = 2
+        item.preferredForwardBufferDuration = 1.2
+        item.preferredPeakBitRate = BunnyFilmBudget.peakBitRatePlaying
         let avPlayer = AVPlayer(playerItem: item)
         avPlayer.automaticallyWaitsToMinimizeStalling = false
         player = avPlayer
+        isLoading = false
 
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
@@ -221,8 +230,31 @@ struct AdPrerollView: View {
             }
         }
 
-        avPlayer.play()
-        markImpression()
+        // Play NOW — warmed assets are usually ready; brief poll only if still unknown.
+        if item.status == .readyToPlay {
+            avPlayer.safePlayImmediately(atRate: 1.0)
+            markImpression()
+        } else {
+            avPlayer.play()
+            markImpression()
+            Task { @MainActor in
+                await Self.awaitPlayable(item, timeoutMs: 400)
+                guard player === avPlayer else { return }
+                if avPlayer.rate < 0.05 {
+                    avPlayer.safePlayImmediately(atRate: 1.0)
+                }
+            }
+        }
+    }
+
+    /// Wait until AVPlayerItem is playable (or timeout) so first paint is film, not black.
+    private static func awaitPlayable(_ item: AVPlayerItem, timeoutMs: Int) async {
+        if item.status == .readyToPlay { return }
+        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
+        while Date() < deadline {
+            if item.status == .readyToPlay || item.status == .failed { return }
+            try? await Task.sleep(nanoseconds: 16_000_000)
+        }
     }
 
     private func updateSkipState() {

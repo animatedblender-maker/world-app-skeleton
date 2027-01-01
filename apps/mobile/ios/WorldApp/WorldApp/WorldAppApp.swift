@@ -165,9 +165,16 @@ struct WorldAppApp: App {
         await BunnyFilmEngine.shared.awaitReady(postIDs: headIDs, timeout: 1.4)
 
         // Force decoder paint on every ready head buffer (layer attach follows in SwiftUI).
+        // Also seed SparkFeedAspectCache so Feed cards lock final height before first paint.
         for id in headIDs {
             if let p = BunnyFilmEngine.shared.playerIfReady(id) {
                 BunnyFilmEngine.forcePausedLayerPaint(p)
+                if let item = p.currentItem {
+                    let size = item.presentationSize
+                    if size.width > 2, size.height > 2 {
+                        SparkFeedAspectCache.storePresentationSize(id, size: size)
+                    }
+                }
             }
         }
         NotificationCenter.default.post(name: .feedSplashLayerPaint, object: nil)

@@ -1081,11 +1081,19 @@ struct CountryPost: Identifiable, Hashable, Sendable, Codable {
             return "clip:\(origin)"
         }
         // Same underlying file — must win before spark:ownId or share+original both survive.
+        // Prefer full object key for video so distinct clips in one pack do not collapse.
         if let r2 = mediaPayload?.r2Key?
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased(),
            !r2.isEmpty {
-            if let pack = Self.r2PackFolderID(from: "/\(r2)/") {
+            let isVideoObject = r2.contains(".mp4")
+                || r2.contains(".mov")
+                || r2.contains(".m4v")
+                || r2.contains("/video")
+                || hasVideo
+                || isReel
+                || isSpark
+            if !isVideoObject, let pack = Self.r2PackFolderID(from: "/\(r2)/") {
                 return "pack:\(pack)"
             }
             return "r2:\(r2)"
@@ -1096,7 +1104,14 @@ struct CountryPost: Identifiable, Hashable, Sendable, Codable {
            let r = Range(m.range(at: 1), in: raw) {
             let key = String(raw[r]).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             if !key.isEmpty {
-                if let pack = Self.r2PackFolderID(from: "/\(key)/") {
+                let isVideoObject = key.contains(".mp4")
+                    || key.contains(".mov")
+                    || key.contains(".m4v")
+                    || key.contains("/video")
+                    || hasVideo
+                    || isReel
+                    || isSpark
+                if !isVideoObject, let pack = Self.r2PackFolderID(from: "/\(key)/") {
                     return "pack:\(pack)"
                 }
                 return "r2:\(key)"
@@ -1117,7 +1132,15 @@ struct CountryPost: Identifiable, Hashable, Sendable, Codable {
             ?? mediaPayload?.primaryURL {
             let bare = media.split(separator: "?").first.map(String.init) ?? media
             let lower = bare.lowercased()
-            if let pack = Self.r2PackFolderID(from: lower) {
+            let isVideoURL = lower.contains(".mp4")
+                || lower.contains(".mov")
+                || lower.contains(".m4v")
+                || lower.contains("/video")
+                || hasVideo
+                || isReel
+                || isSpark
+            // Pack fold is for still variants only — never collapse distinct videos.
+            if !isVideoURL, let pack = Self.r2PackFolderID(from: lower) {
                 return "pack:\(pack)"
             }
             if let objectKey = Self.r2ObjectKey(from: lower) {
@@ -1252,30 +1275,53 @@ extension Array where Element == CountryPost {
 
     /// Collapse original Spark + feed re-share of the **same** clip into one card.
     /// Pipeline seeds both rows; without this every Spark shows twice.
+    /// Preserves input order (API four-lane weave) — do not re-sort by date.
     func dedupeHomeFeedContent() -> [CountryPost] {
-        // Prefer feed shares (social context) over bare channel originals.
-        let ranked = sorted { a, b in
-            let aShare = a.isSparkFeedShare || SparkShareMarker.isMarked(a.body)
-            let bShare = b.isSparkFeedShare || SparkShareMarker.isMarked(b.body)
-            if aShare != bShare { return aShare && !bShare }
-            let aDate = a.createdDate ?? .distantPast
-            let bDate = b.createdDate ?? .distantPast
-            return aDate > bDate
-        }
+        var preferredByKey: [String: CountryPost] = [:]
+        var keyOrder: [String] = []
         var seenIDs = Set<String>()
-        var seenKeys = Set<String>()
-        var unique: [CountryPost] = []
-        unique.reserveCapacity(ranked.count)
-        for post in ranked {
+        var passthrough: [(Int, CountryPost)] = []
+
+        for (idx, post) in enumerated() {
             guard seenIDs.insert(post.id).inserted else { continue }
             let key = post.homeFeedContentKey
-            guard seenKeys.insert(key).inserted else { continue }
-            unique.append(post)
+            if key.isEmpty {
+                passthrough.append((idx, post))
+                continue
+            }
+            let isShare = post.isSparkFeedShare || SparkShareMarker.isMarked(post.body)
+            if let existing = preferredByKey[key] {
+                let existingShare = existing.isSparkFeedShare || SparkShareMarker.isMarked(existing.body)
+                if isShare, !existingShare {
+                    preferredByKey[key] = post
+                }
+                continue
+            }
+            preferredByKey[key] = post
+            keyOrder.append(key)
         }
-        // Restore newest-first timeline for the surviving set.
-        return unique.sorted {
-            ($0.createdDate ?? .distantPast) > ($1.createdDate ?? .distantPast)
+
+        // Rebuild in first-seen key order; splice empty-key rows at original indices.
+        var unique: [CountryPost] = []
+        unique.reserveCapacity(keyOrder.count + passthrough.count)
+        var passIdx = 0
+        var emitted = 0
+        for key in keyOrder {
+            while passIdx < passthrough.count, passthrough[passIdx].0 <= emitted {
+                unique.append(passthrough[passIdx].1)
+                passIdx += 1
+                emitted += 1
+            }
+            if let post = preferredByKey[key] {
+                unique.append(post)
+                emitted += 1
+            }
         }
+        while passIdx < passthrough.count {
+            unique.append(passthrough[passIdx].1)
+            passIdx += 1
+        }
+        return unique
     }
 
     /// Profile lists — keep Sparks (user's own reels belong on profile), drop moments/blanks/deleted.

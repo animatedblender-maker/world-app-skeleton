@@ -78,6 +78,9 @@ final class EngagementTracker {
                 surface: entry.surface,
                 durationMs: ms
             )
+            if entry.surface == RecommendationSurface.homeForYou.rawValue || entry.surface == "home" {
+                FeedFeedbackStore.shared.noteDwell(authorID: entry.post.authorID, durationMs: ms)
+            }
         } else if ms <= skipThresholdMs {
             enqueue(
                 type: "scroll_skip",
@@ -85,6 +88,9 @@ final class EngagementTracker {
                 surface: entry.surface,
                 durationMs: ms
             )
+            if entry.surface == RecommendationSurface.homeForYou.rawValue || entry.surface == "home" {
+                FeedFeedbackStore.shared.noteSkip(post: entry.post)
+            }
         } else {
             // Brief glance
             enqueue(
@@ -162,6 +168,7 @@ final class EngagementTracker {
 
     /// Explicit like / unlike taps (Kafka algorithm + reports).
     func enqueueLike(post: CountryPost, liked: Bool) {
+        FeedFeedbackStore.shared.noteLike(authorID: post.authorID, liked: liked)
         enqueue(
             type: liked ? "post_like" : "post_unlike",
             post: post,

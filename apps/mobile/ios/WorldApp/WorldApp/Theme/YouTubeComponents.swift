@@ -614,6 +614,8 @@ struct YouTubeMiniPlayerBar: View {
                     Theme.ink
                     if embedsVideo {
                         if let url = post.playableVideoURL {
+                            // Mini bar: no nested AdPreroll — continuous layer owns Hubs ads.
+                            // Double preroll here stalled minimize + Feed return.
                             VideoPlayerView(
                                 url: url,
                                 posterURL: post.posterImageURL,

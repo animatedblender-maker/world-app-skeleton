@@ -43,11 +43,13 @@ enum RecommendationSurface: String, Codable, CaseIterable, Sendable {
                 candidateSources: [.following, .fresh, .explore, .sparksShare, .hubsShare, .written, .exploration],
                 pageSize: 24,
                 prefetchThreshold: 0.65,
-                explorationBudget: 0.06,
-                maxSameCreatorInWindow: 2,
+                // Exceed recsys Phase-1 ε≈0.12 — cold creators must break through.
+                explorationBudget: 0.12,
+                maxSameCreatorInWindow: 1,
                 creatorWindow: 8,
                 preferUnviewed: true,
                 // Watched must not reappear on Home — page for more unviewed instead.
+                // Video-floor repair in HomeFeedStore backfills LRV when cold spine is thin.
                 allowRecycleWhenExhausted: false,
                 latencyBudgetMs: 450
             )

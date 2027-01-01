@@ -195,13 +195,14 @@ struct FrameZeroFallbackPoster: View {
 
     var body: some View {
         ZStack {
-            Theme.canvasDeep
+            // Video underlay must stay black — canvasDeep cream read as "white Hubs that never load".
+            Theme.videoVoid
             if let url = remotePosterURL ?? seedPosterURL ?? Frame0PosterCache.url(for: postID) {
                 CachedAsyncImage(
                     url: url,
                     maxPixelSize: 720,
                     contentMode: fillsFrame ? .fill : .fit,
-                    placeholder: AnyView(Theme.canvasDeep)
+                    placeholder: AnyView(Theme.videoVoid)
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
