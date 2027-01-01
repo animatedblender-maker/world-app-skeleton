@@ -320,6 +320,154 @@ export function explainSources(sources: string[]): { code: string; label: string
   }));
 }
 
+/**
+ * Why-this-post for a single Home card (heuristic when decision log is missing).
+ * Combines follow, affinity, freshness, official, and explore labels.
+ */
+export async function explainPostForViewer(opts: {
+  entityId: string;
+  postId: string;
+}): Promise<{
+  ok: boolean;
+  postId: string;
+  reasons: { code: string; label: string }[];
+  error?: string;
+}> {
+  const postId = String(opts.postId || '').trim();
+  if (!isUuid(opts.entityId) || !isUuid(postId)) {
+    return { ok: false, postId, reasons: [], error: 'invalid' };
+  }
+  const reasons: { code: string; label: string }[] = [];
+  try {
+    const { rows } = await pool.query<{
+      author_id: string | null;
+      created_at: Date;
+      username: string | null;
+    }>(
+      `
+      select p.author_id::text as author_id, p.created_at,
+             pr.username
+      from public.posts p
+      left join public.profiles pr on pr.user_id = p.author_id
+      where p.id = $1::uuid
+      limit 1
+      `,
+      [postId],
+    );
+    const post = rows[0];
+    if (!post) return { ok: false, postId, reasons: [], error: 'not_found' };
+
+    const authorId = String(post.author_id || '');
+    const uname = String(post.username || '').toLowerCase();
+    if (uname === 'matterya' || uname === 'matterya.official') {
+      reasons.push({
+        code: 'official',
+        label: 'Official Matterya post (must-see once)',
+      });
+    }
+
+    if (authorId) {
+      try {
+        const { rows: fol } = await pool.query<{ n: string }>(
+          `
+          select count(*)::text as n
+          from public.user_follows
+          where follower_id = $1::uuid and following_id = $2::uuid
+          `,
+          [opts.entityId, authorId],
+        );
+        if (Number(fol[0]?.n) > 0) {
+          reasons.push({
+            code: 'following',
+            label: SOURCE_LABELS.following,
+          });
+        }
+      } catch {
+        /* ignore */
+      }
+      try {
+        const { rows: aff } = await pool.query<{ score: number }>(
+          `
+          select affinity_score as score
+          from public.recsys_user_creator_affinity
+          where entity_id = $1::uuid and creator_id = $2::uuid
+          limit 1
+          `,
+          [opts.entityId, authorId],
+        );
+        if (aff[0] && Number(aff[0].score) > 0.05) {
+          reasons.push({
+            code: 'affinity',
+            label: SOURCE_LABELS.affinity,
+          });
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+
+    const ageH =
+      (Date.now() - new Date(post.created_at).getTime()) / 3_600_000;
+    if (Number.isFinite(ageH) && ageH < 48) {
+      reasons.push({ code: 'fresh', label: SOURCE_LABELS.fresh });
+    }
+
+    // Recent decision log hit for this post (best signal when present).
+    try {
+      const { rows: dec } = await pool.query<{ sources: unknown }>(
+        `
+        select sources
+        from public.recommendation_decisions
+        where entity_id = $1::uuid
+          and created_at > now() - interval '7 days'
+        order by created_at desc
+        limit 12
+        `,
+        [opts.entityId],
+      );
+      for (const d of dec) {
+        let srcs: { id?: string; sources?: string[] }[] = [];
+        if (Array.isArray(d.sources)) srcs = d.sources as typeof srcs;
+        else if (typeof d.sources === 'string') {
+          try {
+            srcs = JSON.parse(d.sources);
+          } catch {
+            srcs = [];
+          }
+        }
+        const hit = srcs.find((s) => String(s.id) === postId);
+        if (hit?.sources?.length) {
+          for (const code of hit.sources) {
+            if (reasons.some((r) => r.code === code)) continue;
+            reasons.push({
+              code,
+              label: SOURCE_LABELS[code] ?? code,
+            });
+          }
+          break;
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+
+    if (!reasons.length) {
+      reasons.push({
+        code: 'explore',
+        label: SOURCE_LABELS.explore,
+      });
+    }
+    return { ok: true, postId, reasons };
+  } catch (err: any) {
+    return {
+      ok: false,
+      postId,
+      reasons: [],
+      error: err?.message ?? 'failed',
+    };
+  }
+}
+
 /** Look up coarse why-this for a logged decision. */
 export async function explainDecision(opts: {
   requestId: string;

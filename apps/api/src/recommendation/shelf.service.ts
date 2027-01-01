@@ -46,6 +46,10 @@ import {
 import { rankCandidates } from './rank.service.js';
 import { applyLivingHomePostPass } from './home-living-rank.js';
 import {
+  mergeFollowGraphIntoHomePool,
+  softFetchHomeFollowGraph,
+} from './home-follow-graph.js';
+import {
   fetchHubsFollowGraphCandidates,
   fetchHubsFreshExploreCandidates,
   fetchHubsSimilarToRecentCandidates,
@@ -1758,6 +1762,20 @@ export async function fetchHomeFeedPage(input: {
   let sparkRows: RawPostRow[] = [];
   let hubRows: RawPostRow[] = [];
   let imageRows: RawPostRow[] = [];
+  let followingIds: string[] = [];
+  let followRows: RawPostRow[] = [];
+  const followWant = Math.max(12, Math.ceil(want * 0.35));
+  // Soft follow_graph — never block / empty the three-lane feed on follows latency.
+  const followFetch = viewerId
+    ? softFetchHomeFollowGraph<RawPostRow>({
+        viewerId,
+        limit: Math.min(followWant + 8, 40),
+        selectSql: HOME_FEED_SELECT(slugSelect),
+        under18,
+        viewerEmail,
+        mediaAliasKeys: homeMediaAliasKeys,
+      })
+    : Promise.resolve({ followingIds: [] as string[], followRows: [] as RawPostRow[] });
   try {
     const timed = await Promise.race([
       Promise.all([
@@ -1805,6 +1823,9 @@ export async function fetchHomeFeedPage(input: {
     sparkRows = dedupeHomeMediaRows(timed[0].filter(mediaLooksSpark));
     hubRows = dedupeHomeMediaRows(timed[1].filter(mediaLooksHub));
     imageRows = dedupeHomeImageRows(timed[2].filter(isHomeImageRow));
+    const followHit = await followFetch;
+    followingIds = followHit.followingIds;
+    followRows = dedupeHomeMediaRows(followHit.followRows);
   } catch (err: any) {
     console.error('[feed] three-lane query failed', err?.message ?? err);
     return {
@@ -1828,7 +1849,8 @@ export async function fetchHomeFeedPage(input: {
   const shortformRows = sparkRows.filter(mediaLooksShortFormSpark);
   const tiktokRows = sparkRows.filter((r) => !mediaLooksShortFormSpark(r));
   const candidateWant = viewerId ? Math.min(want * 3, 96) : want;
-  const woven = weaveHomeFeedVariety({
+  // Three-lane weave only — cursor advancement must ignore follow_graph extras.
+  const wovenCore = weaveHomeFeedVariety({
     shortform: shortformRows,
     tiktok: tiktokRows,
     hub: hubRows,
@@ -1838,7 +1860,7 @@ export async function fetchHomeFeedPage(input: {
   });
 
   // Cursor advancement — approximate consumption from how many spark/hub/image ids were woven.
-  const wovenIds = new Set(woven.map((r) => r.id));
+  const wovenIds = new Set(wovenCore.map((r) => r.id));
   const sparkConsumed = sparkRows.filter((r) => wovenIds.has(r.id)).length;
   const hubConsumed = hubRows.filter((r) => wovenIds.has(r.id)).length;
   const imageConsumed = imageRows.filter((r) => wovenIds.has(r.id)).length;
@@ -1847,6 +1869,28 @@ export async function fetchHomeFeedPage(input: {
     { kind: 'hub', rows: hubRows, i: hubConsumed },
     { kind: 'image', rows: imageRows, i: imageConsumed },
   ];
+
+  // Dedupe follow_graph against spark/hub/image lanes, then merge before rank.
+  const laneIdSet = new Set(
+    [...sparkRows, ...hubRows, ...imageRows].map((r) => r.id),
+  );
+  const laneMedia = new Set(
+    [...sparkRows, ...hubRows, ...imageRows].flatMap((r) => homeMediaAliasKeys(r)),
+  );
+  const followClean = followRows
+    .filter(
+      (r) =>
+        !laneIdSet.has(r.id) &&
+        !homeMediaAliasKeys(r).some((k) => laneMedia.has(k)),
+    )
+    .slice(0, followWant);
+  const { pool: wovenMerged, followPinIds } = mergeFollowGraphIntoHomePool({
+    woven: wovenCore,
+    followRows: followClean,
+    want: candidateWant,
+    mediaAliasKeys: homeMediaAliasKeys,
+  });
+  const woven = wovenMerged;
 
   const wovenUnwatched = clientExclude.size
     ? woven.filter((row) => {
@@ -1912,6 +1956,7 @@ export async function fetchHomeFeedPage(input: {
           candidateIds: rankedIds.filter(
             (id) => !officialMustSee.some((o) => o.id === id)
           ),
+          followingIds,
           limit: Math.min(eligible.length, want * 2),
         });
         if (ranked.items.length) {
@@ -2013,9 +2058,12 @@ export async function fetchHomeFeedPage(input: {
   }
 
   // Living organism post-pass: author/family caps → freshness floor → ε≈0.12 explore.
-  // Official must-see ids stay protected at the head (re-pinned after).
+  // Official must-see + fresh follow pins stay protected at the head (re-pinned after).
   if (servedRows.length) {
-    const protectIds = new Set(officialMustSee.map((o) => o.id));
+    const protectIds = new Set([
+      ...officialMustSee.map((o) => o.id),
+      ...followPinIds,
+    ]);
     const byId = new Map(
       [...servedRows, ...wovenUnwatched].map((r) => [r.id, r] as const),
     );

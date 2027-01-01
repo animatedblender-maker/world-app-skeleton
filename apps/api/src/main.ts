@@ -143,6 +143,7 @@ import {
   patchInterestControls,
   resetInterestControls,
   explainDecision,
+  explainPostForViewer,
 } from './recommendation/mind-interest-controls.js';
 import { hybridSearch } from './recommendation/mind-search.js';
 import { suggestPeople } from './recommendation/mind-people-discovery.js';
@@ -1267,6 +1268,20 @@ app.get('/v1/recommendation/why', async (req: Request, res: Response) => {
   if (!requestId) return res.status(400).json({ error: 'requestId_required' });
   const explained = await explainDecision({ requestId, entityId: user.id });
   const status = explained.ok ? 200 : explained.error === 'forbidden' ? 403 : 404;
+  return res.status(status).json(explained);
+});
+
+/** Why you're seeing this post (Home) — heuristic + recent decision log. */
+app.get('/v1/recommendation/why-post', async (req: Request, res: Response) => {
+  const user = await getUserFromRequest(req);
+  if (!user?.id) return res.status(401).json({ error: 'unauthenticated' });
+  const postId = String(req.query.postId ?? req.query.id ?? '').trim();
+  if (!postId) return res.status(400).json({ error: 'postId_required' });
+  const explained = await explainPostForViewer({
+    entityId: user.id,
+    postId,
+  });
+  const status = explained.ok ? 200 : explained.error === 'not_found' ? 404 : 400;
   return res.status(status).json(explained);
 });
 
