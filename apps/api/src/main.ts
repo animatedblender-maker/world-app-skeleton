@@ -133,6 +133,7 @@ import {
   handleMindStream,
   handleMindPeopleSearch,
   handleMindPersonDossier,
+  handleMindRefireUnreadMessagePush,
   handleMindUsersReport,
 } from './ops/mind-page.js';
 import { MIND_POLICY_VERSION } from './recommendation/mind-contracts.js';
@@ -482,6 +483,9 @@ app.get('/mind/api/people', (req, res) => {
 });
 app.get('/mind/api/people/:userId', (req, res) => {
   void handleMindPersonDossier(req, res);
+});
+app.post('/mind/api/push/refire-unread-messages', (req, res) => {
+  void handleMindRefireUnreadMessagePush(req, res);
 });
 
 // ✅ health endpoint (typed _req to avoid implicit any)

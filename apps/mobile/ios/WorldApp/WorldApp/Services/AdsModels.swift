@@ -23,10 +23,12 @@ enum AdDeliveryPolicy {
     /// GraphQL serve timeout for cold pre-roll (seconds). Skip to film fast — never hang on spinner.
     static let serveTimeoutSeconds: Double = 1.4
 
-    /// Premium gate — must hop to MainActor with `SubscriptionService`.
+    /// Launch quality: prerolls off everywhere until serve/CDN path is butter-smooth.
+    /// Call sites also pass `adsEnabled: false` on Feed/Sparks; this kills Hubs watch + any leftover mounts.
+    /// Restore with `!SubscriptionService.shared.isPremium` when ads ship again.
     @MainActor
     static var adsEnabled: Bool {
-        !SubscriptionService.shared.isPremium
+        false
     }
 
     /// Must match `ads.serve.ts` pacing: `budget_cents / 10` max impressions.

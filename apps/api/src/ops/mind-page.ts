@@ -1170,3 +1170,130 @@ export async function handleMindPersonDossier(
     res.status(500).json({ ok: false, error: err?.message ?? 'dossier_failed' });
   }
 }
+
+/**
+ * POST /mind/api/push/refire-unread-messages
+ * Re-send APNs for unread type=message notification rows (no new DB rows).
+ * Body optional: { sinceHours?: number, dryRun?: boolean, userIds?: string[] }
+ * Used after presence/notify outage left HNY DMs in-app but without push.
+ */
+export async function handleMindRefireUnreadMessagePush(
+  req: Request,
+  res: Response
+): Promise<void> {
+  if (!hasOpsAccess(req)) {
+    res.status(401).json({ ok: false, error: 'unauthorized' });
+    return;
+  }
+  try {
+    const { pool } = await import('../db.js');
+    const { ApnsService } = await import('../push/apns.service.js');
+    const {
+      ensureMatteryaOfficialUser,
+      HAPPY_NEW_YEAR_2027_MESSAGE,
+    } = await import('../matterya-official.js');
+
+    const body = (req.body ?? {}) as {
+      sinceHours?: number;
+      dryRun?: boolean;
+      userIds?: string[];
+    };
+    const sinceHours = Math.min(Math.max(Number(body.sinceHours) || 48, 1), 168);
+    const dryRun = body.dryRun === true;
+    const filterIds = Array.isArray(body.userIds)
+      ? body.userIds.map((id) => String(id).trim()).filter(Boolean)
+      : [];
+
+    const officialId = await ensureMatteryaOfficialUser();
+    const apns = new ApnsService();
+    if (!apns.isConfigured()) {
+      res.status(503).json({ ok: false, error: 'apns_not_configured' });
+      return;
+    }
+
+    const { rows } = await pool.query<{
+      user_id: string;
+      conversation_id: string;
+      email: string | null;
+      username: string | null;
+      has_token: boolean;
+    }>(
+      `
+      select n.user_id::text as user_id,
+             n.entity_id::text as conversation_id,
+             p.email,
+             p.username,
+             exists(
+               select 1 from public.ios_device_tokens t where t.user_id = n.user_id
+             ) as has_token
+      from public.notifications n
+      left join public.profiles p on p.user_id = n.user_id
+      where n.type = 'message'
+        and n.read_at is null
+        and n.actor_id = $1::uuid
+        and n.created_at > now() - ($2::int * interval '1 hour')
+        and ($3::uuid[] is null or n.user_id = any($3::uuid[]))
+      order by n.created_at asc
+      `,
+      [officialId, sinceHours, filterIds.length ? filterIds : null]
+    );
+
+    const preview = HAPPY_NEW_YEAR_2027_MESSAGE.replace(/\*\*/g, '')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .slice(0, 2)
+      .join(' ');
+
+    const results: Array<Record<string, unknown>> = [];
+    for (const row of rows) {
+      if (!row.has_token) {
+        results.push({
+          userId: row.user_id,
+          email: row.email,
+          username: row.username,
+          conversationId: row.conversation_id,
+          skipped: 'no_token',
+        });
+        continue;
+      }
+      if (dryRun) {
+        results.push({
+          userId: row.user_id,
+          email: row.email,
+          username: row.username,
+          conversationId: row.conversation_id,
+          dryRun: true,
+        });
+        continue;
+      }
+      const send = await apns.sendToUser(row.user_id, {
+        title: 'Matterya',
+        body: preview || 'Happy New Year!',
+        data: { type: 'message', conversationId: row.conversation_id },
+      });
+      results.push({
+        userId: row.user_id,
+        email: row.email,
+        username: row.username,
+        conversationId: row.conversation_id,
+        delivered: send.delivered,
+        attempted: send.attempted,
+        skippedReason: send.skippedReason ?? null,
+        failures: send.failures?.length ?? 0,
+      });
+    }
+
+    res.json({
+      ok: true,
+      dryRun,
+      sinceHours,
+      candidates: rows.length,
+      withToken: rows.filter((r) => r.has_token).length,
+      results,
+    });
+  } catch (err: any) {
+    console.error('[mind/push/refire-unread-messages]', err?.message ?? err);
+    res.status(500).json({ ok: false, error: err?.message ?? 'refire_failed' });
+  }
+}
