@@ -2395,9 +2395,10 @@ private struct MatteryaFullscreenPlayer: View {
     private func scheduleChromeHide() {
         chromeTask?.cancel()
         chromeTask = Task {
-            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run {
+                guard isPlaying else { return }
                 withAnimation(.easeInOut(duration: 0.2)) {
                     showChrome = false
                 }
