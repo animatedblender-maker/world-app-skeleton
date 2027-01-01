@@ -1065,6 +1065,29 @@ export async function handleMindStatus(req: Request, res: Response): Promise<voi
   }
 }
 
+/** GET /mind/api/organism?hours=24 — living Feed vitals (user→bubble→cell→tissue). */
+export async function handleMindOrganism(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  if (!hasOpsAccess(req)) {
+    res.status(401).json({ ok: false, error: 'unauthorized' });
+    return;
+  }
+  try {
+    const hoursRaw = Number(req.query.hours);
+    const hours = Number.isFinite(hoursRaw) ? hoursRaw : 24;
+    const { loadOrganismVitals } = await import(
+      '../recommendation/mind-organism.js'
+    );
+    const vitals = await loadOrganismVitals(hours);
+    res.json({ ok: true, vitals });
+  } catch (err: any) {
+    console.error('[mind/organism]', err?.message ?? err);
+    res.status(500).json({ ok: false, error: err?.message ?? 'organism_failed' });
+  }
+}
+
 export async function handleMindDoc(req: Request, res: Response): Promise<void> {
   if (!hasOpsAccess(req)) {
     res.status(401).json({ ok: false, error: 'unauthorized' });

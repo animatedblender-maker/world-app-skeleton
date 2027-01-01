@@ -18,12 +18,22 @@ Meta does **not** run one algorithm. Feed (connected), Feed Recommendations, Sto
 
 1. **Viewer activity / interest** — highest overall for Feed  
 2. **Relationship / history with author** — very high on Stories & connected Feed  
-3. **Watch / dwell** — very high for video/Reels  
-4. **Timeliness / recency** — high and rising  
-5. **Sends / reshare** — high for unconnected discovery  
-6. **Post popularity / velocity / format** — higher on Explore than Feed  
-7. **Original content** — hard prior on recommendations  
-8. **Negative / integrity gates** — hard filters  
+3. **Watch / dwell** — very high for video/Reels (Mosseri/Buffer 2026: watch time is a top-3 signal)  
+4. **Timeliness / recency** — high and rising (more impressions to &lt;24h posts)  
+5. **Sends / reshare** — high for unconnected discovery (sends &gt; likes for non-followers)  
+6. **Likes per reach** — slightly more weight for reaching followers  
+7. **Post popularity / velocity / format** — higher on Explore than Feed  
+8. **Original content** — hard prior on recommendations (aggregators demoted)  
+9. **Negative / integrity gates** — hard filters + Recommendation Guidelines  
+
+### Buffer 2026 creator principles (Mosseri series)
+
+| Principle | Matterya launch mapping |
+|-----------|-------------------------|
+| Originality | Prefer first-party / non-seed inventory; quarantine seed authors for real viewers |
+| Recency | `w_r ≈ 0.7`, half-life ~22–48h |
+| Breaking / audition | Explore ε≈0.12 arterial inject + small-account bridging slots |
+| Model size | Stay on interpretable MVP score; grow models later without changing gates |
 
 ## C. Filter bubbles
 

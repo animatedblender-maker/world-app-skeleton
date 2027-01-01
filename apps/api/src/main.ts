@@ -129,6 +129,7 @@ import {
   handleMindGet,
   handleMindLogin,
   handleMindLogout,
+  handleMindOrganism,
   handleMindStatus,
   handleMindStream,
   handleMindPeopleSearch,
@@ -464,6 +465,9 @@ app.post('/mind/login', handleMindLogin);
 app.get('/mind/logout', handleMindLogout);
 app.get('/mind/api/status', (req, res) => {
   void handleMindStatus(req, res);
+});
+app.get('/mind/api/organism', (req, res) => {
+  void handleMindOrganism(req, res);
 });
 app.get('/mind/api/stream', (req, res) => {
   void handleMindStream(req, res);

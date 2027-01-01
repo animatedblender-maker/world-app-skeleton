@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Matterya Living Feed Algorithm — Illustrations</title>
+  <style>
+    :root {
+      --bg: #0b0d12;
+      --card: #141821;
+      --ink: #e8ecf4;
+      --muted: #8b95a8;
+      --accent: #6ee7ff;
+      --warm: #ffb86b;
+      --good: #5eead4;
+      --bad: #fb7185;
+      --bubble: #7c5cff;
+      --cell: #34d399;
+      --tissue: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "SF Pro Text", ui-sans-serif, system-ui, -apple-system, sans-serif;
+      background: radial-gradient(1200px 600px at 20% -10%, #1a2240, transparent),
+                  radial-gradient(900px 500px at 90% 10%, #241833, transparent),
+                  var(--bg);
+      color: var(--ink);
+      line-height: 1.45;
+    }
+    header {
+      padding: 48px 24px 24px;
+      max-width: 1100px;
+      margin: 0 auto;
+    }
+    header h1 { font-size: 1.85rem; margin: 0 0 8px; letter-spacing: -0.02em; }
+    header p { color: var(--muted); margin: 0; max-width: 62ch; }
+    main { max-width: 1100px; margin: 0 auto; padding: 8px 24px 80px; display: grid; gap: 28px; }
+    section.card {
+      background: linear-gradient(180deg, rgba(255,255,255,0.04), transparent), var(--card);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 18px;
+      padding: 22px 22px 26px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.35);
+    }
+    section h2 { margin: 0 0 6px; font-size: 1.2rem; }
+    section .lede { color: var(--muted); margin: 0 0 18px; font-size: 0.95rem; }
+    .pipeline {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      align-items: stretch;
+    }
+    @media (max-width: 860px) { .pipeline { grid-template-columns: 1fr 1fr; } }
+    .stage {
+      background: rgba(0,0,0,0.28);
+      border-radius: 14px;
+      padding: 14px;
+      border: 1px solid rgba(110,231,255,0.18);
+      min-height: 150px;
+    }
+    .stage .num {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 22px; height: 22px; border-radius: 999px;
+      background: var(--accent); color: #041018; font-size: 0.75rem; font-weight: 700;
+      margin-bottom: 8px;
+    }
+    .stage h3 { margin: 0 0 8px; font-size: 0.95rem; }
+    .stage ul { margin: 0; padding-left: 16px; color: var(--muted); font-size: 0.85rem; }
+    .arrow-row { text-align: center; color: var(--accent); font-size: 1.4rem; letter-spacing: 0.2em; margin: 8px 0; opacity: 0.7; }
+
+    .zoom {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+    }
+    @media (max-width: 860px) { .zoom { grid-template-columns: 1fr 1fr; } }
+    .zoom-level {
+      position: relative;
+      border-radius: 16px;
+      padding: 16px;
+      min-height: 170px;
+      overflow: hidden;
+      border: 1px solid rgba(255,255,255,0.1);
+    }
+    .zoom-level.user { background: linear-gradient(160deg, #1e293b, #0f172a); }
+    .zoom-level.bubble { background: linear-gradient(160deg, #2e1065, #1e1b4b); }
+    .zoom-level.cell { background: linear-gradient(160deg, #064e3b, #022c22); }
+    .zoom-level.tissue { background: linear-gradient(160deg, #0c4a6e, #082f49); }
+    .zoom-level h3 { margin: 0 0 6px; font-size: 1rem; }
+    .zoom-level p { margin: 0; color: rgba(255,255,255,0.72); font-size: 0.84rem; }
+    .badge {
+      display: inline-block; margin-top: 12px; padding: 3px 8px; border-radius: 999px;
+      font-size: 0.72rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+      background: rgba(255,255,255,0.12);
+    }
+
+    .bubble-scene {
+      display: grid;
+      grid-template-columns: 1.1fr 1fr;
+      gap: 18px;
+      align-items: center;
+    }
+    @media (max-width: 860px) { .bubble-scene { grid-template-columns: 1fr; } }
+    .scene-svg { width: 100%; height: auto; }
+    .legend { display: grid; gap: 10px; }
+    .legend .item {
+      display: grid; grid-template-columns: 14px 1fr; gap: 10px; align-items: start;
+      font-size: 0.9rem; color: var(--muted);
+    }
+    .dot { width: 14px; height: 14px; border-radius: 999px; margin-top: 3px; }
+    .dot.bad { background: var(--bad); }
+    .dot.good { background: var(--good); }
+    .dot.bridge { background: var(--accent); }
+
+    .vitals {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+    @media (max-width: 700px) { .vitals { grid-template-columns: 1fr; } }
+    .vital {
+      background: rgba(0,0,0,0.28);
+      border-radius: 12px;
+      padding: 14px;
+      border: 1px solid rgba(255,255,255,0.07);
+    }
+    .vital .k { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; }
+    .vital .v { font-size: 1.35rem; font-weight: 700; margin-top: 4px; }
+    .vital .h { color: var(--muted); font-size: 0.8rem; margin-top: 4px; }
+    .v.ok { color: var(--good); }
+    .v.warn { color: var(--warm); }
+
+    footer {
+      max-width: 1100px; margin: 0 auto; padding: 0 24px 48px;
+      color: var(--muted); font-size: 0.85rem;
+    }
+    code { background: rgba(255,255,255,0.06); padding: 1px 6px; border-radius: 6px; font-size: 0.9em; }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Matterya Living Feed Algorithm</h1>
+    <p>
+      Team illustrations for the Home Feed organism: inventory → gates → rank → serve,
+      zoomable from a single user to communicating cells, with filter-bubble counters and live vitals.
+      Pair with <code>docs/matterya-living-feed-algorithm.md</code> and the research brief.
+    </p>
+    <figure style="margin:22px 0 0;border-radius:16px;overflow:hidden;border:1px solid rgba(255,255,255,.08)">
+      <img src="living-feed-organism.jpg" alt="Living Feed organism — user to bubble to cell to tissue" style="display:block;width:100%;height:auto" />
+      <figcaption style="padding:10px 14px;color:var(--muted);font-size:.85rem;background:rgba(0,0,0,.35)">
+        Metaphor: personal capillaries → interest bubbles → hub/country cells → tissue bridges (explore ε).
+      </figcaption>
+    </figure>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>1. One breath of the organism (pipeline)</h2>
+      <p class="lede">Every Home slate is one inhale of inventory and one exhale of ranked, ledgered cards.</p>
+      <div class="pipeline">
+        <div class="stage">
+          <div class="num">1</div>
+          <h3>Inventory</h3>
+          <ul>
+            <li>Follow graph</li>
+            <li>Affinity / interest</li>
+            <li>Sparks + Hubs + images</li>
+            <li>@matterya official must-see</li>
+          </ul>
+        </div>
+        <div class="stage">
+          <div class="num">2</div>
+          <h3>Gates</h3>
+          <ul>
+            <li>Seen-once ledger</li>
+            <li>NSFW / integrity</li>
+            <li>Seed author quarantine</li>
+          </ul>
+        </div>
+        <div class="stage">
+          <div class="num">3</div>
+          <h3>Rank</h3>
+          <ul>
+            <li>Affinity + recency + follow</li>
+            <li>Explore ε ≈ 0.12</li>
+            <li>Author / family caps</li>
+            <li>Variety weave</li>
+          </ul>
+        </div>
+        <div class="stage">
+          <div class="num">4</div>
+          <h3>Serve</h3>
+          <ul>
+            <li>Official pins first</li>
+            <li>/v1/feed + reserve</li>
+            <li>iOS / web tip warm</li>
+            <li>Dwell → ledger</li>
+          </ul>
+        </div>
+      </div>
+      <div class="arrow-row">→  reserveDeliveryBatch writes feed_video_delivery  →</div>
+    </section>
+
+    <section class="card">
+      <h2>2. Zoom levels — living tissue</h2>
+      <p class="lede">Same organism; different focus. Reports and ranking both speak every scale.</p>
+      <div class="zoom">
+        <div class="zoom-level user">
+          <h3>👤 User</h3>
+          <p>Personal affinity weights, seen-once keys, follow boosts, tip first-frame health.</p>
+          <span class="badge">novelty · tip_ready_ms</span>
+        </div>
+        <div class="zoom-level bubble">
+          <h3>🫧 Bubble</h3>
+          <p>Co-engagement / topic cluster. Users who like the same creators breathe together.</p>
+          <span class="badge">echo_score · intra diversity</span>
+        </div>
+        <div class="zoom-level cell">
+          <h3>🧬 Cell</h3>
+          <p>Country / hub / language inventory pool. Fill rate and cold depth live here.</p>
+          <span class="badge">cell_fill · cold depth</span>
+        </div>
+        <div class="zoom-level tissue">
+          <h3>🌐 Tissue</h3>
+          <p>Cells exchange via explore injects, shares, and official broadcasts.</p>
+          <span class="badge">bridging · official_completion</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>3. Filter bubbles — threat vs healthy tissue</h2>
+      <p class="lede">Engagement personalization creates capillaries. Without arterial explore, the tissue infarcts.</p>
+      <div class="bubble-scene">
+        <svg class="scene-svg" viewBox="0 0 520 320" role="img" aria-label="Filter bubble vs healthy tissue">
+          <!-- Bad chamber -->
+          <rect x="16" y="24" width="230" height="272" rx="18" fill="#1a1018" stroke="#fb7185" stroke-width="2"/>
+          <text x="131" y="52" text-anchor="middle" fill="#fb7185" font-size="14" font-family="system-ui">Echo chamber</text>
+          <circle cx="110" cy="140" r="58" fill="#7c5cff33" stroke="#7c5cff" stroke-width="2"/>
+          <circle cx="150" cy="160" r="42" fill="#fb718533" stroke="#fb7185" stroke-width="2"/>
+          <circle cx="95" cy="175" r="28" fill="#ffb86b33" stroke="#ffb86b" stroke-width="2"/>
+          <text x="131" y="255" text-anchor="middle" fill="#8b95a8" font-size="11" font-family="system-ui">same creators</text>
+          <text x="131" y="272" text-anchor="middle" fill="#8b95a8" font-size="11" font-family="system-ui">same topics · boredom</text>
+
+          <!-- Good chamber -->
+          <rect x="274" y="24" width="230" height="272" rx="18" fill="#0f1a18" stroke="#5eead4" stroke-width="2"/>
+          <text x="389" y="52" text-anchor="middle" fill="#5eead4" font-size="14" font-family="system-ui">Healthy tissue</text>
+          <circle cx="350" cy="130" r="36" fill="#7c5cff44" stroke="#7c5cff" stroke-width="2"/>
+          <circle cx="420" cy="150" r="32" fill="#34d39944" stroke="#34d399" stroke-width="2"/>
+          <circle cx="370" cy="195" r="30" fill="#38bdf844" stroke="#38bdf8" stroke-width="2"/>
+          <circle cx="430" cy="210" r="24" fill="#6ee7ff44" stroke="#6ee7ff" stroke-width="2"/>
+          <!-- bridging arrows -->
+          <path d="M380 130 C400 140, 400 160, 410 165" fill="none" stroke="#6ee7ff" stroke-width="2" marker-end="url(#arrow)"/>
+          <path d="M360 170 C375 185, 390 190, 405 200" fill="none" stroke="#6ee7ff" stroke-width="2"/>
+          <defs>
+            <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+              <path d="M0,0 L6,3 L0,6 Z" fill="#6ee7ff"/>
+            </marker>
+          </defs>
+          <text x="389" y="255" text-anchor="middle" fill="#8b95a8" font-size="11" font-family="system-ui">seen-once · author caps</text>
+          <text x="389" y="272" text-anchor="middle" fill="#8b95a8" font-size="11" font-family="system-ui">ε explore · cross-hub bridge</text>
+        </svg>
+        <div class="legend">
+          <div class="item"><span class="dot bad"></span><span><strong style="color:#e8ecf4">Threat:</strong> affinity-only ranking collapses inventory into one niche → repetition → churn.</span></div>
+          <div class="item"><span class="dot good"></span><span><strong style="color:#e8ecf4">Counters:</strong> hard seen-once, consecutive author/type caps, Not interested / hide.</span></div>
+          <div class="item"><span class="dot bridge"></span><span><strong style="color:#e8ecf4">Arterial inject:</strong> explore budget ε≈0.12 + bridging slots so cells keep talking.</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>4. Live vitals (organism reports)</h2>
+      <p class="lede">Launch targets. MIND / ops expose these as the organism breathes with every user.</p>
+      <div class="vitals">
+        <div class="vital">
+          <div class="k">repeat_rate</div>
+          <div class="v ok">≈ 0</div>
+          <div class="h">Seen keys must never reappear in ranked slates</div>
+        </div>
+        <div class="vital">
+          <div class="k">novelty@N</div>
+          <div class="v ok">→ 1.0</div>
+          <div class="h">First-N cards never seen before</div>
+        </div>
+        <div class="vital">
+          <div class="k">echo_score</div>
+          <div class="v warn">watch</div>
+          <div class="h">Same-author / same-topic concentration</div>
+        </div>
+        <div class="vital">
+          <div class="k">tip_ready_ms</div>
+          <div class="v ok">~0</div>
+          <div class="h">First frame painted before audible play</div>
+        </div>
+        <div class="vital">
+          <div class="k">official_completion</div>
+          <div class="v ok">→ 100%</div>
+          <div class="h">Real users who received @matterya once</div>
+        </div>
+        <div class="vital">
+          <div class="k">cell_fill</div>
+          <div class="v warn">depth</div>
+          <div class="h">Per-hub cold inventory remaining</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>5. Score sketch (MVP)</h2>
+      <p class="lede">Instagram-class pattern without Meta’s model size: relationship + dwell + recency + hard diversity + small explore.</p>
+      <pre style="margin:0;white-space:pre-wrap;background:rgba(0,0,0,.35);padding:14px;border-radius:12px;font-size:.88rem;color:#c7d2fe;overflow:auto">score(u,i) =
+  1.0 · affinity(u, author_i, topic_i)
++ 0.7 · recency(age_i)                 // half-life ~22–48h
++ 0.5 · followBoost(u, author_i)       // soft pin &lt;6h
++ 0.12 · exploreBonus(i)               // arterial inject
+− hard same-author / same-family caps
++ official @matterya hard prepend until one ledger exposure</pre>
+    </section>
+  </main>
+
+  <footer>
+    Launch day 2027-01-01 · Sources: Mosseri (2023), Buffer (2026), Meta Transparency Feed Recommendations,
+    TechCrunch (2018), Matterya delivery ledger + BunnyFilm tip path.
+    Open locally or serve from <code>docs/feed-algorithm-illustrations/</code>.
+  </footer>
+</body>
+</html>
