@@ -286,6 +286,11 @@ function mindHtml(): string {
     <section class="panel" id="panel-live">
       <div class="grid" id="liveStats"></div>
       <div class="card">
+        <h2>Living Feed organism</h2>
+        <p class="muted">Zoom user → bubble → cell → tissue. Polls <code>/mind/api/organism</code>. Targets: repeat_rate≈0, explore ε≈0.12, official must-see completion.</p>
+        <div id="organismVitals" class="muted">Loading organism…</div>
+      </div>
+      <div class="card">
         <h2>Delivery ledger by surface</h2>
         <p class="muted">At-most-once reservations (handbook §11). Unique per user + surface + canonical media key.</p>
         <div id="surfaceTable"></div>
@@ -824,12 +829,41 @@ async function loadDoc(slug, btn){
   $('docBody').innerHTML = data.html;
 }
 
+async function refreshOrganism(){
+  const el = $('organismVitals');
+  if (!el) return;
+  try {
+    const res = await fetch('/mind/api/organism?hours=24', { credentials:'same-origin' });
+    if (!res.ok) { el.textContent = 'Organism unavailable ('+res.status+')'; return; }
+    const data = await res.json();
+    const v = data.vitals || {};
+    const t = v.tissue || {};
+    const b = v.bubble || {};
+    const cells = (v.cell && v.cell.bySurface) || [];
+    const echo = b.topAuthorShare24h == null ? '—' : (Math.round(b.topAuthorShare24h*1000)/10)+'% top-author';
+    const off = t.officialCompletionApprox == null ? '—' : (Math.round(t.officialCompletionApprox*1000)/10)+'%';
+    el.innerHTML =
+      '<div class="grid" style="margin:0 0 10px">'
+      + '<div class="stat"><div class="n">'+fmt(t.deliveries24h)+'</div><div class="l">Tissue deliveries 24h</div></div>'
+      + '<div class="stat"><div class="n">'+fmt(t.uniqueViewers24h)+'</div><div class="l">Unique viewers 24h</div></div>'
+      + '<div class="stat"><div class="n">'+off+'</div><div class="l">Official completion</div></div>'
+      + '<div class="stat"><div class="n">'+echo+'</div><div class="l">Echo proxy</div></div>'
+      + '<div class="stat"><div class="n">'+(Math.round((t.bridgingExploreSlotsTarget||0.12)*100))+'%</div><div class="l">Explore ε target</div></div>'
+      + '</div>'
+      + '<p class="muted">Cells: '+(cells.map(c => c.surface+' '+fmt(c.deliveries24h)).join(' · ') || 'none')+'</p>'
+      + '<p class="muted">User sample: '+((v.userSample&&v.userSample.recentUserIds)||[]).slice(0,6).map(id => '<code>'+id.slice(0,8)+'</code>').join(' ')||'—'+'</p>';
+  } catch (e) {
+    el.textContent = 'Organism refresh failed';
+  }
+}
+
 async function refresh(){
   try {
     const res = await fetch('/mind/api/status', { credentials:'same-origin' });
     if (res.status === 401) { location.reload(); return; }
     const s = await res.json();
     if (!s.ok) return;
+    void refreshOrganism();
 
     $('policyPill').textContent = s.policyVersion;
     const led = s.flags.mindLedgerEnabled;

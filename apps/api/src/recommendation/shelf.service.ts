@@ -44,6 +44,7 @@ import {
   prependOfficialMustSee,
 } from './matterya-official-must-see.js';
 import { rankCandidates } from './rank.service.js';
+import { applyLivingHomePostPass } from './home-living-rank.js';
 import {
   fetchHubsFollowGraphCandidates,
   fetchHubsFreshExploreCandidates,
@@ -2009,6 +2010,32 @@ export async function fetchHomeFeedPage(input: {
     if (!batchId) {
       deliveryPolicy = officialMustSee.length ? deliveryPolicy : 'cursor';
     }
+  }
+
+  // Living organism post-pass: author/family caps → freshness floor → ε≈0.12 explore.
+  // Official must-see ids stay protected at the head (re-pinned after).
+  if (servedRows.length) {
+    const protectIds = new Set(officialMustSee.map((o) => o.id));
+    const byId = new Map(
+      [...servedRows, ...wovenUnwatched].map((r) => [r.id, r] as const),
+    );
+    const toLiving = (r: RawPostRow) => ({
+      id: r.id,
+      author_id: r.author_id,
+      created_at: r.created_at,
+      like_count: r.like_count,
+      comment_count: r.comment_count,
+      family: homeContentFamily(r),
+    });
+    const livingBody = applyLivingHomePostPass({
+      body: servedRows.map(toLiving),
+      candidatePool: wovenUnwatched.map(toLiving),
+      want,
+      protectIds,
+    });
+    servedRows = livingBody
+      .map((r) => byId.get(r.id))
+      .filter((r): r is RawPostRow => !!r);
   }
 
   // Final pin: keep reserved official must-see at the front after diversify/fill.

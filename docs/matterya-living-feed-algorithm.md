@@ -165,8 +165,9 @@ Expose under MIND / ops (incremental):
 - [x] Research brief + this living-system doc  
 - [x] Illustrations: `docs/feed-algorithm-illustrations/` (pipeline, zoom, bubbles, vitals)  
 - [x] Organism vitals API: `GET /mind/api/organism?hours=24`  
-- [ ] MIND panel UI for organism zoom (status JSON is live; richer panel next)  
-- [ ] Server affinity + explore wired into clean tip (follow-graph WIP stays local — do not ship dirty shelf)  
+- [x] MIND Live panel card for organism vitals  
+- [x] Home living post-pass on clean tip: caps + freshness + ε≈0.12 explore (`home-living-rank.ts`)  
+- [ ] Follow-graph soft lane (WIP stays in scratch — do not ship until reviewed)  
 - [ ] “Why this post” + Not interested persistence  
 
 ---
