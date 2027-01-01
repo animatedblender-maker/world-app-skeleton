@@ -48,7 +48,7 @@ struct BunnyFilmPlayer: View {
         }
         .onChange(of: isActive) { _, active in
             if active {
-                Task { await ensureClaimed(coldAfterMs: 200) }
+                Task { await ensureClaimed(coldAfterMs: 0) }
             }
             if let player, active {
                 SparkWarmPool.shared.noteLiveExportCandidate(postID: postID, player: player)
@@ -78,7 +78,9 @@ struct BunnyFilmPlayer: View {
             return
         }
         BunnyFilmEngine.shared.warm(postID: postID, url: url, deep: true, prioritize: true)
-        await ensureClaimed(coldAfterMs: 200)
+        // Tip is already warming from prepareFeedWindow — claim as soon as readyToPlay
+        // (no artificial 200ms black gap under the finger).
+        await ensureClaimed(coldAfterMs: 0)
     }
 
     @MainActor
@@ -172,6 +174,9 @@ struct BunnyFilmPlayer: View {
             let t = CMTime(seconds: startTime, preferredTimescale: 600)
             claimed.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero)
         }
+        // Paint frame 0 into the layer immediately — tip must never sit on void black
+        // waiting for play() when the buffer is already readyToPlay.
+        BunnyFilmEngine.forcePausedLayerPaint(claimed)
         installObservers(claimed)
     }
 

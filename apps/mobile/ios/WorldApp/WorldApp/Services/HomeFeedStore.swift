@@ -2255,7 +2255,17 @@ final class HomeFeedStore {
         )
         // Splash preload + post-enter: seed AV when Feed AV gate is open.
         guard FeedVideoFocus.shared.allowsFeedAVWarm else { return }
-        FeedMediaPlane.shared.seedHead(feed: displayedPosts)
+        let feed = displayedPosts
+        FeedMediaPlane.shared.seedHead(feed: feed)
+        // Tip-first deep warm so autoplay claims a ready first frame (no void black).
+        guard !feed.isEmpty else { return }
+        let tip = min(max(0, lastVisibleIndex), feed.count - 1)
+        FeedMediaPreloadManager.shared.warmVideoBand(
+            feed: feed,
+            tipIndex: tip,
+            fling: false,
+            tight: lite
+        )
     }
 
     /// Shared Sparks / Hubs (and any playable video) cards — feed warm queue skips text/image rows.
