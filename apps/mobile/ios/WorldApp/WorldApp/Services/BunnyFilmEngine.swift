@@ -513,7 +513,9 @@ final class BunnyFilmEngine {
         if slots.count + claimed.count >= cap {
             player.replaceCurrentItem(with: nil)
             MediaPlaybackCoordinator.shared.unregister(player)
-            print("[BunnyFilm] warmSkip=\(postID.prefix(8)) reason=cap")
+            if warmSkipLogged.insert("cap:\(postID)").inserted {
+                print("[BunnyFilm] warmSkip=\(postID.prefix(8)) reason=cap slots=\(slots.count) claimed=\(claimed.count) cap=\(cap)")
+            }
             return
         }
 

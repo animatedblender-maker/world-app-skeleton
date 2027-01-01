@@ -53,21 +53,18 @@ enum BunnyFilmBudget {
         }
     }
 
+    /// Must fit tip + ahead + behind (+1 spare for claim/handoff overlap).
+    /// Undersizing this caused permanent `warmSkip reason=cap` storms and black tips
+    /// (neighbors never ready; tip thrash-evicted under prepare).
     static func maxSlots(for surface: Surface) -> Int {
-        if splashPreload {
-            switch surface {
-            case .feed: return isConstrained ? 3 : 4
-            case .sparks: return isConstrained ? 3 : 4
-            case .hubs: return isConstrained ? 2 : 3
-            }
-        }
+        let need = 1 + ahead(for: surface) + behind + 1
         switch surface {
         case .sparks:
-            return isConstrained ? 3 : 4
+            return max(need, isConstrained ? 4 : 6)
         case .feed:
-            return isConstrained ? 2 : 3
+            return max(need, isConstrained ? 4 : 5)
         case .hubs:
-            return isConstrained ? 2 : 3
+            return max(need, isConstrained ? 3 : 4)
         }
     }
 

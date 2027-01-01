@@ -231,13 +231,44 @@ final class BunnyFilmUIView: UIView {
             return
         }
 
+        // rate=1 + disp=false forever = silent/black tip. Pause → rebind → preroll paint → play.
+        let needsPaintRecovery = !displayed && kickAttempts >= 2
+            && (kickAttempts == 2 || kickAttempts == 6 || kickAttempts == 12 || kickAttempts == 20)
+        if needsPaintRecovery {
+            player.pause()
+            player.rate = 0
+            player.isMuted = true
+            player.volume = 0
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            playerLayer.player = nil
+            playerLayer.contents = nil
+            playerLayer.player = player
+            playerLayer.opacity = 1
+            CATransaction.commit()
+            BunnyFilmEngine.forcePausedLayerPaint(player)
+            #if DEBUG
+            let tcs = String(describing: player.timeControlStatus.rawValue)
+            print("[BunnyFilm] kickPaintRecover try=\(kickAttempts) tcs=\(tcs) bounds=\(Int(bounds.width))x\(Int(bounds.height))")
+            #endif
+            kickAttempts += 1
+            kickRetryWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                self?.kickPlay(rebindLayer: false)
+            }
+            kickRetryWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+            return
+        }
+
         armAudioSessionIfNeeded()
+        MediaPlaybackCoordinator.shared.ensurePlaybackAudioSession()
         BunnyFilmEngine.shared.makeAudibleSolo(player)
         player.isMuted = wantsMuted
         player.volume = wantsMuted ? 0 : 1
         if loops { player.actionAtItemEnd = .none }
 
-        if rebindLayer, playerLayer.player !== player {
+        if rebindLayer || playerLayer.player !== player {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             playerLayer.player = player
@@ -245,15 +276,16 @@ final class BunnyFilmUIView: UIView {
             CATransaction.commit()
         }
 
-        // Do NOT forcePausedLayerPaint here — preroll+immediate play flickered every tip.
-        // Warm path already painted frame 0 while inactive / soft-parked.
+        // Do NOT forcePausedLayerPaint on the hot path — preroll+immediate play flickered
+        // every tip. Paint recovery above handles stuck disp=false.
         player.safePlayImmediately(atRate: 1.0)
         if player.rate < 0.05 {
             player.play()
             player.rate = 1.0
         }
         #if DEBUG
-        print("[BunnyFilm] kick rate=\(String(format: "%.2f", player.rate)) disp=\(playerLayer.isReadyForDisplay) muted=\(player.isMuted) try=\(kickAttempts)")
+        let tcs = String(describing: player.timeControlStatus.rawValue)
+        print("[BunnyFilm] kick rate=\(String(format: "%.2f", player.rate)) disp=\(playerLayer.isReadyForDisplay) muted=\(player.isMuted) try=\(kickAttempts) tcs=\(tcs)")
         #endif
 
         if player.rate >= 0.05, playerLayer.isReadyForDisplay {
@@ -265,11 +297,11 @@ final class BunnyFilmUIView: UIView {
         }
 
         kickAttempts += 1
-        guard kickAttempts <= 24 else {
+        guard kickAttempts <= 36 else {
             if player.rate >= 0.05 { onReadyForDisplay?() }
             return
         }
-        let shouldRebind = kickAttempts == 8 || kickAttempts == 16
+        let shouldRebind = kickAttempts == 8 || kickAttempts == 16 || kickAttempts == 28
         kickRetryWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             self?.kickPlay(rebindLayer: shouldRebind)
