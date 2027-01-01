@@ -3222,7 +3222,12 @@ struct InFrameVideoPlayer: View {
         .onReceive(NotificationCenter.default.publisher(for: .feedVideoFocusDidChange)) { _ in
             refreshFocusWinner()
             adoptSplashWarmFrameIfReady()
+            let alreadyOn = playGate
             syncPlayGate(immediate: true)
+            if alreadyOn, playGate, sharesFeedMute, !isMuted, shouldPlay,
+               FeedVideoFocus.shared.allowsFeedAVWarm {
+                activatePlaybackAudioIfNeeded(unmuted: true)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .feedAutoplayDidUnlock)) { _ in
             // Seamless splash→Feed: mount paused frame 0 the instant unlock fires.
