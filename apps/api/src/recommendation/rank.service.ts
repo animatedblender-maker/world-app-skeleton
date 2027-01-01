@@ -39,6 +39,11 @@ import {
   trainedScore,
   type RankerFeatures,
 } from './mind-trained-ranker.js';
+import {
+  hubsExampleAgeBoost,
+  hubsExpectedWatchTimeScore,
+  type HubsItemStats,
+} from './hubs-youtube-dnn.js';
 
 export type RankSurface =
   | 'home_for_you'
@@ -215,9 +220,10 @@ export async function rankCandidates(input: RankRequest): Promise<RankResponse> 
     surface === 'sparks' ||
     surface === 'explore' ||
     surface === 'home_following';
+  const hubsYoutubeDnn = surface === 'hubs_for_you' || surface.includes('hubs');
   const [
     affinityMap,
-    itemStats,
+    itemStatsDetailed,
     postMeta,
     hidden,
     bubbles,
@@ -228,7 +234,7 @@ export async function rankCandidates(input: RankRequest): Promise<RankResponse> 
     sessionFeatures,
   ] = await Promise.all([
     loadCreatorAffinity(entityId),
-    loadItemStats(uuidCandidates),
+    loadItemStatsDetailed(uuidCandidates),
     loadPostMeta(uuidCandidates),
     loadHiddenContent(entityId),
     loadInterestBubbles(entityId),
@@ -245,6 +251,9 @@ export async function rankCandidates(input: RankRequest): Promise<RankResponse> 
     loadInterestControls(entityId),
     loadSessionFeatures(entityId, sessionId),
   ]);
+  // Home/Sparks keep quality_score prior; hubs_for_you uses expected-watch-time below.
+  const itemStats = new Map<string, number>();
+  for (const [id, st] of itemStatsDetailed) itemStats.set(id, st.quality_score);
 
   const mutedCreatorSet = new Set(controls.mutedCreators);
   const mutedHubSet = new Set(controls.mutedHubs);
@@ -384,9 +393,20 @@ export async function rankCandidates(input: RankRequest): Promise<RankResponse> 
       feat.affinity = Math.min(1, Math.abs(a));
     }
 
-    // Global item quality (cold start / social proof) — heavier when cold
+    // Global item quality (cold start / social proof) — heavier when cold.
+    // hubs_for_you: YouTube DNN expected-watch-time (not CTR/quality alone).
+    const stDetailed = itemStatsDetailed.get(id);
     const st = itemStats.get(id);
-    if (st) {
+    if (hubsYoutubeDnn) {
+      const ewt = hubsExpectedWatchTimeScore(stDetailed);
+      if (ewt !== 0 || stDetailed) {
+        const weight = coldStart ? 2.1 : 2.6;
+        score += Math.max(-2.0, Math.min(5.5, ewt * weight));
+        sources.push(coldStart ? 'cold_prior_ewt' : 'expected_watch_time');
+        feat.itemStats = Math.min(1, Math.abs(ewt));
+        if (coldStart) gotColdPrior = true;
+      }
+    } else if (st) {
       const weight = coldStart ? 1.55 : 1.15;
       score += Math.max(-1.5, Math.min(3.6, st * weight));
       sources.push(coldStart ? 'cold_prior_quality' : 'item_stats');
@@ -394,10 +414,17 @@ export async function rankCandidates(input: RankRequest): Promise<RankResponse> 
       if (coldStart) gotColdPrior = true;
     }
 
-    // Freshness from feed_at — cold users lean newer editorial inventory
+    // Freshness from feed_at — cold users lean newer editorial inventory.
+    // hubs_for_you: example-age prior exp(-age_h/240) so new LongForm can surface.
     if (meta?.createdAt) {
       const ageH = (Date.now() - meta.createdAt.getTime()) / 3_600_000;
-      if (ageH < 24) {
+      if (hubsYoutubeDnn) {
+        const ageBoost = hubsExampleAgeBoost(ageH);
+        score += ageBoost * (coldStart ? 2.4 : 1.85) * (controls.chronoPreferred ? 1.35 : 1);
+        sources.push('example_age');
+        feat.fresh = ageBoost;
+        if (coldStart && ageH < 168) gotColdPrior = true;
+      } else if (ageH < 24) {
         const freshBoost = (coldStart ? 1.8 : 1.2) - ageH / 24;
         score += controls.chronoPreferred ? freshBoost * 2.2 : freshBoost;
         sources.push(coldStart ? 'cold_prior_fresh' : 'fresh');
@@ -551,8 +578,13 @@ export async function rankCandidates(input: RankRequest): Promise<RankResponse> 
         sources.push('surface_fit');
       }
     }
-    if ((surface === 'hubs_for_you' || surface.includes('hubs')) && meta?.isSpark) {
+    if (hubsYoutubeDnn && meta?.isSpark) {
+      // Sparks must not leak into Hubs LongForm pool.
       score -= 1.5;
+    }
+    if (hubsYoutubeDnn && authorId && following.has(authorId)) {
+      // followingIds passed from hubs for-you (same as Home).
+      sources.push('hubs_following');
     }
 
     if (sources.length === 0) sources.push('explore');
@@ -705,19 +737,47 @@ async function loadCreatorAffinity(entityId: string): Promise<Map<string, number
   return map;
 }
 
-async function loadItemStats(ids: string[]): Promise<Map<string, number>> {
-  const map = new Map<string, number>();
+/**
+ * Full recsys_item_stats row for YouTube DNN expected-watch-time ranking.
+ * Columns: impressions, dwells, likes, hides, not_interested, watch_complete, quality_score.
+ * Home/Sparks still use quality_score derived from this map.
+ */
+async function loadItemStatsDetailed(
+  ids: string[]
+): Promise<Map<string, HubsItemStats>> {
+  const map = new Map<string, HubsItemStats>();
   if (!ids.length) return map;
   try {
-    const { rows } = await pool.query<{ content_id: string; quality_score: number }>(
+    const { rows } = await pool.query<{
+      content_id: string;
+      impressions: string | number;
+      dwells: string | number;
+      likes: string | number;
+      hides: string | number;
+      not_interested: string | number;
+      watch_complete: string | number;
+      quality_score: number;
+    }>(
       `
-      select content_id::text, quality_score
+      select content_id::text,
+             impressions, dwells, likes, hides, not_interested,
+             watch_complete, quality_score
       from public.recsys_item_stats
       where content_id = any($1::uuid[])
       `,
       [ids]
     );
-    for (const r of rows) map.set(r.content_id, Number(r.quality_score) || 0);
+    for (const r of rows) {
+      map.set(r.content_id, {
+        impressions: Number(r.impressions) || 0,
+        dwells: Number(r.dwells) || 0,
+        likes: Number(r.likes) || 0,
+        hides: Number(r.hides) || 0,
+        not_interested: Number(r.not_interested) || 0,
+        watch_complete: Number(r.watch_complete) || 0,
+        quality_score: Number(r.quality_score) || 0,
+      });
+    }
   } catch {
     /* ignore */
   }

@@ -16,6 +16,9 @@ export type CandidateLaneId =
   | 'home_cold_start'
   | 'home_new_creator'
   | 'hubs_slug_rotate'
+  | 'hubs_follow_graph'
+  | 'hubs_similar_to_recent'
+  | 'hubs_fresh_explore'
   | 'masquerade_fresh'
   | 'masquerade_soft_recycle'
   | 'masquerade_own';
@@ -85,6 +88,27 @@ export const MIND_CANDIDATE_LANES: CandidateLaneDef[] = [
     surface: 'hubs_for_you',
     label: 'Hubs · Parent-slug rotate',
     description: 'Round-robin across comedy/music/travel/… parent shelves.',
+  },
+  {
+    id: 'hubs_follow_graph',
+    surface: 'hubs_for_you',
+    label: 'Hubs · Follow graph',
+    description:
+      'YouTube DNN candidate source: recent LongForm from followees (logged-in).',
+  },
+  {
+    id: 'hubs_similar_to_recent',
+    surface: 'hubs_for_you',
+    label: 'Hubs · Similar to recent',
+    description:
+      'ANN around recent hub watches / affinity hubs when Voyage embeddings are on.',
+  },
+  {
+    id: 'hubs_fresh_explore',
+    surface: 'hubs_for_you',
+    label: 'Hubs · Fresh explore',
+    description:
+      '~12% slots: LongForm created_at < 48h with low recsys_item_stats impressions.',
   },
   {
     id: 'masquerade_fresh',

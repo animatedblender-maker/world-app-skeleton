@@ -40,6 +40,17 @@ import {
 import type { CandidateMix } from './mind-candidates.js';
 import { assertSurfaceNamespace } from './mind-isolation.js';
 import { rankCandidates } from './rank.service.js';
+import {
+  fetchHubsFollowGraphCandidates,
+  fetchHubsFreshExploreCandidates,
+  fetchHubsSimilarToRecentCandidates,
+  HUBS_FRESH_EXPLORE_FRACTION,
+  loadHubsFollowingIds,
+  mergeHubsYoutubeDnnPool,
+  type HubsCandidateSource,
+  type HubsDnnRow,
+} from './hubs-youtube-dnn.js';
+
 
 export const HUB_PARENT_SLUGS = [
   'comedy',
@@ -866,8 +877,9 @@ export async function fetchForYouPage(input: {
   const woven: RawPostRow[] = [];
   const slugsUsed = new Set<string>();
   let progressed = true;
-  const candidateWant = viewerId ? Math.min(want * 3, 96) : want;
-  while (woven.length < candidateWant && progressed) {
+  // Logged-in: over-fetch slug baseline; YouTube DNN sources expand the pool below.
+  const slugCandidateWant = viewerId ? Math.min(want * 4, 120) : want;
+  while (woven.length < slugCandidateWant && progressed) {
     progressed = false;
     for (const s of order) {
       const q = queues.get(s);
@@ -876,19 +888,109 @@ export async function fetchForYouPage(input: {
       woven.push(next);
       slugsUsed.add(s);
       progressed = true;
-      if (woven.length >= candidateWant) break;
+      if (woven.length >= slugCandidateWant) break;
     }
   }
 
-  let servedRows = woven.slice(0, want);
+  // YouTube DNN candidate generation (logged-in only): union tagged sources → hundreds.
+  let followingIds: string[] = [];
+  const sourceById = new Map<string, HubsCandidateSource>();
+  for (const row of woven) sourceById.set(row.id, 'slug_round_robin');
+  let sourceCounts: Record<HubsCandidateSource, number> = {
+    slug_round_robin: woven.length,
+    follow_graph: 0,
+    similar_to_recent: 0,
+    fresh_explore: 0,
+  };
+  let candidatePool: RawPostRow[] = woven;
+
+  if (viewerId) {
+    const poolWant = Math.min(Math.max(want * 5, 96), 200);
+    const freshWant = Math.max(
+      4,
+      Math.ceil(poolWant * HUBS_FRESH_EXPLORE_FRACTION)
+    );
+    const hasCol = await hasHubSlugColumn();
+    const slugSelect = hasCol ? 'p.hub_slug' : 'null::text as hub_slug';
+    const under18 = await viewerIsUnder18(viewerId);
+    const viewerEmail = input.viewerEmail ?? null;
+
+    followingIds = await loadHubsFollowingIds(viewerId).catch((err: any) => {
+      console.warn('[hubs/for-you] following ids failed', err?.message ?? err);
+      return [] as string[];
+    });
+
+    const softTimeout = <T>(p: Promise<T>, ms: number, fallback: T): Promise<T> =>
+      Promise.race([
+        p,
+        new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
+      ]);
+
+    const [followTagged, similarTagged, freshTagged] = await Promise.all([
+      followingIds.length
+        ? softTimeout(
+            fetchHubsFollowGraphCandidates({
+              followingIds,
+              limit: Math.min(Math.ceil(poolWant * 0.25), 40),
+              slugSelect,
+              under18,
+              viewerEmail,
+            }),
+            2500,
+            []
+          )
+        : Promise.resolve([]),
+      softTimeout(
+        fetchHubsSimilarToRecentCandidates({
+          viewerId,
+          limit: Math.min(Math.ceil(poolWant * 0.2), 32),
+          slugSelect,
+          under18,
+          viewerEmail,
+          excludeIds: woven.map((r) => r.id),
+        }),
+        3500,
+        []
+      ),
+      softTimeout(
+        fetchHubsFreshExploreCandidates({
+          limit: freshWant + 4,
+          slugSelect,
+          under18,
+          viewerEmail,
+        }),
+        2500,
+        []
+      ),
+    ]);
+
+    const merged = mergeHubsYoutubeDnnPool({
+      slugRows: woven as unknown as HubsDnnRow[],
+      followRows: followTagged,
+      similarRows: similarTagged,
+      freshRows: freshTagged,
+      poolWant,
+    });
+    sourceCounts = merged.sourceCounts;
+    sourceById.clear();
+    candidatePool = merged.pool.map((t) => {
+      sourceById.set(t.row.id, t.source);
+      return t.row as unknown as RawPostRow;
+    });
+    for (const row of candidatePool) {
+      slugsUsed.add(classifyRow(row));
+    }
+  }
+
+  let servedRows = candidatePool.slice(0, want);
   let batchId: string | null = null;
   let deliveryPolicy: 'ledger' | 'cursor' = 'cursor';
   const requestId = newMindRequestId();
   assertSurfaceNamespace('hubs_for_you', 'public');
 
-  if (viewerId && woven.length && mindLedgerEnabled()) {
+  if (viewerId && candidatePool.length && mindLedgerEnabled()) {
     const delivered = await loadDeliveredCanonicalKeys(viewerId, 'hubs_for_you');
-    let eligible = woven.filter(
+    let eligible = candidatePool.filter(
       (row) => !canonicalVideoAliasKeys(row).some((k) => delivered.has(k))
     );
     eligible = dedupeHomeMediaRows(eligible);
@@ -900,6 +1002,7 @@ export async function fetchForYouPage(input: {
           entityId: viewerId,
           surface: 'hubs_for_you',
           candidateIds: rankedIds,
+          followingIds,
           sessionId: session,
           limit: Math.min(eligible.length, want * 2),
         });
@@ -935,11 +1038,11 @@ export async function fetchForYouPage(input: {
       // Entire woven window already delivered — Hubs is a browse catalog, so
       // recycle instead of returning empty (that wiped Matterya Hubs for every
       // signed-in non-Review account after one full pass).
-      servedRows = woven.slice(0, want);
+      servedRows = candidatePool.slice(0, want);
       deliveryPolicy = 'cursor';
       console.warn(
         '[hubs/for-you] delivery ledger exhausted — recycling woven window',
-        { viewerId, woven: woven.length }
+        { viewerId, woven: candidatePool.length }
       );
     }
   }
@@ -951,6 +1054,17 @@ export async function fetchForYouPage(input: {
     const s = card.slug || 'unknown';
     slugCounts.set(s, (slugCounts.get(s) ?? 0) + 1);
   }
+  const servedSourceCounts = new Map<string, number>();
+  for (const row of servedRows) {
+    const src = sourceById.get(row.id) ?? 'slug_round_robin';
+    servedSourceCounts.set(src, (servedSourceCounts.get(src) ?? 0) + 1);
+  }
+  const laneForSource = (src: string): string => {
+    if (src === 'follow_graph') return 'hubs_follow_graph';
+    if (src === 'similar_to_recent') return 'hubs_similar_to_recent';
+    if (src === 'fresh_explore') return 'hubs_fresh_explore';
+    return 'hubs_slug_rotate';
+  };
   return {
     surface: 'hubs_for_you',
     items: liveItems,
@@ -963,7 +1077,14 @@ export async function fetchForYouPage(input: {
     requestId,
     modelVersion: MIND_POLICY_VERSION,
     candidateMix: [
-      { lane: 'hubs_slug_rotate', count: liveItems.length },
+      { lane: 'hubs_slug_rotate', count: sourceCounts.slug_round_robin },
+      { lane: 'hubs_follow_graph', count: sourceCounts.follow_graph },
+      { lane: 'hubs_similar_to_recent', count: sourceCounts.similar_to_recent },
+      { lane: 'hubs_fresh_explore', count: sourceCounts.fresh_explore },
+      ...[...servedSourceCounts.entries()].map(([src, count]) => ({
+        lane: `served:${laneForSource(src)}`,
+        count,
+      })),
       ...[...slugCounts.entries()].map(([lane, count]) => ({
         lane: `hub:${lane}`,
         count,
