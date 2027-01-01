@@ -492,6 +492,7 @@ app.post('/mind/api/push/refire-unread-messages', (req, res) => {
 app.get('/health', (_req: Request, res: Response) =>
   res.json({
     ok: true,
+    gitSha: (process.env.RENDER_GIT_COMMIT || process.env.GIT_COMMIT || '').slice(0, 12) || null,
     features: {
       iosPushRoutes: true,
       iosPushStatus: true,
