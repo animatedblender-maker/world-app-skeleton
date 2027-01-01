@@ -92,8 +92,9 @@ struct ReelsVerticalFeed: View {
             }
         }
         .onDisappear {
-            // Never stopAllPlayback() / drain() here — that hitch Chat when Sparks
-            // was opened from a share. closeReelsViewer parks buffers for Feed return.
+            // closeReelsViewer already muted + unlocked Feed tip. A second pool silence
+            // here re-mutes the tip after remount. Only hush if Sparks is still open.
+            guard appState.reelsViewerContext != nil else { return }
             MediaPlaybackCoordinator.shared.silenceSparksDismissPreservingHubsMini()
         }
         .onChange(of: activeIndex) { _, idx in
@@ -1744,7 +1745,9 @@ struct ReelsScrollViewer: View {
             }
         }
         .onDisappear {
-            // closeReelsViewer owns mute + deferred drain — keep this a cheap safety net.
+            // closeReelsViewer owns mute + Feed tip remount. Skip when context is already
+            // nil — re-silencing the pool after unlock killed Feed tip restore.
+            guard appState.reelsViewerContext != nil else { return }
             MediaPlaybackCoordinator.shared.silenceSparksDismissPreservingHubsMini()
         }
     }

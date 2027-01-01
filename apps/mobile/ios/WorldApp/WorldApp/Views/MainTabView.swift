@@ -340,8 +340,9 @@ struct MainTabView: View {
         // when a film is actually docked (YouTube-style PiP).
         FeedVideoFocus.shared.clearElectionOnly()
         // Closed or still-open Sparks must not keep talking under Masquerade / Chat / other tabs.
+        // resumeHubs: false — do not remount Feed tip under the destination tab.
         if tab != .feed, appState.reelsViewerContext != nil {
-            appState.closeReelsViewer()
+            appState.closeReelsViewer(resumeHubs: false)
         }
         let leftFeed = oldTab == .feed && tab != .feed
         let leftHubs = oldTab == .hubs

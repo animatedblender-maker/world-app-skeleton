@@ -2081,34 +2081,49 @@ final class AppState {
 
         // Refill Feed tip + ahead — surface=.feed prepare keeps return buffers.
         HomeFeedStore.shared.refillMediaWindowAfterSettle()
-        NotificationCenter.default.post(name: .feedAutoplayDidUnlock, object: nil)
-        FeedVideoFocus.shared.recomputeAfterSparksReturn()
 
-        // Hubs mini only (no global resume broadcast — that leaked Sparks audio into Feed).
-        if resumeHubs, hubPlaybackPost != nil {
-            hubPlaybackPlaying = true
-            MediaPlaybackCoordinator.shared.reassertContinuousHubsAudio(
-                userMuted: hubPlaybackMuted,
-                rate: hubPlaybackRate
-            )
-        }
+        if resumeHubs {
+            // Sparks → Feed: remount tip. Never post matteryaResumePlaybackAfterInterrupt.
+            NotificationCenter.default.post(name: .feedAutoplayDidUnlock, object: nil)
+            FeedVideoFocus.shared.recomputeAfterSparksReturn()
 
-        // Catch late Sparks kicks — mute leftovers only; never wipe Feed tip continue.
-        let kept = keepIDs
-        let silenceLeftovers = {
-            SparkWarmPool.shared.silenceExcept(keeping: kept)
-        }
-        DispatchQueue.main.async(execute: silenceLeftovers)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: silenceLeftovers)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-            silenceLeftovers()
-            if resumeHubs, self.hubPlaybackPost != nil {
-                self.hubPlaybackPlaying = true
+            // Hubs mini only (no global resume broadcast — that leaked Sparks audio into Feed).
+            if hubPlaybackPost != nil {
+                hubPlaybackPlaying = true
                 MediaPlaybackCoordinator.shared.reassertContinuousHubsAudio(
-                    userMuted: self.hubPlaybackMuted,
-                    rate: self.hubPlaybackRate
+                    userMuted: hubPlaybackMuted,
+                    rate: hubPlaybackRate
                 )
             }
+
+            // Catch late Sparks kicks — mute leftovers only; never wipe Feed tip continue.
+            let kept = keepIDs
+            let silenceLeftovers = {
+                SparkWarmPool.shared.silenceExcept(keeping: kept)
+            }
+            DispatchQueue.main.async(execute: silenceLeftovers)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: silenceLeftovers)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                silenceLeftovers()
+                if self.hubPlaybackPost != nil {
+                    self.hubPlaybackPlaying = true
+                    MediaPlaybackCoordinator.shared.reassertContinuousHubsAudio(
+                        userMuted: self.hubPlaybackMuted,
+                        rate: self.hubPlaybackRate
+                    )
+                }
+            }
+        } else {
+            // Sparks → Chat / non-Feed: do not remount Feed tip under Messages.
+            FeedVideoFocus.shared.clearElectionOnly()
+            let silenceChat = {
+                SparkWarmPool.shared.hardSilenceAllBuffered()
+                MediaPlaybackCoordinator.shared.silenceSparksDismissPreservingHubsMini()
+            }
+            silenceChat()
+            DispatchQueue.main.async(execute: silenceChat)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: silenceChat)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: silenceChat)
         }
     }
 

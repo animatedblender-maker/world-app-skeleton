@@ -138,13 +138,14 @@ final class FeedVideoFocus {
     }
 
     /// Sparks overlay open/close — Feed AV warm must yield while Sparks owns Bunny.
+    /// Close does **not** auto-recompute: `closeReelsViewer` remounts Feed tip only when
+    /// returning to Feed (`resumeHubs`); Chat dismiss must not elect tip under Messages.
     func setSparksOverlayOpen(_ open: Bool) {
         sparksOverlayOpen = open
         if open {
             silentPrewarmAllowed = false
         } else {
             silentPrewarmAllowed = true
-            scheduleRecompute(immediate: true)
         }
     }
 
