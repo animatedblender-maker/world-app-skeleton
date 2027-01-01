@@ -95,7 +95,8 @@ async function handleMessageSent(event: DomainEvent<MessageSentPayload>): Promis
         preview: p.preview,
       });
     } catch (err) {
-      console.warn(`[kafka-messages] notify failed → ${targetId}`, err);
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[kafka-messages] notify failed → ${targetId}: ${msg}`);
     }
   }
 }
