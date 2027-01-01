@@ -210,17 +210,34 @@ export class PresenceService {
     const activeConversationId = trimmed.length > 0 ? trimmed : null;
     const lastSeen = this.nowIso();
 
-    await pool.query(
-      `
-      insert into public.user_presence (user_id, is_online, last_seen_at, active_conversation_id)
-      values ($1, true, $2, $3)
-      on conflict (user_id) do update set
-        is_online = true,
-        last_seen_at = excluded.last_seen_at,
-        active_conversation_id = excluded.active_conversation_id
-      `,
-      [user.id, lastSeen, activeConversationId]
-    );
+    try {
+      await pool.query(
+        `
+        insert into public.user_presence (user_id, is_online, last_seen_at, active_conversation_id)
+        values ($1, true, $2, $3)
+        on conflict (user_id) do update set
+          is_online = true,
+          last_seen_at = excluded.last_seen_at,
+          active_conversation_id = excluded.active_conversation_id
+        `,
+        [user.id, lastSeen, activeConversationId]
+      );
+    } catch (err: any) {
+      // Schema lag: column missing → still mark online so chat/presence do not hard-fail.
+      const msg = String(err?.message ?? err);
+      if (!msg.includes('active_conversation_id')) throw err;
+      console.warn('[presence] active_conversation_id unavailable; heartbeat without it');
+      await pool.query(
+        `
+        insert into public.user_presence (user_id, is_online, last_seen_at)
+        values ($1, true, $2)
+        on conflict (user_id) do update set
+          is_online = true,
+          last_seen_at = excluded.last_seen_at
+        `,
+        [user.id, lastSeen]
+      );
+    }
 
     return true;
   }
@@ -234,41 +251,64 @@ export class PresenceService {
     const wantConversation = String(conversationId || '').trim();
     if (!wantUser || !wantConversation) return false;
 
-    const { rows } = await pool.query<{
-      active_conversation_id: string | null;
-      last_seen_at: string;
-    }>(
-      `
-      select active_conversation_id, last_seen_at
-      from public.user_presence
-      where user_id = $1
-      limit 1
-      `,
-      [wantUser]
-    );
+    try {
+      const { rows } = await pool.query<{
+        active_conversation_id: string | null;
+        last_seen_at: string;
+      }>(
+        `
+        select active_conversation_id, last_seen_at
+        from public.user_presence
+        where user_id = $1
+        limit 1
+        `,
+        [wantUser]
+      );
 
-    const row = rows?.[0];
-    if (!row?.active_conversation_id) return false;
-    if (String(row.active_conversation_id) !== wantConversation) return false;
+      const row = rows?.[0];
+      if (!row?.active_conversation_id) return false;
+      if (String(row.active_conversation_id) !== wantConversation) return false;
 
-    const lastSeenMs = Date.parse(row.last_seen_at);
-    if (!Number.isFinite(lastSeenMs)) return false;
+      const lastSeenMs = Date.parse(row.last_seen_at);
+      if (!Number.isFinite(lastSeenMs)) return false;
 
-    const ageSeconds = (Date.now() - lastSeenMs) / 1000;
-    return ageSeconds >= 0 && ageSeconds <= maxAgeSeconds;
+      const ageSeconds = (Date.now() - lastSeenMs) / 1000;
+      return ageSeconds >= 0 && ageSeconds <= maxAgeSeconds;
+    } catch (err: any) {
+      // Never block message notifications on presence schema issues.
+      console.warn(
+        '[presence] isViewingConversation failed; treating as not viewing',
+        err?.message ?? err
+      );
+      return false;
+    }
   }
 
   async setOffline(user: AuthedUser): Promise<boolean> {
-    await pool.query(
-      `
-      update public.user_presence
-      set is_online = false,
-          active_conversation_id = null,
-          last_seen_at = now()
-      where user_id = $1
-      `,
-      [user.id]
-    );
+    try {
+      await pool.query(
+        `
+        update public.user_presence
+        set is_online = false,
+            active_conversation_id = null,
+            last_seen_at = now()
+        where user_id = $1
+        `,
+        [user.id]
+      );
+    } catch (err: any) {
+      const msg = String(err?.message ?? err);
+      if (!msg.includes('active_conversation_id')) throw err;
+      await pool.query(
+        `
+        update public.user_presence
+        set is_online = false,
+            last_seen_at = now()
+        where user_id = $1
+        `,
+        [user.id]
+      );
+    }
 
     return true;
   }

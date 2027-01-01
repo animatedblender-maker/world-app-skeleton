@@ -348,11 +348,37 @@ export class NotificationsService {
   ): Promise<void> {
     if (!targetId || !actorId || !conversationId || targetId === actorId) return;
 
-    const isViewingChat = await this.presence.isViewingConversation(
-      targetId,
-      conversationId
-    );
+    // Presence must never suppress DM alerts when the check itself fails
+    // (missing column / pool blip). Fail open → still notify.
+    let isViewingChat = false;
+    try {
+      isViewingChat = await this.presence.isViewingConversation(
+        targetId,
+        conversationId
+      );
+    } catch (err: any) {
+      console.warn(
+        '[notifyMessage] presence check failed; notifying anyway',
+        err?.message ?? err
+      );
+    }
     if (isViewingChat) return;
+
+    // Dedup Kafka consumer + inline sendMessage dual-path (and blast retries).
+    const recent = await pool.query(
+      `
+      select 1
+      from public.notifications
+      where user_id = $1
+        and type = 'message'
+        and entity_type = 'conversation'
+        and entity_id = $2
+        and created_at > now() - interval '2 minutes'
+      limit 1
+      `,
+      [targetId, conversationId]
+    );
+    if (recent.rows[0]) return;
 
     await pool.query(
       `
@@ -365,7 +391,8 @@ export class NotificationsService {
     );
     const title = meta?.senderName?.trim() || 'New message';
     const preview = meta?.preview?.trim() || 'You received a new message.';
-    await Promise.all([
+    // Push best-effort: DB notification row is the source of truth for in-app.
+    await Promise.allSettled([
       this.push.sendToUser(targetId, {
         title,
         body: preview,

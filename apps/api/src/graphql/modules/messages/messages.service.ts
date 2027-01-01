@@ -704,16 +704,19 @@ export class MessagesService {
         }
       }
 
-      // Inline notify when Kafka is off, shadow mode, or outbox failed.
-      const useInlineNotify = !kafkaEnabled() || kafkaShadowMode() || !outboxEnqueued;
-      if (useInlineNotify && !isCallLog && !isReaction) {
+      // Always notify inline. Kafka consumer is best-effort dual-path;
+      // notifyMessage dedupes same conversation within 2 minutes.
+      // (Kafka-only path silently dropped all DM alerts when presence schema lagged.)
+      if (!isCallLog && !isReaction) {
         for (const row of otherMembers.rows) {
           try {
             await this.notifications.notifyMessage(row.user_id, userId, conversationId, {
               senderName,
               preview,
             });
-          } catch {}
+          } catch (err) {
+            console.warn('[messages] inline notify failed', err);
+          }
         }
       }
 
