@@ -3222,15 +3222,13 @@ struct InFrameVideoPlayer: View {
         .onReceive(NotificationCenter.default.publisher(for: .feedVideoFocusDidChange)) { _ in
             refreshFocusWinner()
             adoptSplashWarmFrameIfReady()
-            // Sparks→Feed soft-silence can leave playGate true while the keep tip is paused —
-            // force wasOff remount so warm/unmute runs again.
-            if playGate, sharesFeedMute, shouldPlay, FeedVideoFocus.shared.allowsFeedAVWarm {
-                playGate = false
-            }
             syncPlayGate(immediate: true)
         }
         .onReceive(NotificationCenter.default.publisher(for: .feedAutoplayDidUnlock)) { _ in
-            // Seamless splash→Feed: mount paused frame 0 the instant unlock fires.
+            // Seamless splash→Feed + Sparks→Feed: closeReelsViewer posts unlock.
+            // Soft-silence can leave playGate true while the keep tip is paused — force
+            // wasOff remount so warm/unmute runs. Do NOT do this on every focus change
+            // (that thrash-remounted during scroll).
             adoptSplashWarmFrameIfReady()
             refreshFocusWinner()
             if playGate, sharesFeedMute {
