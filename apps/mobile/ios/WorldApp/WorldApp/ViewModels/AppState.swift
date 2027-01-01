@@ -1288,7 +1288,23 @@ final class AppState {
         )
 
         // Thread-scoped notification rows only — never wipe other conversations.
-        _ = try? await notificationsService.markConversationNotificationsRead(conversationID: trimmed)
+        // Retry once — a single transport blip left the Messages tab badge sticky.
+        var marked = false
+        for attempt in 0..<2 {
+            do {
+                try await notificationsService.markConversationNotificationsRead(conversationID: trimmed)
+                marked = true
+                break
+            } catch {
+                if attempt == 0 {
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                }
+            }
+        }
+        if !marked {
+            // Optimistic local bump so open-thread still clears the badge this session.
+            messagesUnreadCount = max(0, messagesUnreadCount - 1)
+        }
 
         await refreshUnreadCounts()
         await syncAppIconBadge()

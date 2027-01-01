@@ -161,65 +161,35 @@ final class ArchivePlayerBridge: ObservableObject {
     }
 
     /// Hop to main only when the caller may be off-main (AV callbacks).
+    /// Prefer `Task { @MainActor }` over `MainActor.assumeIsolated` from
+    /// `DispatchQueue.main.async` — assumeIsolated can trap when the executor
+    /// is main-thread but not the MainActor executor.
     nonisolated func publishPlaying(_ playing: Bool) {
-        if Thread.isMainThread {
-            MainActor.assumeIsolated {
-                if self.isPlaying != playing { self.isPlaying = playing }
-            }
-            return
-        }
-        DispatchQueue.main.async { [weak self] in
+        Task { @MainActor [weak self] in
             guard let self else { return }
-            MainActor.assumeIsolated {
-                if self.isPlaying != playing { self.isPlaying = playing }
-            }
+            if self.isPlaying != playing { self.isPlaying = playing }
         }
     }
 
     nonisolated func publishProgress(current: Double, duration: Double, playing: Bool?) {
-        if Thread.isMainThread {
-            MainActor.assumeIsolated {
-                self.applyProgress(current: current, duration: duration, playing: playing)
-            }
-            return
-        }
-        DispatchQueue.main.async { [weak self] in
+        Task { @MainActor [weak self] in
             guard let self else { return }
-            MainActor.assumeIsolated {
-                self.applyProgress(current: current, duration: duration, playing: playing)
-            }
+            self.applyProgress(current: current, duration: duration, playing: playing)
         }
     }
 
     nonisolated func publishReady(playing: Bool = true) {
-        if Thread.isMainThread {
-            MainActor.assumeIsolated {
-                if !self.isReady { self.isReady = true }
-                if self.isPlaying != playing { self.isPlaying = playing }
-            }
-            return
-        }
-        DispatchQueue.main.async { [weak self] in
+        Task { @MainActor [weak self] in
             guard let self else { return }
-            MainActor.assumeIsolated {
-                if !self.isReady { self.isReady = true }
-                if self.isPlaying != playing { self.isPlaying = playing }
-            }
+            if !self.isReady { self.isReady = true }
+            if self.isPlaying != playing { self.isPlaying = playing }
         }
     }
 
     nonisolated func publishMuted(_ muted: Bool) {
-        if Thread.isMainThread {
-            MainActor.assumeIsolated {
-                if self.isMuted != muted { self.isMuted = muted }
-            }
-            return
-        }
-        DispatchQueue.main.async { [weak self] in
+        Task { @MainActor [weak self] in
             guard let self else { return }
-            MainActor.assumeIsolated {
-                if self.isMuted != muted { self.isMuted = muted }
-            }
+            if self.isMuted != muted { self.isMuted = muted }
         }
     }
 
