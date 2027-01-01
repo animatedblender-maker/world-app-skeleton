@@ -1978,13 +1978,37 @@ export async function fetchHomeFeedPage(input: {
   }
 
   // Ledger / weave produced zero video rows — fill with image cards only so the
-  // client does not hit items=[] (scroll stall). Never re-serve ledger-delivered video.
+  // client does not hit items=[] (scroll stall). Never re-serve ledger-delivered
+  // media (images included — launch rule: seen once, never again).
   if (!servedRows.length && imageRows.length) {
-    servedRows = prependOfficialMustSee(
-      dedupeHomeImageRows(imageRows),
-      officialMustSee
-    ).slice(0, want);
-    deliveryPolicy = officialMustSee.length ? deliveryPolicy : 'cursor';
+    let imageFill = dedupeHomeImageRows(imageRows);
+    if (viewerId && mindLedgerEnabled()) {
+      const delivered = await loadDeliveredCanonicalKeys(viewerId, 'home_for_you');
+      imageFill = imageFill.filter(
+        (row) => !canonicalVideoAliasKeys(row).some((k) => delivered.has(k))
+      );
+      if (imageFill.length) {
+        const reservedImages = await reserveDeliveryBatch({
+          userId: viewerId,
+          surface: 'home_for_you',
+          idempotencyKey: idem || `home-img:${requestId}`,
+          candidates: imageFill.map((r) => ({
+            id: r.id,
+            canonicalKey: canonicalVideoKey(r),
+          })),
+          limit: want,
+        });
+        if (reservedImages?.videoIds.length) {
+          imageFill = orderRowsByIds(imageFill, reservedImages.videoIds);
+          batchId = reservedImages.batchId;
+          deliveryPolicy = 'ledger';
+        }
+      }
+    }
+    servedRows = prependOfficialMustSee(imageFill, officialMustSee).slice(0, want);
+    if (!batchId) {
+      deliveryPolicy = officialMustSee.length ? deliveryPolicy : 'cursor';
+    }
   }
 
   // Final pin: keep reserved official must-see at the front after diversify/fill.

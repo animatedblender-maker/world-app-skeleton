@@ -933,10 +933,17 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
   private autoplayUnlockTimer: ReturnType<typeof setTimeout> | null = null;
   private bodyScrollListener: (() => void) | undefined;
   private visibilityListener?: () => void;
-  /** Session-viewed video ids — never silently reshuffle these to the front. */
+  /**
+   * Seen content keys (video + image) — once seen, never recommended again.
+   * Storage key kept as `matterya.home.viewed.v1` for continuity with prior video ledger.
+   */
   private viewedVideoIds = new Set<string>();
   private static readonly HOME_VIEWED_KEY = 'matterya.home.viewed.v1';
   private static readonly HOME_LAST_HEAD_KEY = 'matterya.home.lastHead.v1';
+  /** Image cards have no onClipViewed — mark seen after a short focus dwell. */
+  private static readonly IMAGE_SEEN_DWELL_MS = 900;
+  private imageSeenTimer: ReturnType<typeof setTimeout> | null = null;
+  private imageSeenPendingId: string | null = null;
   private brandTapHandler?: () => void;
   /** True when returning from Sparks — soft-merge + restore focus, no skeleton flash. */
   private returningFromSparks = false;
@@ -1120,17 +1127,21 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
       window.removeEventListener('matterya:home-brand-tap', this.brandTapHandler);
       this.brandTapHandler = undefined;
     }
+    if (this.imageSeenTimer) {
+      clearTimeout(this.imageSeenTimer);
+      this.imageSeenTimer = null;
+      this.imageSeenPendingId = null;
+    }
     this.rememberDisplayedHead();
     this.mediaSession.releaseFeed(this.focusPostId);
   }
 
   /**
-   * iOS noteClipWatched / FILO: watched video leaves the upcoming head
-   * (pinned on-screen stays), then we pull new content into the queue.
+   * Persist every identity for a seen post (video or image). Launch rule:
+   * once seen, never recommend again.
    */
-  onClipViewed(post: CountryPost): void {
-    if (!post?.id || !this.isVideo(post)) return;
-    // iOS SparkDiscoveryEngine.markWatched — collapse share + original identities.
+  private markContentSeen(post: CountryPost): void {
+    if (!post?.id) return;
     for (const key of sparkDiscoveryKeys(post)) {
       this.viewedVideoIds.add(key);
     }
@@ -1141,9 +1152,47 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
     } catch {
       // ignore
     }
+  }
+
+  private isContentSeen(post: CountryPost): boolean {
+    if (!post?.id) return false;
+    if (this.viewedVideoIds.has(post.id)) return true;
+    return sparkDiscoveryKeys(post).some((k) => this.viewedVideoIds.has(k));
+  }
+
+  /**
+   * iOS noteClipWatched / FILO: watched video leaves the upcoming head
+   * (pinned on-screen stays), then we pull new content into the void.
+   */
+  onClipViewed(post: CountryPost): void {
+    if (!post?.id || !this.isVideo(post)) return;
+    this.markContentSeen(post);
     this.noteClipWatched(post.id);
     // Soft-refill only after the user leaves this card — doing it mid-play was
     // still shifting layout and stealing focus to other videos.
+  }
+
+  /** Image focus dwell → mark seen (parity with iOS EngagementTracker image glance). */
+  private scheduleImageSeenIfNeeded(post: CountryPost | undefined): void {
+    if (this.imageSeenTimer) {
+      clearTimeout(this.imageSeenTimer);
+      this.imageSeenTimer = null;
+    }
+    this.imageSeenPendingId = null;
+    if (!post?.id) return;
+    if (!this.isImage(post) || this.isVideo(post)) return;
+    if (this.isContentSeen(post)) return;
+    this.imageSeenPendingId = post.id;
+    this.imageSeenTimer = setTimeout(() => {
+      this.imageSeenTimer = null;
+      const id = this.imageSeenPendingId;
+      this.imageSeenPendingId = null;
+      if (!id || this.focusPostId !== id) return;
+      const focused = this.posts.find((p) => p.id === id);
+      if (!focused || !this.isImage(focused) || this.isVideo(focused)) return;
+      this.markContentSeen(focused);
+      this.noteClipWatched(focused.id);
+    }, FeedPageComponent.IMAGE_SEEN_DWELL_MS);
   }
 
   /** Matterya wordmark / Feed tab while already on Home — scroll top + FILO refresh. */
@@ -1188,7 +1237,8 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
         rest.push(p);
         continue;
       }
-      if (this.viewedVideoIds.has(p.id) && this.isVideo(p)) continue;
+      // Seen once → never again (video + image).
+      if (this.isContentSeen(p)) continue;
       headIds.add(p.id);
       rest.push(p);
     }
@@ -1211,6 +1261,7 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
     for (const post of posts) {
       const key = homeFeedContentKey(post);
       const wasHead = recent.has(post.id) || (!!key && recentKeys.has(key));
+      if (this.isImage(post) && !this.isVideo(post) && this.isContentSeen(post)) continue;
       if (wasHead) {
         if (this.isImage(post) && !this.isVideo(post)) continue;
         stale.push(post);
@@ -1687,12 +1738,14 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
     } catch {
       this.focusLockedScrollY = 0;
     }
-    // Do NOT mark viewed here — that made noteClipWatched strip the live card.
+    // Do NOT mark video viewed here — that made noteClipWatched strip the live card.
     // Do NOT replace the post object via freshen — remount kills mid-play AV.
     // Playback resolves URLs in-place on the player; FILO viewed is onClipViewed.
     // Warm /post (and Hubs watch for hub videos) while the user dwells.
     const focused = this.posts.find((p) => p.id === postId);
     if (focused && this.isVideoPost(focused)) this.postWarm.onFeedDwell(focused);
+    // Images never fire onClipViewed — dwell-mark so they cannot loop forever.
+    this.scheduleImageSeenIfNeeded(focused);
     this.paint();
   }
 
@@ -1997,13 +2050,8 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
   /** Unwatched first; viewed videos stay eligible but trail (no silent reshuffle to front). */
   private preferUnwatched(posts: CountryPost[]): CountryPost[] {
     if (!this.viewedVideoIds.size) return posts.slice();
-    const fresh: CountryPost[] = [];
-    const seen: CountryPost[] = [];
-    for (const p of posts) {
-      if (this.viewedVideoIds.has(p.id) && this.isVideo(p)) seen.push(p);
-      else fresh.push(p);
-    }
-    return [...fresh, ...seen];
+    // Seen once → never again (do not trail-recycle watched content).
+    return posts.filter((p) => !this.isContentSeen(p));
   }
 
   openHubs(): void {
@@ -2403,19 +2451,16 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   /**
-   * iOS liveOnlyPosts spirit: prefer unwatched videos, but if stripping viewed
-   * leaves Home below HOME_VIDEO_FLOOR, keep viewed videos at the tail.
-   * Never return a photo-only / empty spine when warm videos exist.
-   * Images never get onClipViewed — keep them after videos inside the cold band
-   * so tab-return demote cannot surface a photo wall above warm video backfill.
+   * Launch rule: once seen, never recommend again (images + video).
+   * Thin cold inventory → network refill, not silent reshuffle of the watched ledger.
+   * Order cold band video → written → image so demote cannot surface a photo wall.
    */
   private preferUnwatchedKeepingVideoFloor(posts: CountryPost[]): CountryPost[] {
     if (!posts.length) return posts;
     const cold: CountryPost[] = [];
-    const warm: CountryPost[] = [];
     for (const p of posts) {
-      if (this.viewedVideoIds.has(p.id) && this.isVideo(p)) warm.push(p);
-      else cold.push(p);
+      if (this.isContentSeen(p)) continue;
+      cold.push(p);
     }
     const orderColdVideosFirst = (rows: CountryPost[]): CountryPost[] => {
       const videos: CountryPost[] = [];
@@ -2428,16 +2473,7 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
       }
       return [...videos, ...written, ...images];
     };
-    const coldOrdered = orderColdVideosFirst(cold);
-    const coldVideos = coldOrdered.filter((p) => this.isVideo(p)).length;
-    const floor = FeedPageComponent.HOME_VIDEO_FLOOR;
-    if (coldVideos >= floor || !warm.length) {
-      // Prefer cold when thick enough; if cold is empty, fall back to full.
-      return coldOrdered.length ? coldOrdered : posts;
-    }
-    // Append least-recently-viewed warm until video floor met (never photo-only).
-    const need = Math.max(0, floor - coldVideos);
-    return [...coldOrdered, ...warm.slice(0, need)];
+    return orderColdVideosFirst(cold);
   }
 
   /**
@@ -2544,11 +2580,11 @@ export class FeedPageComponent implements OnInit, AfterViewInit, OnDestroy {
       return this.postsService.isSpark(p) || this.isVideo(p);
     });
     // Prefer unwatched; keep viewed when cold set is thin (HOME_VIDEO_FLOOR).
-    const cold = rows.filter((p) => !this.viewedVideoIds.has(p.id));
+    const cold = rows.filter((p) => !this.isContentSeen(p));
     const coldVideos = cold.filter((p) => this.isVideo(p) || this.postsService.isSpark(p))
       .length;
     if (coldVideos >= FeedPageComponent.HOME_VIDEO_FLOOR) return cold;
-    return cold.length ? [...cold, ...rows.filter((p) => this.viewedVideoIds.has(p.id))] : rows;
+    return cold; // never re-recommend viewed rows
   }
 
   /**

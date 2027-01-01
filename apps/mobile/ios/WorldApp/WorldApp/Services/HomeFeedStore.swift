@@ -361,7 +361,7 @@ final class HomeFeedStore {
     }
 
     /// Never paint / rank down to a handful of cards — that stuck Home on 1 post + spinner.
-    /// Append remaining warm-pool rows (viewed OK) until `minimum` — never re-add same clip.
+    /// Pad from warm-pool with **unviewed** rows only — seen posts are never re-recommended.
     nonisolated private static func ensureMinimumFeedDepth(
         _ ranked: [CountryPost],
         warmPool: [CountryPost],
@@ -372,6 +372,8 @@ final class HomeFeedStore {
         var seenIDs = Set(out.map(\.id))
         var seenKeys = Set(out.map(\.homeFeedContentKey).filter { !$0.isEmpty })
         for post in warmPool {
+            // Launch rule: once seen, never recommend again (images + video).
+            if SparkDiscoveryEngine.isViewed(post) { continue }
             guard seenIDs.insert(post.id).inserted else { continue }
             let key = post.homeFeedContentKey
             if !key.isEmpty, !seenKeys.insert(key).inserted { continue }
@@ -400,12 +402,19 @@ final class HomeFeedStore {
 
         let headIDs = Set(head.map(\.id))
         let need = minVideos - videoInHead
+        // Only unviewed video fillers — never re-recommend a watched clip to densify head.
         var fillers = SparkDiscoveryEngine.rankForDiscovery(
-            warmPool.filter { !isHomeImageCard($0) && !headIDs.contains($0.id) }
+            warmPool.filter {
+                !isHomeImageCard($0)
+                    && !headIDs.contains($0.id)
+                    && !SparkDiscoveryEngine.isViewed($0)
+            }
         )
         if fillers.isEmpty {
             fillers = SparkDiscoveryEngine.rankForDiscovery(
-                ranked.dropFirst(headN).filter { !isHomeImageCard($0) }
+                ranked.dropFirst(headN).filter {
+                    !isHomeImageCard($0) && !SparkDiscoveryEngine.isViewed($0)
+                }
             )
         }
         guard !fillers.isEmpty else { return ranked }
@@ -1411,8 +1420,9 @@ final class HomeFeedStore {
     /// Drop offline Reddit / catalog fakes; keep real UUID-backed posts only
     /// (includes DE Million Post Corpus seeds + their comments).
     /// **Keeps R2 Sparks** — they render as SparkFeedCard on the main feed.
-    /// Prefer unviewed media; keep viewed videos at the tail when needed so Home
-    /// never collapses to a photo pile (web `preferUnwatchedKeepingVideoFloor`).
+    /// Prefer unviewed media only. Launch rule: once a user sees a post it is
+    /// never recommended again (images + video). Thin cold → network load-more,
+    /// not silent reshuffle of the watched ledger.
     private static func liveOnlyPosts(_ posts: [CountryPost]) -> [CountryPost] {
         // NSFW never on Home — R2 adult packs route to Masquerade secrets.
         let base = posts
@@ -1437,7 +1447,6 @@ final class HomeFeedStore {
         guard !base.isEmpty else { return [] }
 
         var cold: [CountryPost] = []
-        var warmVideos: [CountryPost] = []
         cold.reserveCapacity(base.count)
         for post in base {
             // Pure text/written can resurface.
@@ -1445,25 +1454,11 @@ final class HomeFeedStore {
                 cold.append(post)
                 continue
             }
-            if SparkDiscoveryEngine.isViewed(post) {
-                if !isHomeImageCard(post) {
-                    warmVideos.append(post)
-                }
-                // Viewed image cards stay out (Reddit stills used to loop forever).
-                continue
-            }
+            // Seen once → never again (images and video).
+            if SparkDiscoveryEngine.isViewed(post) { continue }
             cold.append(post)
         }
-
-        let coldVideos = cold.reduce(into: 0) { count, post in
-            if !isHomeImageCard(post) { count += 1 }
-        }
-        // Enough unviewed video → drop viewed. Otherwise keep viewed videos at the tail.
-        // Floor raised so photo piles cannot win when the cold spine is merely "ok".
-        if coldVideos >= 12 || warmVideos.isEmpty {
-            return cold.isEmpty ? base : cold
-        }
-        return cold + SparkDiscoveryEngine.rankForDiscovery(warmVideos)
+        return cold
     }
 
     /// After a meaningful watch: drop this clip from upcoming Home rows (keep on-screen pin).
