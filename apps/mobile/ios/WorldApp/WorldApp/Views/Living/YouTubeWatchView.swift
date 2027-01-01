@@ -592,7 +592,7 @@ struct YouTubeWatchView: View {
                         countryCode: currentPost.countryCode,
                         contentCountryCode: currentPost.countryCode,
                         postID: currentPost.id,
-                        adsEnabled: true,
+                        adsEnabled: false,
                         isActive: true,
                         loops: false,
                         muted: false,
