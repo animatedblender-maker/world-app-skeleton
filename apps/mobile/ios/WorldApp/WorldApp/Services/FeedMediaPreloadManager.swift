@@ -296,6 +296,17 @@ final class FeedMediaPlane {
             behind: spanBehind
         )
 
+        // Instagram stills: tip ± ahead posters so whip-scroll never lands on black.
+        let stillLo = max(0, warmIdx - 1)
+        let stillHi = min(videos.count - 1, warmIdx + max(1, fling ? 2 : spanAhead))
+        if stillLo <= stillHi {
+            let band = Array(videos[stillLo...stillHi])
+            ImageCache.shared.prefetchPostThumbnails(band, maxPixelSize: 720, aggressive: true)
+            Task(priority: fling ? .utility : .userInitiated) {
+                await Frame0PosterResolver.shared.prefetch(postIDs: band.map(\.id))
+            }
+        }
+
         // Mid-fling: tip + next in scroll direction — tip-only left enter-frame cold.
         if fling {
             let nextIdx = dirForward

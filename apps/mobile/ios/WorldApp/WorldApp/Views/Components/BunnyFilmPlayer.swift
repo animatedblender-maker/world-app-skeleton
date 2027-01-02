@@ -28,14 +28,22 @@ struct BunnyFilmPlayer: View {
 
     private var shouldPlay: Bool { isActive && !isPausedByUser }
 
+    private static func resolveStillURL(posterURL: URL?, postID: String) -> URL? {
+        if let posterURL, MediaURLResolver.isUsablePosterURL(posterURL) { return posterURL }
+        if let cached = Frame0PosterCache.url(for: postID),
+           MediaURLResolver.isUsablePosterURL(cached) {
+            return cached
+        }
+        return nil
+    }
+
     var body: some View {
         ZStack {
             Color.black
-            // First-frame stand-in while warm/peek paints. Neighbor Sparks keep this
-            // under the finger for the whole swipe — never a black void mid-pager.
-            if let posterURL {
+            // Instagram: still always under film. Never lift until surfaceReady.
+            if let still = Self.resolveStillURL(posterURL: posterURL, postID: postID) {
                 CachedAsyncImage(
-                    url: posterURL,
+                    url: still,
                     maxPixelSize: 720,
                     contentMode: fillsFrame ? .fill : .fit,
                     placeholder: AnyView(Color.black)
@@ -67,11 +75,38 @@ struct BunnyFilmPlayer: View {
         .onChange(of: seekToSeconds) { _, target in
             handleSeekToSeconds(target)
         }
+        .onChange(of: isPausedByUser) { _, paused in
+            // Surface treats inactive as mute-only (Feed→Sparks handoff). User pause
+            // must actually freeze the tip — mute alone left audio-less motion.
+            guard let player else { return }
+            if paused {
+                player.pause()
+                player.rate = 0
+            } else if isActive {
+                player.isMuted = isMuted
+                player.volume = isMuted ? 0 : 1
+                player.safePlayImmediately(atRate: 1.0)
+            }
+        }
+        .onChange(of: isMuted) { _, muted in
+            guard let player else { return }
+            player.isMuted = muted
+            player.volume = muted ? 0 : 1
+            if !muted, isActive, !isPausedByUser {
+                MediaPlaybackCoordinator.shared.ensurePlaybackAudioSession()
+            }
+        }
         .onChange(of: isActive) { _, active in
             if active {
                 Task { await ensureClaimed(coldAfterMs: 0) }
                 if let player {
                     SparkWarmPool.shared.noteLiveExportCandidate(postID: postID, player: player)
+                    player.isMuted = isMuted
+                    player.volume = isMuted ? 0 : 1
+                    if isPausedByUser {
+                        player.pause()
+                        player.rate = 0
+                    }
                 }
             } else if SparkWarmPool.shared.shouldContinueFromCurrentTime(postID: postID) {
                 // MUST detach Feed layer so Sparks can bind the same AVPlayer.
@@ -110,6 +145,13 @@ struct BunnyFilmPlayer: View {
         // Peek never shares a player across two cells (each neighbor has its own post).
         if !isActive {
             BunnyFilmEngine.shared.warm(postID: postID, url: url, deep: true, prioritize: false)
+            // Instagram: mid-whip keep the poster — only peek-attach when already ready.
+            if ScrollBudget.isFlinging {
+                if let ready = BunnyFilmEngine.shared.playerIfReady(postID) {
+                    bindPeek(ready)
+                }
+                return
+            }
             await attachPeekFrameIfReady()
             return
         }
@@ -130,6 +172,8 @@ struct BunnyFilmPlayer: View {
             bindPeek(ready)
             return
         }
+        // Don't wait on AV during fling — poster covers; settle peeks when ready.
+        if ScrollBudget.isFlinging { return }
         await BunnyFilmEngine.shared.awaitReady(postIDs: [postID], timeout: 2.0)
         guard !isActive, player == nil else { return }
         if let ready = BunnyFilmEngine.shared.playerIfReady(postID) {

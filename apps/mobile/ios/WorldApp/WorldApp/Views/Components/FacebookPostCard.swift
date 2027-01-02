@@ -984,18 +984,22 @@ struct FacebookPostCard: View {
             countryCode: post.countryCode,
             contentCountryCode: post.countryCode,
             postID: post.id,
-            muted: false,
+            muted: appState.feedVideosMuted,
             loops: true,
             preferArchivePlayer: useArchivePath,
-            showsControls: isHubFilm,
+            // BunnyFilm enter-frame path for Sparks + Hubs — heavy chrome on expand only.
+            showsControls: false,
             adsEnabled: false,
+            // Mute via SparkFeedMuteButton overlay (avoid duplicate chips).
+            muteOnlyControls: false,
             // Hubs shares: fit (no zoom-crop). Sparks: fill the card.
             fillsFrame: !isHubFilm,
             bottomChromeReserve: 0,
+            sharesFeedMute: true,
             autoplaySurface: autoplaySurface,
-            tapToRevealControls: isHubFilm,
+            tapToRevealControls: false,
             allowsFullscreen: isHubFilm,
-            allowsCaptions: isHubFilm,
+            allowsCaptions: false,
             showsPosterUnderlay: true,
             onFullscreenRequest: isHubFilm ? {
                 appState.startHubPlayback(post, expanded: true)
@@ -1004,6 +1008,12 @@ struct FacebookPostCard: View {
             onViewed: { Task { await PostsService.shared.recordView(post) } }
         )
         .background(Theme.videoVoid)
+        // Mute always reachable on Feed film (Sparks + Hubs).
+        .overlay(alignment: .topTrailing) {
+            SparkFeedMuteButton()
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
+        }
         // Single 18+ mark — top-left of the film, moderator `is_adult` only.
         .overlay(alignment: .topLeading) {
             if post.isModeratorAdultMarked {

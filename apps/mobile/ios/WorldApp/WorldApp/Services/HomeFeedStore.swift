@@ -2130,8 +2130,10 @@ final class HomeFeedStore {
                 #endif
                 return
             }
-            // Keep trying when the seed catalog is public — never set hasMore false permanently.
+            // Endless Home: never set hasMore false on a transient empty page.
             hasMore = true
+            loadMoreQueuedNearTail = true
+            scheduleDrainQueuedLoadMore(afterMs: 180, forceNearTailRetry: true)
             // After several empty top-ups, nudge Sparks pager so the next pass walks fresh R2.
             if emptyAppendRetriesThisGeneration % 3 == 0 {
                 PostsService.shared.nudgeHomeFeedSparkPagerForEndless()

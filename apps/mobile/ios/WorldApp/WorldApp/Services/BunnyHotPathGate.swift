@@ -56,8 +56,9 @@ final class BunnyHotPathGate: @unchecked Sendable {
     }
 
     /// Hide from Home Feed when bunny-only and this video is not playable on Bunny.
-    /// Photos/text stay. R2-only hosts, known 404s, and unconfirmed LongForm are removed
-    /// so Feed never waits half a minute on black / R2 fallback.
+    /// Photos/text stay. R2-only hosts and known 404s are removed.
+    /// Unconfirmed LongForm stays visible with poster + warm — probe in parallel so
+    /// Hubs cards enter-frame play immediately (drop only on hard miss).
     func shouldHideFromFeed(_ post: CountryPost) -> Bool {
         guard MediaURLResolver.bunnyOnlyNoR2Backup else { return false }
         if isMissing(postID: post.id) { return true }
@@ -69,11 +70,12 @@ final class BunnyHotPathGate: @unchecked Sendable {
         // Not rewriteable onto Bunny CDN → drop (no R2 play path).
         if !MediaURLResolver.looksLikeBunnyCDNURL(play) { return true }
         if isMissing(url: play) { return true }
-        // LongForm: only show after a positive Bunny probe (already on Bunny).
+        // LongForm on Bunny host: show + warm now; probe confirms or drops.
         if MediaURLResolver.isLongFormPlaybackURL(play) {
-            if isKnownOK(url: play) { return false }
-            probeURL(play, postID: post.id)
-            return true
+            if !isKnownOK(url: play) {
+                probeURL(play, postID: post.id)
+            }
+            return false
         }
         return false
     }
@@ -124,12 +126,12 @@ final class BunnyHotPathGate: @unchecked Sendable {
         return okKeys.contains(key)
     }
 
-    /// LongForm: do not warm until Bunny OK (or hard miss). Sparks/ShortForm warm immediately.
+    /// LongForm: never block tip/ahead warm — enter-frame must play immediately.
+    /// Hard misses still skip via isMissing / isWarmBlocked.
     func shouldDeferWarm(url: URL) -> Bool {
         guard MediaURLResolver.bunnyOnlyNoR2Backup else { return false }
         guard MediaURLResolver.isLongFormPlaybackURL(url) else { return false }
-        if isMissing(url: url) { return true }
-        return !isKnownOK(url: url)
+        return isMissing(url: url)
     }
 
     /// Drop non-Bunny / miss / unconfirmed LongForm video posts. Photos stay.

@@ -162,13 +162,15 @@ struct VideoPlayerView: View {
         }
     }
 
-    /// Feed Sparks → BunnyFilmPlayer. Hubs keep playerStage for full timeline chrome.
+    /// Feed Sparks + Hubs → BunnyFilmPlayer for enter-frame instant play.
+    /// Full Hubs timeline chrome lives on continuous/expanded player; feed cell stays light.
     private var usesBareBunnyFilm: Bool {
         guard BunnyFilmBudget.engineEnabled else { return false }
         guard postID != nil else { return false }
         if ArchiveVideoPlayback.isArchiveURL(url) { return false }
-        // Hubs: timeline + play/±10s + 3s tap-hide live on playerStage — never strip chrome.
-        if showsControls || tapToRevealControls || allowsFullscreen || allowsCaptions {
+        // Feed cards that share mute (Home) always use BunnyFilm — even when
+        // showsControls/FS flags are set for hubs chrome. Non-feed surfaces keep playerStage.
+        if !sharesFeedMute, showsControls || tapToRevealControls || allowsFullscreen || allowsCaptions {
             return false
         }
         let play = bunnyFilmURL
@@ -3018,6 +3020,11 @@ struct InFrameVideoPlayer: View {
                 else { return false }
                 return true
             }
+        }
+        // Instagram: hard fling = stills only. New AV mounts mid-whip flash black.
+        // Keep a tip that already painted; never cold-attach during fling.
+        if showsPosterUnderlay, ScrollBudget.isFlinging, !framesReady {
+            return false
         }
         // Hubs: mount silent AV under poster on approach so enter is already on frame 0.
         // Peek stays poster until framesReady; playGate only unmutes/plays.

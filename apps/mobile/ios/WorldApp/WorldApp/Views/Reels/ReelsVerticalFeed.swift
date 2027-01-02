@@ -381,8 +381,8 @@ struct ReelsPagerCard: View {
     /// Optimistic gravity before `onVideoSize`. Default **fit** so landscape ShortForm never
     /// mounts zoom-cropped (clips the bottom dock). Size callback may switch to fill
     /// for true vertical TikTok packs.
-    /// Optimistic fill under the notch (TikTok / Reels). Landscape may flip to fit after measure.
-    @State private var useFill: Bool = true
+    /// NEVER crop Sparks film — always aspect-fit the full frame (letterbox OK).
+    @State private var useFill: Bool = false
     /// Feed→Sparks continue: sticky for this focus so clearing pool flags doesn't flip
     /// `restartFromBeginningToken` and force seek-to-0 (that was the black blink).
     @State private var feedHandoffSticky: Bool
@@ -430,7 +430,8 @@ struct ReelsPagerCard: View {
     }
 
     /// Optimistic before measure: **fill** under the notch. Wide packs may flip to fit in `noteVideoSize`.
-    private var prefersFillUntilMeasured: Bool { true }
+    /// Product: Sparks never crops — fit from first paint.
+    private var prefersFillUntilMeasured: Bool { false }
 
     private var isFeedHandoffContinue: Bool {
         // Sticky / exact-id continue only — never blanket hasContinuingParked (old-spark flash).
@@ -535,17 +536,15 @@ struct ReelsPagerCard: View {
         guard size.width > 2, size.height > 2 else { return }
         if gravityLocked { return }
         videoNaturalSize = size
-        useFill = SparksStageLayout.shouldFillWithoutCrop(
-            videoSize: size,
-            stageSize: SparksStageLayout.physicalScreenSize
-        )
+        // Hard rule: Sparks never crops — always aspect-fit the full frame.
+        useFill = false
         gravityLocked = true
     }
 
     private func resetGravityForCurrentPost() {
         videoNaturalSize = .zero
         gravityLocked = false
-        useFill = prefersFillUntilMeasured
+        useFill = false
     }
 
     var body: some View {
@@ -712,7 +711,7 @@ struct ReelsPagerCard: View {
                             url: url,
                             posterURL: sparkPosterURL,
                             isActive: isActive,
-                            muted: false,
+                            muted: appState.feedVideosMuted,
                             startTime: resumeStartTime,
                             loops: true,
                             fillsFrame: useFill,
@@ -739,7 +738,7 @@ struct ReelsPagerCard: View {
                             postID: post.id,
                             posterURL: sparkPosterURL,
                             isActive: isActive,
-                            isMuted: false,
+                            isMuted: appState.feedVideosMuted,
                             loops: true,
                             fillsFrame: useFill,
                             startTime: resumeStartTime > 0.25 ? resumeStartTime : nil,
@@ -973,6 +972,18 @@ struct ReelsPagerCard: View {
                 keepPlayingThroughUIAction()
                 appState.presentShareSheet(for: post)
                 reassertPlayback()
+            }
+            sparkAction(
+                icon: appState.feedVideosMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                label: appState.feedVideosMuted ? "Muted" : "Sound",
+                accent: Theme.paper
+            ) {
+                keepPlayingThroughUIAction()
+                let next = !appState.feedVideosMuted
+                appState.feedVideosMuted = next
+                if !next {
+                    MediaPlaybackCoordinator.shared.ensurePlaybackAudioSession()
+                }
             }
             if showsOpenPostAction {
                 sparkAction(icon: "arrow.up.right", label: "Open", accent: Theme.paper) {

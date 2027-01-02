@@ -52,30 +52,17 @@ enum ReelsTwistHaptics {
 
 /// Full-screen Sparks stage gravity (Facebook / IG Reels style).
 ///
-/// • Portrait / square → always **fill** (covers notch; slight side crop is OK).
-/// • Landscape → **fill** only if crop is small; else **fit** (letterbox, no hard crop-zoom).
-/// • Unknown → **fill** (most Sparks are vertical; stage stays full-bleed under the island).
+/// Sparks player: **never crop** — always aspect-fit the full frame (letterbox OK).
+/// Feed spark cards may still choose fill via their own layout helpers.
 enum SparksStageLayout {
-    /// For landscape only: max crop on the tight axis when filling.
-    static let maxLandscapeCropFraction: CGFloat = 0.12
+    /// Unused — Sparks fit is hard. Kept for call-site compatibility.
+    static let maxLandscapeCropFraction: CGFloat = 0
 
+    /// Always false — Sparks full-screen player never crops video.
     static func shouldFillWithoutCrop(videoSize: CGSize, stageSize: CGSize) -> Bool {
-        // Unknown size: caller decides optimistic default (ShortForm → fit, TikTok → fill).
-        guard videoSize.width > 2, videoSize.height > 2 else { return true }
-        guard stageSize.width > 2, stageSize.height > 2 else { return true }
-
-        // True portrait (taller than wide) — fill the stage (TikTok / Reels).
-        // Require clear portrait so 4:3 / 16:9 ShortForm never zoom-crops the dock.
-        if videoSize.height > videoSize.width * 1.05 {
-            return true
-        }
-
-        // Landscape / square / 4:3: fill only when crop is tiny.
-        let scaleFit = min(stageSize.width / videoSize.width, stageSize.height / videoSize.height)
-        let scaleFill = max(stageSize.width / videoSize.width, stageSize.height / videoSize.height)
-        guard scaleFill > 0.0001 else { return false }
-        let visibleFraction = scaleFit / scaleFill
-        return visibleFraction >= (1 - maxLandscapeCropFraction)
+        _ = videoSize
+        _ = stageSize
+        return false
     }
 
     static var defaultStageSize: CGSize {

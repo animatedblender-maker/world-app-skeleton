@@ -36,7 +36,7 @@ enum BunnyFilmBudget {
         case .sparks:
             return isConstrained ? 2 : 3
         case .feed:
-            // Tip + next + one more — every card must already hold frame 0.
+            // Match Sparks: tip + next + one more already on frame 0 while scrolling.
             return isConstrained ? 2 : 3
         case .hubs:
             return isConstrained ? 1 : 2
@@ -50,7 +50,7 @@ enum BunnyFilmBudget {
         if ColdOpenGate.isActive { return 0 }
         switch surface {
         case .sparks, .feed:
-            // Tip + immediate next both deep-buffer (instant play on enter).
+            // Tip + immediate next both deep-buffer (instant play on enter) — Sparks parity.
             return isConstrained ? 1 : 2
         case .hubs:
             return 1
