@@ -36,7 +36,8 @@ enum BunnyFilmBudget {
         case .sparks:
             return isConstrained ? 2 : 3
         case .feed:
-            return isConstrained ? 1 : 2
+            // Tip + next + one more — every card must already hold frame 0.
+            return isConstrained ? 2 : 3
         case .hubs:
             return isConstrained ? 1 : 2
         }
@@ -48,7 +49,10 @@ enum BunnyFilmBudget {
         }
         if ColdOpenGate.isActive { return 0 }
         switch surface {
-        case .sparks, .feed, .hubs:
+        case .sparks, .feed:
+            // Tip + immediate next both deep-buffer (instant play on enter).
+            return isConstrained ? 1 : 2
+        case .hubs:
             return 1
         }
     }
@@ -80,7 +84,8 @@ enum BunnyFilmBudget {
         case .sparks:
             return expensive ? 1 : (isConstrained ? 1 : 2)
         case .feed, .hubs:
-            return 1
+            // Parallel tip+next — serial warm=1 left the next card cold for seconds.
+            return expensive ? 1 : 2
         }
     }
 

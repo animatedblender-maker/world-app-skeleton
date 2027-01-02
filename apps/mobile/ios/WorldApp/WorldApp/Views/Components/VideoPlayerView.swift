@@ -3019,9 +3019,10 @@ struct InFrameVideoPlayer: View {
                 return true
             }
         }
-        // Hubs poster path: mount AV only when ≥ playThreshold in frame — peek stays poster.
+        // Hubs: mount silent AV under poster on approach so enter is already on frame 0.
+        // Peek stays poster until framesReady; playGate only unmutes/plays.
         if showsPosterUnderlay {
-            return playGate
+            return playGate || preloadGate
         }
         guard preloadGate || playGate else { return false }
         return true

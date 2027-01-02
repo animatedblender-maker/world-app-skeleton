@@ -49,9 +49,20 @@ struct BunnyFilmPlayer: View {
         .onChange(of: isActive) { _, active in
             if active {
                 Task { await ensureClaimed(coldAfterMs: 0) }
-            }
-            if let player, active {
-                SparkWarmPool.shared.noteLiveExportCandidate(postID: postID, player: player)
+                if let player {
+                    SparkWarmPool.shared.noteLiveExportCandidate(postID: postID, player: player)
+                }
+            } else if SparkWarmPool.shared.shouldContinueFromCurrentTime(postID: postID) {
+                // Feed→Sparks handoff owns the buffer — drop local claim bookkeeping only.
+                claimedID = nil
+            } else if let player, claimedID != nil {
+                // Return tip to parked slots but keep frame 0 on the layer (peek).
+                let id = claimedID ?? postID
+                SparkWarmPool.shared.park(postID: id, player: player)
+                claimedID = nil
+                BunnyFilmEngine.forcePausedLayerPaint(player)
+            } else {
+                Task { await attachPeekFrameIfReady() }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .matteryaExportPlaybackForHandoff)) { note in
@@ -67,9 +78,11 @@ struct BunnyFilmPlayer: View {
 
     @MainActor
     private func bootstrap() async {
-        // Off-tip: warm only. Claiming inactive Sparks cells filled the pool → black/jetsam.
+        // Off-tip: warm + peek frame 0 on the layer (Instagram). Do not claim —
+        // claiming inactive Sparks cells filled the pool → black/jetsam.
         if !isActive {
             BunnyFilmEngine.shared.warm(postID: postID, url: url, deep: false, prioritize: false)
+            await attachPeekFrameIfReady()
             return
         }
         // Prefer existing mid-clip buffer (Feed→Sparks) before any new warm.
@@ -81,6 +94,25 @@ struct BunnyFilmPlayer: View {
         // Tip is already warming from prepareFeedWindow — claim as soon as readyToPlay
         // (no artificial 200ms black gap under the finger).
         await ensureClaimed(coldAfterMs: 0)
+    }
+
+    /// Show parked frame 0 without claiming (neighbor cards sit on first frame).
+    @MainActor
+    private func attachPeekFrameIfReady() async {
+        if player != nil { return }
+        if let ready = BunnyFilmEngine.shared.playerIfReady(postID) {
+            player = ready
+            claimedID = nil
+            BunnyFilmEngine.forcePausedLayerPaint(ready)
+            return
+        }
+        await BunnyFilmEngine.shared.awaitReady(postIDs: [postID], timeout: 2.5)
+        guard !isActive, player == nil else { return }
+        if let ready = BunnyFilmEngine.shared.playerIfReady(postID) {
+            player = ready
+            claimedID = nil
+            BunnyFilmEngine.forcePausedLayerPaint(ready)
+        }
     }
 
     @MainActor
