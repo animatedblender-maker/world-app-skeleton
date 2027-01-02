@@ -99,8 +99,8 @@ enum BunnyFilmBudget {
 
     static var maxConcurrentWarms: Int { maxConcurrentWarms(for: .feed) }
 
-    /// First-frame warm buffer (seconds). Deepen after play.
-    static var forwardBufferWarm: Double { isConstrained ? 0.45 : 0.7 }
+    /// First-frame warm buffer (seconds). Keep short so readyToPlay lands under the finger.
+    static var forwardBufferWarm: Double { isConstrained ? 0.30 : 0.45 }
 
     static var peakBitRateWarm: Double { isConstrained ? 600_000 : 900_000 }
 

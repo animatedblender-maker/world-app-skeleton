@@ -3561,7 +3561,8 @@ struct InFrameVideoPlayer: View {
                                 prioritize: true
                             )
                             Task { @MainActor in
-                                await SparkWarmPool.shared.awaitReady(postIDs: [postID], timeout: 0.8)
+                                // Short poll — coldClaim quickly if warm is late (was 0.8s dead wait).
+                                await SparkWarmPool.shared.awaitReady(postIDs: [postID], timeout: 0.28)
                                 guard playGate else { return }
                                 if SparkWarmPool.shared.isReadyAtStart(postID: postID) {
                                     warmFirstFrameReady = true
@@ -3671,11 +3672,13 @@ struct InFrameVideoPlayer: View {
                         framesReady = true
                     }
                 } else if !SparkWarmPool.shared.hasWarmOrInflight(postID: postID) {
+                    // Prioritize as soon as the card is approaching — waiting for playT
+                    // left enter-frame on a cold warm every scroll stop.
                     SparkWarmPool.shared.warmSingle(
                         postID: postID,
                         url: url,
                         deep: true,
-                        prioritize: ratio >= playT
+                        prioritize: ratio >= max(preloadT, playT * 0.5)
                     )
                 } else {
                     SparkWarmPool.shared.boostWarmPriority(postID: postID)

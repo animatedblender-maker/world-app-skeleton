@@ -296,17 +296,23 @@ final class FeedMediaPlane {
             behind: spanBehind
         )
 
-        // Mid-fling: tip only — ahead warmSingle storms hitch the finger.
+        // Mid-fling: tip + next in scroll direction — tip-only left enter-frame cold.
         if fling {
-            let post = videos[warmIdx]
-            if !SparkWarmPool.shared.isReadyAtStart(postID: post.id),
-               let raw = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post) {
+            let nextIdx = dirForward
+                ? min(videos.count - 1, warmIdx + 1)
+                : max(0, warmIdx - 1)
+            for vi in [warmIdx, nextIdx] where videos.indices.contains(vi) {
+                let post = videos[vi]
+                if SparkWarmPool.shared.isReadyAtStart(postID: post.id) { continue }
+                guard let raw = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post) else {
+                    continue
+                }
                 let url = MediaURLResolver.bunnyCDNURL(rewriting: raw) ?? raw
                 SparkWarmPool.shared.warmSingle(
                     postID: post.id,
                     url: url,
                     deep: true,
-                    prioritize: true
+                    prioritize: vi == warmIdx
                 )
             }
             return

@@ -91,13 +91,13 @@ final class FeedVideoFocus {
     /// Debounced silence when no winner — layout flaps used to kill in-frame hubs audio.
     private var silenceWhenEmptyTask: Task<Void, Never>?
 
-    /// Elect / start only when most of the card height is on-screen.
-    static let playThreshold: CGFloat = 0.55
+    /// Elect / start when ~⅓ of the card height is on-screen (was 0.55 — felt late).
+    static let playThreshold: CGFloat = 0.30
     /// Keep current winner until it drops below this (hysteresis under playThreshold).
-    static let keepThreshold: CGFloat = 0.40
-    /// Peek ratio: silent Sparks first-frame mount only (Hubs stay poster until play).
+    static let keepThreshold: CGFloat = 0.18
+    /// Peek ratio: silent first-frame warm on approach (Hubs stay poster until play).
     /// Ahead deep-warm is owned by `prepareFeedWindow`.
-    static let preloadThreshold: CGFloat = 0.08
+    static let preloadThreshold: CGFloat = 0.06
     private var minVisibleToPlay: CGFloat { Self.playThreshold }
     private var minVisibleToKeep: CGFloat { Self.keepThreshold }
     /// Challenger must beat winner by this many points of visible height to steal.
