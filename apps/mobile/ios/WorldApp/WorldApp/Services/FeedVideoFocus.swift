@@ -81,6 +81,8 @@ final class FeedVideoFocus {
     /// Sparks full-screen overlay owns Bunny — Feed must not warm/late-paint against it.
     private(set) var sparksOverlayOpen = false
     private var unlockTask: Task<Void, Never>?
+    /// Tip force-elected under playThreshold after unlock — hold until settle or scroll-away.
+    private var forceElectedID: String?
 
     private var candidates: [String: Candidate] = [:]
     /// Last non-zero candidate — ignore single-frame 0 glitches from GeometryReader.
@@ -181,12 +183,49 @@ final class FeedVideoFocus {
             // Unlock owns mount via autoplayUnlocked — safe to drop splash paint arm.
             splashLayerPaintArmed = false
             HomeFeedStore.shared.warmVideosAfterAutoplayUnlock()
+            // Instant-film Feed: if playThreshold (0.55) never elects (tall cards /
+            // settle lag), force the best visible tip so we never sit on void black.
+            forceElectVisibleTipIfNeeded(minRatio: Self.preloadThreshold)
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled else { return }
+            forceElectVisibleTipIfNeeded(minRatio: Self.preloadThreshold)
             // Hold splash budgets ~2.5s so tip+neighbors stay ready; then normal Feed band.
-            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            try? await Task.sleep(nanoseconds: 2_150_000_000)
             guard !Task.isCancelled else { return }
             SplashPreloadGate.clear()
             HomeFeedStore.shared.warmVideosAfterAutoplayUnlock()
+            forceElectVisibleTipIfNeeded(minRatio: minVisibleToPlay)
         }
+    }
+
+    /// When unlocked with no winner, pick the most-visible video even below playThreshold.
+    func forceElectVisibleTipIfNeeded(minRatio: CGFloat) {
+        guard autoplayUnlocked, !sparksOverlayOpen else { return }
+        if let current = activeID,
+           let cur = candidates[current],
+           cur.ratio >= minVisibleToKeep {
+            forceElectedID = nil
+            return
+        }
+        if let held = forceElectedID, candidates[held] != nil {
+            // Keep holding — recompute must not nil a sub-threshold tip we just forced.
+            if activeID != held {
+                publish(winner: held, previous: activeID)
+            }
+            return
+        }
+        let centerY = Self.viewportMidY()
+        guard let best = bestCandidate(minRatio: minRatio, centerY: centerY) else {
+            #if DEBUG
+            print("[FeedVideoFocus] forceElect none candidates=\(candidates.count)")
+            #endif
+            return
+        }
+        forceElectedID = best.key
+        #if DEBUG
+        print("[FeedVideoFocus] forceElect=\(best.key) ratio=\(String(format: "%.2f", best.value.ratio))")
+        #endif
+        publish(winner: best.key, previous: activeID)
     }
 
     /// True when Feed may create/warm AVPlayers (silent prewarm and/or unlock).
@@ -342,6 +381,7 @@ final class FeedVideoFocus {
         if let current = activeID,
            let cur = candidates[current],
            cur.ratio >= minVisibleToKeep {
+            forceElectedID = nil
             if let best = bestCandidate(minRatio: minVisibleToPlay, centerY: centerY),
                best.key != current,
                shouldSteal(from: cur, to: best.value, centerY: centerY) {
@@ -360,6 +400,23 @@ final class FeedVideoFocus {
             }
             return
         }
+
+        // Hold a post-unlock force-elect tip until it reaches keepThreshold or leaves.
+        if let held = forceElectedID,
+           let cur = candidates[held],
+           cur.ratio >= Self.preloadThreshold {
+            if let best = bestCandidate(minRatio: minVisibleToPlay, centerY: centerY),
+               best.key != held {
+                forceElectedID = nil
+                publish(winner: best.key, previous: previous)
+                return
+            }
+            if activeID != held {
+                publish(winner: held, previous: previous)
+            }
+            return
+        }
+        forceElectedID = nil
 
         if let best = bestCandidate(minRatio: minVisibleToPlay, centerY: centerY) {
             publish(winner: best.key, previous: previous)
