@@ -2288,15 +2288,39 @@ struct ReelsScrollViewer: View {
         if !surface.items.isEmpty {
             applyExpandedFeed(ReelsRankingEngine.sessionFreshOrder(surface.items))
             feedCursor = surface.nextCursor ?? feedCursor
-            hasMorePages = surface.nextCursor != nil || true
+            hasMorePages = true
             sparksPrepareAV(posts: posts, around: activeIndex)
-            return
-        }
-        if let next = surface.nextCursor {
+            // Still thin after a filtered page — keep filling in this call.
+            let aheadNow = max(0, posts.count - activeIndex - 1)
+            if aheadNow >= SparksQueueBudget.minQueueAhead { return }
+        } else if let next = surface.nextCursor {
+            // Never return empty-handed — keep walking the cursor in this call.
             feedCursor = next
             hasMorePages = true
-            // Cursor still alive — do not recycle; next scroll continues the walk.
-            return
+            var keepWalking = 0
+            while keepWalking < 8 {
+                keepWalking += 1
+                let more = await SurfacePageClient.fetchSparksPages(
+                    want: min(bulk, 36),
+                    startingCursor: feedCursor,
+                    maxPages: 3,
+                    excluding: existingIDs,
+                    skipViewed: keepWalking <= 3
+                )
+                if more.reviewThin { break }
+                if let n = more.nextCursor { feedCursor = n }
+                if !more.items.isEmpty {
+                    applyExpandedFeed(ReelsRankingEngine.sessionFreshOrder(more.items))
+                    existingIDs = Set(posts.map(\.id))
+                    let aheadNow = max(0, posts.count - activeIndex - 1)
+                    if aheadNow >= SparksQueueBudget.minQueueAhead {
+                        sparksPrepareAV(posts: posts, around: activeIndex)
+                        hasMorePages = true
+                        return
+                    }
+                }
+                if more.nextCursor == nil { break }
+            }
         }
 
         // Memory catalog unviewed only.
@@ -2313,7 +2337,8 @@ struct ReelsScrollViewer: View {
             applyExpandedFeed(Array(remaining.prefix(bulk)))
             hasMorePages = true
             sparksPrepareAV(posts: posts, around: activeIndex)
-            return
+            let aheadNow = max(0, posts.count - activeIndex - 1)
+            if aheadNow >= SparksQueueBudget.minQueueAhead { return }
         }
 
         let discovered = await PostsService.shared.fetchDiscoverSparks(
@@ -2326,15 +2351,17 @@ struct ReelsScrollViewer: View {
             applyExpandedFeed(Array(discoveredFresh.prefix(bulk)))
             hasMorePages = true
             sparksPrepareAV(posts: posts, around: activeIndex)
-            return
+            let aheadNow = max(0, posts.count - activeIndex - 1)
+            if aheadNow >= SparksQueueBudget.minQueueAhead { return }
         }
 
-        // Soft-recycle only after the library cursor is truly exhausted.
+        // Soft-recycle — Sparks must never land on a dead last page.
         recyclePass += 1
         topUpAheadLocally(want: SparksQueueBudget.minQueueAhead, allowRecycle: true)
+        existingIDs = Set(posts.map(\.id))
         let tail = Array(posts.suffix(8))
         let recycled = ReelsRankingEngine.nextBatch(
-            from: catalog,
+            from: catalog.isEmpty ? posts : catalog,
             excluding: existingIDs,
             limit: bulk,
             viewerCountry: appState.currentProfile?.countryCode,
@@ -2348,12 +2375,14 @@ struct ReelsScrollViewer: View {
             #if DEBUG
             print("[Sparks] soft-recycle after cursor end n=\(recycled.count) pass=\(recyclePass)")
             #endif
-            return
         }
-        if ahead < SparksQueueBudget.minQueueAhead {
+        // Always rotate when ahead is thin — never leave the user on a terminal clip.
+        let aheadAfter = max(0, posts.count - activeIndex - 1)
+        if aheadAfter < SparksQueueBudget.minQueueAhead {
             rotateQueueForEndless()
         }
         hasMorePages = true
+        sparksPrepareAV(posts: posts, around: activeIndex)
     }
 
     /// Insert a sponsored video as its own Sparks page (random light density).
@@ -2462,21 +2491,31 @@ struct ReelsScrollViewer: View {
     private func rotateQueueForEndless() {
         // Full reorder → UICollectionView reloadData — never during fling.
         guard !ScrollBudget.isFlinging else { return }
-        guard posts.count >= 8 else { return }
+        guard posts.count >= 3 else { return }
         let liveID = posts.indices.contains(activeIndex) ? posts[activeIndex].id : posts[0].id
         let liveIndex = posts.firstIndex(where: { $0.id == liveID }) ?? activeIndex
         let ahead = max(0, posts.count - liveIndex - 1)
-        // When ahead is thin, recycle more aggressively so scroll never stalls a minute
-        // waiting on API (old keepBehind=32 needed dropCount>=8 and often did nothing).
-        let keepBehind = ahead < 8 ? 6 : 24
+        // Thin ahead → recycle aggressively so the bottom never becomes a dead end.
+        let keepBehind = ahead < 8 ? 2 : 12
         let dropCount = max(0, liveIndex - keepBehind)
-        guard dropCount >= 4 else { return }
-        // Far-behind only → append in original order (no discovery reshuffle of nearby clips).
-        let moved = Array(posts.prefix(dropCount))
-        let keep = Array(posts.dropFirst(dropCount))
-        replacePlayerQueue(keep + moved, preserveID: liveID)
+        if dropCount >= 1 {
+            let moved = Array(posts.prefix(dropCount))
+            let keep = Array(posts.dropFirst(dropCount))
+            replacePlayerQueue(keep + moved, preserveID: liveID)
+            #if DEBUG
+            print("[Sparks] rotateQueueForEndless moved=\(moved.count) aheadNow=\(max(0, posts.count - (posts.firstIndex(where: { $0.id == liveID }) ?? 0) - 1))")
+            #endif
+            return
+        }
+        // Near the start with nothing ahead — append shuffled behind clips after tip.
+        guard ahead < 4, liveIndex + 1 < posts.count || liveIndex > 0 else { return }
+        let behind = Array(posts.prefix(liveIndex))
+        let tipAndAhead = Array(posts.suffix(from: liveIndex))
+        let reshuffled = behind.shuffled()
+        guard !reshuffled.isEmpty else { return }
+        replacePlayerQueue(tipAndAhead + reshuffled, preserveID: liveID)
         #if DEBUG
-        print("[Sparks] rotateQueueForEndless moved=\(moved.count) aheadNow=\(max(0, posts.count - (posts.firstIndex(where: { $0.id == liveID }) ?? 0) - 1))")
+        print("[Sparks] rotateQueueForEndless reshuffleBehind=\(reshuffled.count)")
         #endif
     }
 
