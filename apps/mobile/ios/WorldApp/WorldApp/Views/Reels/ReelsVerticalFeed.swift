@@ -1482,7 +1482,7 @@ private struct SparksTopChrome: View {
                 Spacer(minLength: 0)
                     .allowsHitTesting(false)
 
-                // Mute outside the dock island — top trailing, beside ⋯.
+                // Mute outside the dock island — icon only (no black circle).
                 Button {
                     let next = !appState.feedVideosMuted
                     appState.feedVideosMuted = next
@@ -1491,11 +1491,11 @@ private struct SparksTopChrome: View {
                     }
                 } label: {
                     Image(systemName: appState.feedVideosMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.55), radius: 4, y: 1)
                         .frame(width: 36, height: 36)
-                        .background(Color.black.opacity(0.55), in: Circle())
-                        .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 0.5))
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(appState.feedVideosMuted ? "Unmute" : "Mute")
