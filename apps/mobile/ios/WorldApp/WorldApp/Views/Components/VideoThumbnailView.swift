@@ -96,13 +96,16 @@ struct VideoThumbnailView: View {
         }
     }
 
-    /// Prefer usable Frame 0, then **instant LongForm YouTube**, then other posters.
+    /// Prefer usable Frame 0, then Sparks/API thumbs, then LongForm YouTube.
     /// Dead/expired R2 must not block YouTube hqdefault or every Hubs tile stays black.
     private var resolvedPosterURL: URL? {
         let yt = MediaURLResolver.r2LongformYouTubePosterURL(for: post)
         let candidates: [URL?] = [
             liveFrame0URL,
             Frame0PosterCache.url(for: post.id),
+            // Sparks For you strip: API / CDN posters must win before black void.
+            MediaURLResolver.posterURL(for: post),
+            post.thumbURL.flatMap { MediaURLResolver.resolve($0) },
             // Paint LongForm immediately — Frame0 can upgrade when the batch lands.
             yt,
             MediaURLResolver.hubsListPosterURL(for: post),

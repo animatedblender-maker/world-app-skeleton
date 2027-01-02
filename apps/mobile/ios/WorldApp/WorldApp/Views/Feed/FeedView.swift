@@ -434,15 +434,16 @@ struct FeedView: View {
             }
             if !reels.isEmpty {
                 feedReels = reels
+                let strip = Array(reels.prefix(14))
                 ImageCache.shared.prefetchPostThumbnails(
-                    Array(reels.prefix(8)),
-                    maxPixelSize: 360,
-                    aggressive: false
+                    strip,
+                    maxPixelSize: 420,
+                    aggressive: true
                 )
-                // First-frame strip thumbs — tiny Frame0 band (CDN miss → signed webp).
+                // First-frame strip thumbs — Frame0 for the whole visible rail.
                 Task {
                     await Frame0PosterResolver.shared.prefetch(
-                        postIDs: Array(reels.prefix(8).map(\.id)),
+                        postIDs: strip.map(\.id),
                         allowDuringFeedFilm: true
                     )
                 }
@@ -562,16 +563,16 @@ struct FeedView: View {
         if !merged.isEmpty {
             feedReels = merged
             Self.writeStripShownIDs(merged.map(\.id))
-            // First-frame thumbs: CDN posters + Frame0 for the visible lead.
+            // First-frame thumbs: CDN posters + Frame0 for the whole rail.
+            let strip = Array(merged.prefix(14))
             ImageCache.shared.prefetchPostThumbnails(
-                Array(merged.prefix(8)),
-                maxPixelSize: 360,
-                aggressive: false
+                strip,
+                maxPixelSize: 420,
+                aggressive: true
             )
-            let frame0IDs = merged.prefix(8).map(\.id)
             Task {
                 await Frame0PosterResolver.shared.prefetch(
-                    postIDs: Array(frame0IDs),
+                    postIDs: strip.map(\.id),
                     allowDuringFeedFilm: true
                 )
             }

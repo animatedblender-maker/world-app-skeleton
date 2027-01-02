@@ -368,14 +368,16 @@ private struct SparksTileChrome: View {
             // Black until Frame 0 first-frame webp lands — cream placeholder read as white tiles.
             Color.black
             if showsPoster {
+                // Always paint a still — API poster / Frame0 / signed first-frame.
+                // Black tiles on Sparks For you looked broken.
                 VideoThumbnailView(
                     post: post,
                     maxPixelSize: maxPixelSize,
                     contentMode: .fill,
                     showsPlayIcon: false,
                     playIconSize: playIconSize,
-                    // Frame0 API only — never AV-extract 12 strip tiles (R2 storm / blank forever).
-                    extractFrameIfNeeded: false,
+                    // Prefer remote Frame0; client extract only if nothing else paints.
+                    extractFrameIfNeeded: true,
                     placeholder: AnyView(Color.black)
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
