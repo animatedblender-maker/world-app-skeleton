@@ -32,6 +32,14 @@ enum Frame0PosterCache: Sendable {
         }
     }
 
+    /// Drop a cached URL that 404'd / failed decode (Sparks For you strip was painting black).
+    nonisolated static func forgetBroken(_ postID: String) {
+        let key = postID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        state.withLock { $0.removeValue(forKey: key) }
+        rememberMiss(key)
+    }
+
     nonisolated static func store(_ postID: String, _ url: URL) {
         let key = postID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return }

@@ -27,7 +27,13 @@ struct VideoThumbnailView: View {
                 Theme.videoVoid
             }
 
-            if let posterURL = resolvedPosterURL {
+            if let frameImage {
+                Image(uiImage: frameImage)
+                    .resizable()
+                    .aspectRatio(contentMode: contentMode)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+            } else if let posterURL = resolvedPosterURL {
                 CachedAsyncImage(
                     url: posterURL,
                     maxPixelSize: maxPixelSize,
@@ -35,21 +41,25 @@ struct VideoThumbnailView: View {
                     placeholder: post.hasVideo ? AnyView(Theme.videoVoid) : placeholder,
                     onLoadFailed: { failed in
                         failedPosterKeys.insert(failed.absoluteString)
+                        // API often returns frame0_512.webp that 404 on Bunny — forget + extract.
+                        if MediaURLResolver.looksLikeFrame0Poster(failed) {
+                            Frame0PosterCache.forgetBroken(post.id)
+                            liveFrame0URL = nil
+                        }
+                        Task { @MainActor in
+                            await extractStripStillIfNeeded(force: true)
+                        }
                     }
                 )
             } else if let videoURL = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post) {
-                // R2 Sparks/Hubs often lack a usable thumb until Frame0 is signed.
+                // No remote still — extract a real mid-clip frame (t=0 is often black).
                 FrameZeroFallbackPoster(
                     postID: post.id,
                     videoURL: videoURL,
                     fillsFrame: contentMode == .fill,
                     allowClientExtract: extractFrameIfNeeded,
-                    seedPosterURL: liveFrame0URL ?? Frame0PosterCache.url(for: post.id)
+                    seedPosterURL: nil
                 )
-            } else if let frameImage {
-                Image(uiImage: frameImage)
-                    .resizable()
-                    .aspectRatio(contentMode: contentMode)
             } else if post.hasVideo {
                 Theme.canvasDeep
                     .overlay {
@@ -71,7 +81,7 @@ struct VideoThumbnailView: View {
         }
         .task(id: thumbnailTaskID) {
             await ensureFrame0Poster()
-            await loadFrameIfNeeded()
+            await extractStripStillIfNeeded(force: false)
         }
         // Frame0PosterCache is not Observable — batch prefetch must poke visible cells.
         .onReceive(
@@ -167,18 +177,23 @@ struct VideoThumbnailView: View {
         }
     }
 
-    private var needsFrameExtraction: Bool {
-        // Only when no remote poster AND Frame0 path is not already handling the cell.
-        // Strip tiles use FrameZeroFallbackPoster instead of per-tile AV extract.
-        extractFrameIfNeeded
-            && resolvedPosterURL == nil
-            && (post.playableVideoURL ?? MediaURLResolver.videoURL(for: post)) == nil
-    }
-
+    /// Extract a visible still from the MP4 when remote Frame0 404s (Sparks For you strip).
     @MainActor
-    private func loadFrameIfNeeded() async {
-        guard needsFrameExtraction, frameImage == nil, let videoURL = post.playableVideoURL else { return }
-        frameImage = await VideoFrameCache.shared.image(for: post.id, videoURL: videoURL)
+    private func extractStripStillIfNeeded(force: Bool) async {
+        guard extractFrameIfNeeded else { return }
+        if frameImage != nil { return }
+        if !force, resolvedPosterURL != nil { return }
+        guard let videoURL = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post) else {
+            return
+        }
+        // Mid-clip sample — literal t=0 is often a black keyframe ("black posters").
+        if let image = await VideoFrameCache.shared.image(
+            for: post.id,
+            videoURL: videoURL,
+            atFirstFrame: false
+        ) {
+            frameImage = image
+        }
     }
 }
 
@@ -200,25 +215,34 @@ struct FrameZeroFallbackPoster: View {
         ZStack {
             // Video underlay must stay black — canvasDeep cream read as "white Hubs that never load".
             Theme.videoVoid
-            if let url = remotePosterURL ?? seedPosterURL ?? Frame0PosterCache.url(for: postID) {
-                CachedAsyncImage(
-                    url: url,
-                    maxPixelSize: 720,
-                    contentMode: fillsFrame ? .fill : .fit,
-                    placeholder: AnyView(Theme.videoVoid)
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-            } else if let frameImage {
+            if let frameImage {
                 Image(uiImage: frameImage)
                     .resizable()
                     .aspectRatio(contentMode: fillsFrame ? .fill : .fit)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
+            } else if let url = remotePosterURL ?? seedPosterURL ?? Frame0PosterCache.url(for: postID),
+                      !Frame0PosterCache.isKnownMiss(postID) {
+                CachedAsyncImage(
+                    url: url,
+                    maxPixelSize: 720,
+                    contentMode: fillsFrame ? .fill : .fit,
+                    placeholder: AnyView(Theme.videoVoid),
+                    onLoadFailed: { _ in
+                        Frame0PosterCache.forgetBroken(postID)
+                        remotePosterURL = nil
+                        Task { @MainActor in
+                            await extractVisibleStill()
+                        }
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
             }
         }
         .onAppear {
             if remotePosterURL == nil,
+               !Frame0PosterCache.isKnownMiss(postID),
                let cached = seedPosterURL ?? Frame0PosterCache.url(for: postID),
                MediaURLResolver.isUsablePosterURL(cached) {
                 remotePosterURL = cached
@@ -243,35 +267,44 @@ struct FrameZeroFallbackPoster: View {
             applyFrame0Notify(postIDs: ids)
         }
         .task(id: "\(postID)|\(videoURL.absoluteString)|\(allowClientExtract)") {
-            if let seed = seedPosterURL ?? Frame0PosterCache.url(for: postID),
+            if !Frame0PosterCache.isKnownMiss(postID),
+               let seed = seedPosterURL ?? Frame0PosterCache.url(for: postID),
                MediaURLResolver.isUsablePosterURL(seed) {
                 remotePosterURL = seed
-                return
-            }
-            // Pack-path Frame 0 only (cheap). Do not AV-extract on every cell.
-            if let signed = await Frame0PosterResolver.shared.posterURL(postID: postID),
-               MediaURLResolver.isUsablePosterURL(signed) {
+                // Keep going — if this URL 404s, onLoadFailed extracts a real still.
+            } else if let signed = await Frame0PosterResolver.shared.posterURL(postID: postID),
+                      MediaURLResolver.isUsablePosterURL(signed),
+                      !Frame0PosterCache.isKnownMiss(postID) {
                 remotePosterURL = signed
-                return
-            }
-            if let cached = Frame0PosterCache.url(for: postID),
-               MediaURLResolver.isUsablePosterURL(cached) {
-                remotePosterURL = cached
-                return
             }
             guard allowClientExtract else { return }
-            // Wait out fling so Hubs scroll never fights AV decode.
-            for _ in 0..<8 {
-                if !ScrollBudget.isFlinging { break }
-                try? await Task.sleep(nanoseconds: 120_000_000)
+            // If remote is missing/missed, extract now (don't wait forever on black).
+            if remotePosterURL == nil || Frame0PosterCache.isKnownMiss(postID) {
+                await extractVisibleStill()
             }
-            guard !ScrollBudget.isFlinging else { return }
-            frameImage = await VideoFrameCache.shared.image(for: postID, videoURL: videoURL)
         }
     }
 
     @MainActor
+    private func extractVisibleStill() async {
+        if frameImage != nil { return }
+        for _ in 0..<8 {
+            if !ScrollBudget.isFlinging { break }
+            try? await Task.sleep(nanoseconds: 120_000_000)
+        }
+        guard !ScrollBudget.isFlinging else { return }
+        // Mid-clip — avoids black t=0 posters on Sparks For you.
+        frameImage = await VideoFrameCache.shared.image(
+            for: postID,
+            videoURL: videoURL,
+            atFirstFrame: false
+        )
+    }
+
+    @MainActor
     private func applyFrame0Notify(postIDs: [String]?) {
+        if frameImage != nil { return }
+        if Frame0PosterCache.isKnownMiss(postID) { return }
         if let remotePosterURL, MediaURLResolver.isUsablePosterURL(remotePosterURL) { return }
         if let postIDs, !postIDs.isEmpty, !postIDs.contains(postID) { return }
         if let cached = Frame0PosterCache.url(for: postID),
