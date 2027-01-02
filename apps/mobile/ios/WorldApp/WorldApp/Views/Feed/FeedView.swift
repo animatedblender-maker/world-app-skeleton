@@ -204,9 +204,18 @@ struct FeedView: View {
                                 appState.openPost(post)
                             },
                             onOpenReel: {
+                                // Prefer strip + in-frame Feed neighbors so Sparks never opens alone.
+                                var seeds = feedReels
+                                if seeds.count < 8 {
+                                    for p in store.displayedPosts {
+                                        if seeds.contains(where: { $0.id == p.id }) { continue }
+                                        seeds.append(p)
+                                        if seeds.count >= 24 { break }
+                                    }
+                                }
                                 appState.openGlobalSparksViewer(
                                     startingPost: post,
-                                    seedPosts: feedReels
+                                    seedPosts: seeds
                                 )
                             },
                             onPostDeleted: { id in store.removePost(id: id) },

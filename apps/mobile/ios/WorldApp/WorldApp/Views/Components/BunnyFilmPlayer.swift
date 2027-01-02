@@ -23,6 +23,8 @@ struct BunnyFilmPlayer: View {
     @State private var claimedID: String?
     @State private var timeObserver: Any?
     @State private var sizeObserver: NSKeyValueObservation?
+    /// Keep poster visible until AV has a decoded frame — never flash black over the poster.
+    @State private var surfaceReady = false
 
     private var shouldPlay: Bool { isActive && !isPausedByUser }
 
@@ -30,7 +32,7 @@ struct BunnyFilmPlayer: View {
         ZStack {
             Color.black
             // First-frame stand-in — never bind the same AVPlayer to two layers (that
-            // blacked Sparks full-screen after Feed peek). Poster sits until tip claims.
+            // blacked Sparks full-screen after Feed peek). Poster sits until tip paints.
             if let posterURL {
                 CachedAsyncImage(
                     url: posterURL,
@@ -48,13 +50,18 @@ struct BunnyFilmPlayer: View {
                 isActive: shouldPlay,
                 isMuted: isMuted,
                 loops: loops,
-                onReadyForDisplay: { onFramesReady?() }
+                onReadyForDisplay: {
+                    surfaceReady = true
+                    onFramesReady?()
+                }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .opacity(player == nil ? 0 : 1)
+            // Player attached ≠ painted. Opacity only after isReadyForDisplay.
+            .opacity(surfaceReady && player != nil ? 1 : 0)
         }
         .background(Color.black)
         .task(id: postID) {
+            surfaceReady = false
             await bootstrap()
         }
         .onChange(of: seekToSeconds) { _, target in
@@ -71,12 +78,14 @@ struct BunnyFilmPlayer: View {
                 clearObservers()
                 player = nil
                 claimedID = nil
+                surfaceReady = false
             } else if let player, claimedID != nil {
                 let id = claimedID ?? postID
                 SparkWarmPool.shared.park(postID: id, player: player)
                 clearObservers()
                 self.player = nil
                 claimedID = nil
+                surfaceReady = false
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .matteryaExportPlaybackForHandoff)) { note in

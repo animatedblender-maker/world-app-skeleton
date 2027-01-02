@@ -2307,7 +2307,8 @@ final class AppState {
         }
     }
 
-    /// Tap-frame seeds only — preferred strip/rail, no discovery ranking.
+    /// Tap-frame seeds — strip/rail first, then local catalog. Never open with a
+    /// single clip (UICollectionView cannot swipe with 1 item).
     private static func instantOpenSeeds(
         starting start: CountryPost,
         preferred: [CountryPost],
@@ -2316,13 +2317,35 @@ final class AppState {
         let head = ReelsRankingEngine.resolvePlayerStart(start)
         var out: [CountryPost] = [head]
         var seen: Set<String> = [head.id]
-        for post in preferred {
-            let resolved = ReelsRankingEngine.resolvePlayerStart(post)
-            guard seen.insert(resolved.id).inserted else { continue }
-            guard ReelsRankingEngine.isSparkEligible(resolved) else { continue }
-            if resolved.id != head.id, SparkDiscoveryEngine.isViewed(resolved) { continue }
-            out.append(resolved)
-            if out.count >= limit { break }
+
+        func absorb(_ posts: [CountryPost], allowViewed: Bool) {
+            for post in posts {
+                let resolved = ReelsRankingEngine.resolvePlayerStart(post)
+                guard seen.insert(resolved.id).inserted else { continue }
+                guard ReelsRankingEngine.isSparkEligible(resolved) else { continue }
+                if !allowViewed, resolved.id != head.id, SparkDiscoveryEngine.isViewed(resolved) {
+                    continue
+                }
+                // Bunny-only: skip known CDN misses so Sparks does not open onto black.
+                if BunnyHotPathGate.shared.shouldHideFromFeed(resolved) { continue }
+                out.append(resolved)
+                if out.count >= limit { return }
+            }
+        }
+
+        absorb(preferred, allowViewed: false)
+        if out.count < min(limit, 8) {
+            absorb(instantSparksSeedQueue(starting: start, limit: limit), allowViewed: false)
+        }
+        // Still thin (everything viewed) — allow viewed sparks so swipe works.
+        if out.count < min(limit, 8) {
+            absorb(preferred, allowViewed: true)
+            absorb(instantSparksSeedQueue(starting: start, limit: limit), allowViewed: true)
+        }
+        // Last resort: Home Feed video cards that are spark-eligible.
+        if out.count < min(limit, 6) {
+            let feed = HomeFeedStore.shared.displayedPosts
+            absorb(feed, allowViewed: true)
         }
         return out
     }

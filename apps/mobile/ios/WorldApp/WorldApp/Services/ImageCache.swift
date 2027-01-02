@@ -1118,6 +1118,12 @@ enum ScrollBudget: Sendable {
         }
     }
 
+    /// Feed→Sparks open: clear fling so expand/top-up can mutate the pager immediately.
+    /// Without this, a mid-scroll Feed tap left `isFlinging` true and Sparks stayed on 1 reel.
+    nonisolated static func forceSettleForSparksOpen() {
+        noteSettled()
+    }
+
     nonisolated static var isFlinging: Bool {
         lock.lock()
         let now = Date()

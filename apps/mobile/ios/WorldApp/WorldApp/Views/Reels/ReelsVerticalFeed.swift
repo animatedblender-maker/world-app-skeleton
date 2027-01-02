@@ -664,13 +664,13 @@ struct ReelsPagerCard: View {
                 SparkAdStandaloneCard(post: post, isActive: isActive)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-            // No poster / Frame0 underlay — warm AV paints film immediately (no blank screen).
+            // Poster underlay until first decoded frame — NEVER a black void while warming.
             if let url = sparkPlayURL {
                 Group {
                     if ArchiveVideoPlayback.isArchiveURL(url) || post.isHubSeedVideo {
                         ArchiveVideoPlayerView(
                             url: url,
-                            posterURL: nil,
+                            posterURL: sparkPosterURL,
                             isActive: isActive,
                             muted: false,
                             startTime: resumeStartTime,
@@ -697,7 +697,7 @@ struct ReelsPagerCard: View {
                         BunnyFilmPlayer(
                             url: url,
                             postID: post.id,
-                            posterURL: MediaURLResolver.posterURL(for: post),
+                            posterURL: sparkPosterURL,
                             isActive: isActive,
                             isMuted: false,
                             loops: true,
@@ -1568,18 +1568,72 @@ struct ReelsScrollViewer: View {
     init(context: ReelsViewerContext) {
         self.context = context
         let startID = context.startingPost.id
-        // Unviewed only after the opened clip — never seed watched Sparks into the pager.
+        // Prefer unviewed after the opened clip — but NEVER collapse to a single
+        // item (UICollectionView cannot swipe with posts.count == 1).
         var seed = context.seedPosts.filter {
             $0.id == startID || !SparkDiscoveryEngine.isViewed($0)
         }
+        if seed.count < 4 {
+            for post in context.seedPosts {
+                if seed.contains(where: { $0.id == post.id }) { continue }
+                seed.append(post)
+                if seed.count >= 8 { break }
+            }
+        }
         if !seed.contains(where: { $0.id == startID }) {
             seed.insert(context.startingPost, at: 0)
+        }
+        // Last sync pad from in-memory catalogs so Feed→Sparks never opens with 1 clip.
+        if seed.count < 4 {
+            seed = Self.padSparksOpenSeed(seed, startID: startID, want: 8)
         }
         if seed.isEmpty {
             seed = [context.startingPost]
         }
         _posts = State(initialValue: seed)
         _activeIndex = State(initialValue: max(0, seed.firstIndex(where: { $0.id == startID }) ?? 0))
+    }
+
+    /// Sync memory pad — catalog / home / displayed Feed. Viewed OK so swipe works.
+    private static func padSparksOpenSeed(
+        _ seed: [CountryPost],
+        startID: String,
+        want: Int
+    ) -> [CountryPost] {
+        var out = seed
+        var seen = Set(out.map(\.id))
+        func absorb(_ posts: [CountryPost]) {
+            for post in posts {
+                let resolved = ReelsRankingEngine.resolvePlayerStart(post)
+                guard seen.insert(resolved.id).inserted else { continue }
+                guard ReelsRankingEngine.isSparkEligible(resolved) else { continue }
+                if BunnyHotPathGate.shared.shouldHideFromFeed(resolved) { continue }
+                out.append(resolved)
+                if out.count >= want { return }
+            }
+        }
+        absorb(PostsService.shared.sparksCatalogSnapshot())
+        if out.count < want, let home = ContentCache.shared.posts(for: .homeFeed) {
+            absorb(home)
+        }
+        if out.count < want {
+            absorb(HomeFeedStore.shared.displayedPosts)
+        }
+        // Still thin — allow known Bunny misses only as last resort (poster > empty pager).
+        if out.count < min(want, 4) {
+            for post in PostsService.shared.sparksCatalogSnapshot() {
+                let resolved = ReelsRankingEngine.resolvePlayerStart(post)
+                guard seen.insert(resolved.id).inserted else { continue }
+                guard ReelsRankingEngine.isSparkEligible(resolved) else { continue }
+                out.append(resolved)
+                if out.count >= want { break }
+            }
+        }
+        if !out.contains(where: { $0.id == startID }),
+           let head = seed.first(where: { $0.id == startID }) {
+            out.insert(head, at: 0)
+        }
+        return out
     }
 
     private func dismissSparks() {
@@ -1705,6 +1759,9 @@ struct ReelsScrollViewer: View {
             // (scroll frozen for seconds). Defer bulk until after first settle.
             Task(priority: .userInitiated) { @MainActor in
                 await Task.yield()
+                // Feed open can leave ScrollBudget flinging — that blocked expand and
+                // left Sparks stuck on one reel with swipe dead.
+                ScrollBudget.forceSettleForSparksOpen()
                 sparksPrepareAV(
                     posts: posts,
                     around: activeIndex,
@@ -1720,8 +1777,16 @@ struct ReelsScrollViewer: View {
                     around: activeIndex,
                     policy: .landing
                 )
-                // Let the first swipe(s) run at 0ms cost; then top up after settle.
-                try? await Task.sleep(nanoseconds: 450_000_000)
+                // Thin open queue: expand NOW so swipe works (do not wait 450ms).
+                if posts.count < 8 {
+                    // Recycle OK on thin open — empty unviewed catalog must not leave 1 reel.
+                    topUpAheadLocally(want: max(12, SparksQueueBudget.minQueueAhead), allowRecycle: true)
+                    await ensureBulkQueueAhead(target: max(12, SparksQueueBudget.minQueueAhead))
+                    await expandFeed()
+                    await loadMoreReels()
+                    sparksPrepareAV(posts: posts, around: activeIndex, policy: .settled)
+                }
+                try? await Task.sleep(nanoseconds: 350_000_000)
                 await waitForSparksScrollSettle()
                 await ensureBulkQueueAhead(target: max(12, SparksQueueBudget.minQueueAhead))
                 await expandFeed()
