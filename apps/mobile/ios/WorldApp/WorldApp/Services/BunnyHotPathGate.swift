@@ -3,6 +3,8 @@ import Foundation
 extension Notification.Name {
     /// Bunny-only: media key hard-missed (404). userInfo: `postID` (String?), `key` (String).
     static let bunnyHotPathUnavailable = Notification.Name("matterya.bunnyHotPath.unavailable")
+    /// Bunny-only: LongForm probe confirmed object on CDN. userInfo: `postID`, `key`.
+    static let bunnyHotPathAvailable = Notification.Name("matterya.bunnyHotPath.available")
 }
 
 /// Was: Range-prefetch moov before AVPlayer. Disabled — on cellular those LocalDataTasks
@@ -53,7 +55,9 @@ final class BunnyHotPathGate: @unchecked Sendable {
         return missingPostIDs.contains(postID)
     }
 
-    /// Hide from Home Feed when bunny-only and this video is a known CDN miss.
+    /// Hide from Home Feed when bunny-only and this video is not playable on Bunny.
+    /// Photos/text stay. R2-only hosts, known 404s, and unconfirmed LongForm are removed
+    /// so Feed never waits half a minute on black / R2 fallback.
     func shouldHideFromFeed(_ post: CountryPost) -> Bool {
         guard MediaURLResolver.bunnyOnlyNoR2Backup else { return false }
         if isMissing(postID: post.id) { return true }
@@ -62,8 +66,16 @@ final class BunnyHotPathGate: @unchecked Sendable {
             return false
         }
         let play = MediaURLResolver.bunnyCDNURL(rewriting: raw) ?? raw
-        guard MediaURLResolver.looksLikeBunnyCDNURL(play) else { return false }
-        return isMissing(url: play)
+        // Not rewriteable onto Bunny CDN → drop (no R2 play path).
+        if !MediaURLResolver.looksLikeBunnyCDNURL(play) { return true }
+        if isMissing(url: play) { return true }
+        // LongForm: only show after a positive Bunny probe (already on Bunny).
+        if MediaURLResolver.isLongFormPlaybackURL(play) {
+            if isKnownOK(url: play) { return false }
+            probeURL(play, postID: post.id)
+            return true
+        }
+        return false
     }
 
     func markMissing(url: URL, postID: String?) {
@@ -112,16 +124,15 @@ final class BunnyHotPathGate: @unchecked Sendable {
         return okKeys.contains(key)
     }
 
-    /// LongForm: never block AV warm on probe. Probe runs async to mark hard 404s only.
-    /// Deferring warm until probe finished left Hubs white on Feed while Sparks ate the budget.
+    /// LongForm: do not warm until Bunny OK (or hard miss). Sparks/ShortForm warm immediately.
     func shouldDeferWarm(url: URL) -> Bool {
         guard MediaURLResolver.bunnyOnlyNoR2Backup else { return false }
         guard MediaURLResolver.isLongFormPlaybackURL(url) else { return false }
-        // Hard miss only — unprobed LongForm warms immediately (lighter + plays).
-        return isMissing(url: url)
+        if isMissing(url: url) { return true }
+        return !isKnownOK(url: url)
     }
 
-    /// Drop known-missing video posts (bunny-only). Non-video / unprobed stay.
+    /// Drop non-Bunny / miss / unconfirmed LongForm video posts. Photos stay.
     func filterFeedPosts(_ posts: [CountryPost]) -> [CountryPost] {
         guard MediaURLResolver.bunnyOnlyNoR2Backup else { return posts }
         return posts.filter { !shouldHideFromFeed($0) }
@@ -196,10 +207,19 @@ final class BunnyHotPathGate: @unchecked Sendable {
             } else if (200..<400).contains(code) || code == 416 || code == 403 || code == 401 {
                 // Object exists (or CDN policy on Range) — let AV warm; do not defer forever.
                 markOK(url: url)
+                if let postID, !postID.isEmpty {
+                    DispatchQueue.main.async {
+                        NotificationCenter.default.post(
+                            name: .bunnyHotPathAvailable,
+                            object: nil,
+                            userInfo: ["postID": postID, "key": key]
+                        )
+                    }
+                }
             }
-            // Other codes: probedKeys (defer block) still clears shouldDeferWarm.
+            // Other codes: probedKeys set in defer — LongForm stays hidden until OK.
         } catch {
-            // Transient network — probedKeys allows AV to try; do not mark missing.
+            // Transient network — do not mark missing; LongForm stays hidden until OK.
         }
     }
 }

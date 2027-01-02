@@ -350,11 +350,12 @@ final class FeedMediaPlane {
         }
 
         // No BunnyEdgePrefetch — Range LocalDataTasks raced AV and timed out (-1001).
-        // LongForm-only probe (1 at a time); ShortForm/country go straight to AV.
-        let probeLo = max(0, warmIdx)
-        let probeHi = min(videos.count, warmIdx + max(6, tipDeep + 2))
+        // Probe pending LongForm from the wider feed (not warm queue — those are Bunny-OK).
+        // Confirmed hits admit via bunnyHotPathAvailable; misses never enter the pool.
+        let probeLo = max(0, tipIndex)
+        let probeHi = min(feed.count, tipIndex + 12)
         if probeLo < probeHi {
-            BunnyHotPathGate.shared.probeFeedVideos(Array(videos[probeLo..<probeHi]), limit: 1)
+            BunnyHotPathGate.shared.probeFeedVideos(Array(feed[probeLo..<probeHi]), limit: 3)
         }
     }
 

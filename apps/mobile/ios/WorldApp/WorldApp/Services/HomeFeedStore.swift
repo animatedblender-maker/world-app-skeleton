@@ -144,7 +144,21 @@ final class HomeFeedStore {
                 self?.dropBunnyHotPathMiss(postID: postID)
             }
         }
+        // LongForm confirmed on Bunny → admit into pool (was held out until probe OK).
+        NotificationCenter.default.addObserver(
+            forName: .bunnyHotPathAvailable,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let postID = note.userInfo?["postID"] as? String
+            Task { @MainActor in
+                self?.admitBunnyHotPathHit(postID: postID)
+            }
+        }
     }
+
+    /// LongForm held out of the pool until Bunny probe returns 2xx (no black wait).
+    private var pendingBunnyAdmit: [String: CountryPost] = [:]
 
     /// Remove a known Bunny CDN miss from the Home pool (session-only; not DeletedPosts).
     /// Always refill — LongForm 404 storms used to shrink the pool until Feed felt finite.
@@ -153,8 +167,9 @@ final class HomeFeedStore {
         let before = posts.count
         if let postID, !postID.isEmpty {
             posts.removeAll { $0.id == postID || $0.sharedPostID == postID }
+            pendingBunnyAdmit.removeValue(forKey: postID)
         }
-        posts = BunnyHotPathGate.shared.filterFeedPosts(posts)
+        posts = applyBunnyOnlyFilter(posts)
         if posts.count != before {
             #if DEBUG
             print("[HomeFeed] bunnyMissDrop pool=\(posts.count) was=\(before)")
@@ -168,6 +183,44 @@ final class HomeFeedStore {
             // Immediate Sparks/network top-up so endless Feed never dies mid-scroll.
             requestLoadMore(forceNetwork: true)
         }
+    }
+
+    /// After LongForm Range probe succeeds, put the held card back into the live pool.
+    func admitBunnyHotPathHit(postID: String?) {
+        guard MediaURLResolver.bunnyOnlyNoR2Backup else { return }
+        guard let postID, !postID.isEmpty,
+              let post = pendingBunnyAdmit.removeValue(forKey: postID)
+        else { return }
+        guard !BunnyHotPathGate.shared.shouldHideFromFeed(post) else { return }
+        guard !posts.contains(where: { $0.id == postID }) else { return }
+        posts.append(post)
+        #if DEBUG
+        print("[HomeFeed] bunnyAdmit=\(postID.prefix(8)) pool=\(posts.count)")
+        #endif
+        hasMore = true
+    }
+
+    /// Bunny-only pool: stash unconfirmed LongForm for later admit; drop R2-only / misses.
+    private func applyBunnyOnlyFilter(_ input: [CountryPost]) -> [CountryPost] {
+        guard MediaURLResolver.bunnyOnlyNoR2Backup else { return input }
+        var kept: [CountryPost] = []
+        kept.reserveCapacity(input.count)
+        for post in input {
+            if BunnyHotPathGate.shared.shouldHideFromFeed(post) {
+                if let raw = MediaURLResolver.videoURL(for: post, applyHotPathGate: false) {
+                    let play = MediaURLResolver.bunnyCDNURL(rewriting: raw) ?? raw
+                    if MediaURLResolver.looksLikeBunnyCDNURL(play),
+                       MediaURLResolver.isLongFormPlaybackURL(play),
+                       !BunnyHotPathGate.shared.isMissing(postID: post.id),
+                       !BunnyHotPathGate.shared.isMissing(url: play) {
+                        pendingBunnyAdmit[post.id] = post
+                    }
+                }
+                continue
+            }
+            kept.append(post)
+        }
+        return kept
     }
 
     private func refreshSessionRankingContext() async {
@@ -1060,7 +1113,7 @@ final class HomeFeedStore {
                 )
             }
 
-            let merged = Self.uniqueFeedPosts(head + wovenTail)
+            let merged = applyBunnyOnlyFilter(Self.uniqueFeedPosts(head + wovenTail))
             guard merged.map(\.id) != posts.map(\.id) else { return }
             // Never shrink the on-screen pool under the finger.
             guard merged.count >= min(posts.count, 8) || !userEngagedThisSession else { return }
@@ -1077,10 +1130,10 @@ final class HomeFeedStore {
 
         // Truly empty: first paint from this merge — weave, don't score-stack written.
         let ranked = await rankForSessionAsync(clean)
-        let woven = Self.weaveWrittenAmongMedia(ranked.filter {
+        let woven = applyBunnyOnlyFilter(Self.weaveWrittenAmongMedia(ranked.filter {
             (PlayPlatformBridge.isWrittenHomePost($0) && !Self.isHomeImageCard($0))
                 || !SparkDiscoveryEngine.isViewed($0)
-        })
+        }))
         guard !woven.isEmpty else { return }
 
         var t = Transaction()
@@ -2106,7 +2159,9 @@ final class HomeFeedStore {
         var poolIDs = Set(posts.map(\.id))
         let dedupedAppend = orderedAppend.filter { poolIDs.insert($0.id).inserted }
         // Junction weave: break media/author streaks where the old pool meets the append.
-        let junction = Self.weaveLoadMoreJunction(existing: posts, append: dedupedAppend)
+        let junction = applyBunnyOnlyFilter(
+            Self.weaveLoadMoreJunction(existing: posts, append: dedupedAppend)
+        )
         posts = junction
         // New rows are visible immediately — no second appear cycle / window drip.
         var t = Transaction()
@@ -2153,28 +2208,30 @@ final class HomeFeedStore {
         // Always interleave media kinds — never leave a scored image pile at the head.
         let ordered = Self.weaveWrittenAmongMedia(unique)
         let pinned = withOfficialWelcomePinned(ordered)
+        // Bunny-only: no R2-only / unconfirmed LongForm cards (black wait).
+        let bunnyOnly = applyBunnyOnlyFilter(pinned)
         var t = Transaction()
         t.disablesAnimations = true
         withTransaction(t) {
-            posts = pinned
+            posts = bunnyOnly
             if replace {
                 // Never leave the window at 1–2 cards — that stuck Home on a spinner.
-                let floor = min(firstWindow, max(pinned.count, 0))
+                let floor = min(firstWindow, max(bunnyOnly.count, 0))
                 if !userEngagedThisSession {
-                    windowLimit = max(floor, min(firstWindow, pinned.count))
+                    windowLimit = max(floor, min(firstWindow, bunnyOnly.count))
                 } else {
-                    windowLimit = max(windowLimit, floor, min(firstWindow, pinned.count))
+                    windowLimit = max(windowLimit, floor, min(firstWindow, bunnyOnly.count))
                 }
                 // If the ranked pool is still thin, open the whole pool immediately.
-                if pinned.count < firstWindow {
-                    windowLimit = pinned.count
+                if bunnyOnly.count < firstWindow {
+                    windowLimit = bunnyOnly.count
                 }
             }
         }
         // Preserve existing nextCursor from Surface/GraphQL — don't clobber with ISO.
         hasMore = true
         // Thin paint → refill NOW. Never sit on one card waiting for scroll.
-        if pinned.count < firstWindow {
+        if bunnyOnly.count < firstWindow {
             let gen = generation
             Task(priority: .userInitiated) { [weak self] in
                 guard let self else { return }
@@ -2284,9 +2341,12 @@ final class HomeFeedStore {
     static func feedWarmVideoQueue(from posts: [CountryPost]) -> [CountryPost] {
         posts.filter { post in
             guard isFeedWarmVideo(post) else { return false }
+            // Bunny-only warm — never queue R2 / unconfirmed LongForm.
+            if BunnyHotPathGate.shared.shouldHideFromFeed(post) { return false }
             let raw = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post)
             let url = raw.flatMap { MediaURLResolver.bunnyCDNURL(rewriting: $0) ?? $0 }
-            if let url, BunnyHotPathGate.shared.isMissing(url: url) { return false }
+            guard let url, MediaURLResolver.looksLikeBunnyCDNURL(url) else { return false }
+            if BunnyHotPathGate.shared.isMissing(url: url) { return false }
             if BunnyHotPathGate.shared.isMissing(postID: post.id) { return false }
             return true
         }
