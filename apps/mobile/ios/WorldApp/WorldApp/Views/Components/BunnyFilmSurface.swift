@@ -119,12 +119,11 @@ final class BunnyFilmUIView: UIView {
         MediaPlaybackCoordinator.shared.register(player)
         if loops { player.actionAtItemEnd = .none }
 
-        // Bind once. Keep live handoff pixels — clearing a playing tip flashed Sparks black.
-        let keepLivePixels = player.rate >= 0.05 || playerLayer.isReadyForDisplay
+        // Bind once. Clear prior clip pixels only when the player identity changes.
         if playerLayer.player !== player {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            if clearPriorContents, !keepLivePixels {
+            if clearPriorContents {
                 playerLayer.contents = nil
             }
             playerLayer.player = player
@@ -132,9 +131,8 @@ final class BunnyFilmUIView: UIView {
             CATransaction.commit()
         }
 
-        // Always push a decoded frame into the layer before audible play (IG-style).
-        // Playing into an empty layer left rate=1 + disp=false forever.
-        if player.rate < 0.05 {
+        // Inactive neighbor: paint paused frame 0 under the finger.
+        if !wantsActive, player.rate < 0.05 {
             BunnyFilmEngine.forcePausedLayerPaint(player, generation: generation) { [weak self] gen in
                 self?.attachGeneration == gen
             }
@@ -193,12 +191,9 @@ final class BunnyFilmUIView: UIView {
     }
 
     private func syncPlayback() {
-        guard let player = boundPlayer else { return }
+        guard boundPlayer != nil else { return }
         if wantsActive {
-            // If the layer already has pixels (handoff / preroll), play immediately.
-            // Otherwise give forcePausedLayerPaint a beat — readyObserver also kicks.
-            let delay: TimeInterval = playerLayer.isReadyForDisplay ? 0 : 0.1
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            DispatchQueue.main.async { [weak self] in
                 self?.kickPlay(rebindLayer: false)
             }
         } else {
@@ -206,8 +201,8 @@ final class BunnyFilmUIView: UIView {
             kickRetryWork = nil
             kickAttempts = 0
             // Mute only when leaving focus. Pausing kills Feed→Sparks continue.
-            player.isMuted = true
-            player.volume = 0
+            boundPlayer?.isMuted = true
+            boundPlayer?.volume = 0
         }
     }
 
@@ -236,21 +231,25 @@ final class BunnyFilmUIView: UIView {
             return
         }
 
-        // One gentle paint recover — clearing the layer repeatedly under PlayerRemoteXPC
-        // made Sparks stay black and jetsam the app.
-        if !displayed, kickAttempts == 3 {
+        // rate=1 + disp=false forever = silent/black tip. Pause → rebind → preroll paint → play.
+        let needsPaintRecovery = !displayed && kickAttempts >= 2
+            && (kickAttempts == 2 || kickAttempts == 6 || kickAttempts == 12 || kickAttempts == 20)
+        if needsPaintRecovery {
             player.pause()
             player.rate = 0
+            player.isMuted = true
+            player.volume = 0
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            if playerLayer.player !== player {
-                playerLayer.player = player
-            }
+            playerLayer.player = nil
+            playerLayer.contents = nil
+            playerLayer.player = player
             playerLayer.opacity = 1
             CATransaction.commit()
             BunnyFilmEngine.forcePausedLayerPaint(player)
             #if DEBUG
-            print("[BunnyFilm] kickPaintRecover try=\(kickAttempts) bounds=\(Int(bounds.width))x\(Int(bounds.height))")
+            let tcs = String(describing: player.timeControlStatus.rawValue)
+            print("[BunnyFilm] kickPaintRecover try=\(kickAttempts) tcs=\(tcs) bounds=\(Int(bounds.width))x\(Int(bounds.height))")
             #endif
             kickAttempts += 1
             kickRetryWork?.cancel()
@@ -258,7 +257,7 @@ final class BunnyFilmUIView: UIView {
                 self?.kickPlay(rebindLayer: false)
             }
             kickRetryWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.10, execute: work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
             return
         }
 
@@ -277,6 +276,8 @@ final class BunnyFilmUIView: UIView {
             CATransaction.commit()
         }
 
+        // Do NOT forcePausedLayerPaint on the hot path — preroll+immediate play flickered
+        // every tip. Paint recovery above handles stuck disp=false.
         player.safePlayImmediately(atRate: 1.0)
         if player.rate < 0.05 {
             player.play()
@@ -296,17 +297,17 @@ final class BunnyFilmUIView: UIView {
         }
 
         kickAttempts += 1
-        guard kickAttempts <= 12 else {
+        guard kickAttempts <= 36 else {
             if player.rate >= 0.05 { onReadyForDisplay?() }
             return
         }
-        let shouldRebind = kickAttempts == 6
+        let shouldRebind = kickAttempts == 8 || kickAttempts == 16 || kickAttempts == 28
         kickRetryWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             self?.kickPlay(rebindLayer: shouldRebind)
         }
         kickRetryWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
     }
 
     private func armAudioSessionIfNeeded() {

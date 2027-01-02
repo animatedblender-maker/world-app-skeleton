@@ -23,7 +23,6 @@ struct BunnyFilmPlayer: View {
     @State private var claimedID: String?
     @State private var timeObserver: Any?
     @State private var sizeObserver: NSKeyValueObservation?
-    @State private var parkTask: Task<Void, Never>?
 
     private var shouldPlay: Bool { isActive && !isPausedByUser }
 
@@ -48,24 +47,11 @@ struct BunnyFilmPlayer: View {
             handleSeekToSeconds(target)
         }
         .onChange(of: isActive) { _, active in
-            parkTask?.cancel()
-            parkTask = nil
             if active {
                 Task { await ensureClaimed(coldAfterMs: 0) }
-                if let player {
-                    SparkWarmPool.shared.noteLiveExportCandidate(postID: postID, player: player)
-                }
-            } else if SparkWarmPool.shared.shouldContinueFromCurrentTime(postID: postID) {
-                // Feed→Sparks handoff already parkContinue'd — never park again
-                // (triple parkContinue zeroed rate → all-black Sparks).
-                dropLocalPlayerOnly()
-            } else {
-                // Debounce: focus flicker was parking mid-kick → forever disp=false.
-                parkTask = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 220_000_000)
-                    guard !Task.isCancelled else { return }
-                    parkIfClaimed()
-                }
+            }
+            if let player, active {
+                SparkWarmPool.shared.noteLiveExportCandidate(postID: postID, player: player)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .matteryaExportPlaybackForHandoff)) { note in
@@ -75,15 +61,13 @@ struct BunnyFilmPlayer: View {
             SparkWarmPool.shared.noteLiveExportCandidate(postID: postID, player: player)
         }
         .onDisappear {
-            parkTask?.cancel()
-            parkTask = nil
             teardown(park: true)
         }
     }
 
     @MainActor
     private func bootstrap() async {
-        // Off-tip: warm only. Claiming here filled the pool (Sparks cells stay mounted).
+        // Off-tip: warm only. Claiming inactive Sparks cells filled the pool → black/jetsam.
         if !isActive {
             BunnyFilmEngine.shared.warm(postID: postID, url: url, deep: false, prioritize: false)
             return
@@ -247,47 +231,21 @@ struct BunnyFilmPlayer: View {
         sizeObserver = nil
     }
 
-    /// Drop SwiftUI ref without touching engine park (handoff already owns the buffer).
-    @MainActor
-    private func dropLocalPlayerOnly() {
-        clearObservers()
-        self.player = nil
-        claimedID = nil
-    }
-
-    /// Off-screen tip (Sparks pager / Feed scroll): return player to parked slots.
-    @MainActor
-    private func parkIfClaimed() {
-        clearObservers()
-        guard let player else { return }
-        let id = claimedID ?? postID
-        if SparkWarmPool.shared.shouldContinueFromCurrentTime(postID: id) {
-            // Already continuing in engine — do not parkContinue again.
-            self.player = nil
-            claimedID = nil
-            return
-        }
-        SparkWarmPool.shared.park(postID: id, player: player)
-        self.player = nil
-        claimedID = nil
-    }
-
     @MainActor
     private func teardown(park: Bool) {
         clearObservers()
         guard let player, let id = claimedID ?? Optional(postID) else {
             self.player = nil
-            claimedID = nil
             return
         }
         if park {
-            if SparkWarmPool.shared.shouldContinueFromCurrentTime(postID: id) {
-                // Handoff already parked continuing — never parkContinue twice.
-                self.player = nil
-                claimedID = nil
-                return
+            let continuing = SparkWarmPool.shared.shouldContinueFromCurrentTime(postID: id)
+            if continuing {
+                // Same buffer → Sparks. Never rewind.
+                SparkWarmPool.shared.parkContinuing(postID: id, player: player)
+            } else {
+                SparkWarmPool.shared.park(postID: id, player: player)
             }
-            SparkWarmPool.shared.park(postID: id, player: player)
         } else {
             BunnyFilmEngine.shared.releaseClaim(id)
         }

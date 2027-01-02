@@ -206,6 +206,21 @@ final class BunnyFilmEngine {
 
     /// Ready-only claim. Nil while still warming.
     func claim(_ postID: String) -> AVPlayer? {
+        // Auto-park other claimed tips so Sparks cells that stay mounted cannot
+        // fill the pool (slots=0 claimed=cap → black + jetsam). Skip continue IDs.
+        for id in Array(claimed.keys) where id != postID {
+            if keepIDs.contains(id) || priorityIDs.contains(id) { continue }
+            if let p = claimed.removeValue(forKey: id) {
+                p.pause()
+                p.isMuted = true
+                p.volume = 0
+                p.rate = 0
+                slots[id] = Slot(player: p, parkedAt: Date())
+                #if DEBUG
+                print("[BunnyFilm] autoPark=\(id.prefix(8)) forClaim=\(postID.prefix(8))")
+                #endif
+            }
+        }
         if let existing = claimed[postID] {
             guard itemReady(existing) else { return nil }
             return existing
