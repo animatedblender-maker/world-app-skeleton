@@ -401,25 +401,34 @@ final class FeedVideoFocus {
             return
         }
 
-        // Hold a post-unlock force-elect tip until it reaches keepThreshold or leaves.
-        if let held = forceElectedID,
-           let cur = candidates[held],
-           cur.ratio >= Self.preloadThreshold {
-            if let best = bestCandidate(minRatio: minVisibleToPlay, centerY: centerY),
-               best.key != held {
-                forceElectedID = nil
-                publish(winner: best.key, previous: previous)
+        // Hold a post-unlock force-elect tip until a real playThreshold winner steals
+        // or the card fully leaves. Never nil-flip between two ~0.2 ratio cards —
+        // that claim-thrashed Feed into black.
+        if let held = forceElectedID {
+            if let cur = candidates[held], cur.ratio >= 0.05 {
+                if let best = bestCandidate(minRatio: minVisibleToPlay, centerY: centerY),
+                   best.key != held {
+                    forceElectedID = nil
+                    publish(winner: best.key, previous: previous)
+                    return
+                }
+                if activeID != held {
+                    publish(winner: held, previous: previous)
+                }
                 return
             }
-            if activeID != held {
-                publish(winner: held, previous: previous)
-            }
-            return
+            forceElectedID = nil
         }
-        forceElectedID = nil
 
         if let best = bestCandidate(minRatio: minVisibleToPlay, centerY: centerY) {
             publish(winner: best.key, previous: previous)
+            return
+        }
+
+        // Stay on current tip if it still has any visibility — avoid winner=nil thrash.
+        if let current = activeID,
+           let cur = candidates[current],
+           cur.ratio >= 0.05 {
             return
         }
 
