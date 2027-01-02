@@ -29,6 +29,19 @@ struct BunnyFilmPlayer: View {
     var body: some View {
         ZStack {
             Color.black
+            // First-frame stand-in — never bind the same AVPlayer to two layers (that
+            // blacked Sparks full-screen after Feed peek). Poster sits until tip claims.
+            if let posterURL {
+                CachedAsyncImage(
+                    url: posterURL,
+                    maxPixelSize: 720,
+                    contentMode: fillsFrame ? .fill : .fit,
+                    placeholder: AnyView(Color.black)
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                .allowsHitTesting(false)
+            }
             BunnyFilmSurface(
                 player: player,
                 fillsFrame: fillsFrame,
@@ -38,6 +51,7 @@ struct BunnyFilmPlayer: View {
                 onReadyForDisplay: { onFramesReady?() }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .opacity(player == nil ? 0 : 1)
         }
         .background(Color.black)
         .task(id: postID) {
@@ -53,16 +67,16 @@ struct BunnyFilmPlayer: View {
                     SparkWarmPool.shared.noteLiveExportCandidate(postID: postID, player: player)
                 }
             } else if SparkWarmPool.shared.shouldContinueFromCurrentTime(postID: postID) {
-                // Feed→Sparks handoff owns the buffer — drop local claim bookkeeping only.
+                // MUST detach Feed layer so Sparks can bind the same AVPlayer.
+                clearObservers()
+                player = nil
                 claimedID = nil
             } else if let player, claimedID != nil {
-                // Return tip to parked slots but keep frame 0 on the layer (peek).
                 let id = claimedID ?? postID
                 SparkWarmPool.shared.park(postID: id, player: player)
+                clearObservers()
+                self.player = nil
                 claimedID = nil
-                BunnyFilmEngine.forcePausedLayerPaint(player)
-            } else {
-                Task { await attachPeekFrameIfReady() }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .matteryaExportPlaybackForHandoff)) { note in
@@ -78,41 +92,18 @@ struct BunnyFilmPlayer: View {
 
     @MainActor
     private func bootstrap() async {
-        // Off-tip: warm + peek frame 0 on the layer (Instagram). Do not claim —
-        // claiming inactive Sparks cells filled the pool → black/jetsam.
+        // Off-tip: warm only. Never attach AV to inactive cells — one AVPlayer → one
+        // AVPlayerLayer or Sparks full-screen stays disp=false forever.
         if !isActive {
             BunnyFilmEngine.shared.warm(postID: postID, url: url, deep: false, prioritize: false)
-            await attachPeekFrameIfReady()
             return
         }
-        // Prefer existing mid-clip buffer (Feed→Sparks) before any new warm.
         if let existing = BunnyFilmEngine.shared.claim(postID) {
             attach(existing, preferLiveHead: true)
             return
         }
         BunnyFilmEngine.shared.warm(postID: postID, url: url, deep: true, prioritize: true)
-        // Tip is already warming from prepareFeedWindow — claim as soon as readyToPlay
-        // (no artificial 200ms black gap under the finger).
         await ensureClaimed(coldAfterMs: 0)
-    }
-
-    /// Show parked frame 0 without claiming (neighbor cards sit on first frame).
-    @MainActor
-    private func attachPeekFrameIfReady() async {
-        if player != nil { return }
-        if let ready = BunnyFilmEngine.shared.playerIfReady(postID) {
-            player = ready
-            claimedID = nil
-            BunnyFilmEngine.forcePausedLayerPaint(ready)
-            return
-        }
-        await BunnyFilmEngine.shared.awaitReady(postIDs: [postID], timeout: 2.5)
-        guard !isActive, player == nil else { return }
-        if let ready = BunnyFilmEngine.shared.playerIfReady(postID) {
-            player = ready
-            claimedID = nil
-            BunnyFilmEngine.forcePausedLayerPaint(ready)
-        }
     }
 
     @MainActor

@@ -137,7 +137,7 @@ struct VideoPlayerView: View {
             BunnyFilmPlayer(
                 url: bunnyFilmURL,
                 postID: id,
-                posterURL: nil,
+                posterURL: posterURL,
                 isActive: isActive,
                 isMuted: sharesFeedMute ? appState.feedVideosMuted : isMuted,
                 loops: loops,

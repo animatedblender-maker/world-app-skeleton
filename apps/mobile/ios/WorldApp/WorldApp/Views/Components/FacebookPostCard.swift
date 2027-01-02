@@ -973,11 +973,12 @@ struct FacebookPostCard: View {
         let isHubFilm = PlayPlatformBridge.isHubFeedCardVideo(post)
             || PlayPlatformBridge.isHubCatalogContent(post)
             || isHubOriginShareCard
-        // Sparks → bare BunnyFilm (showsControls false). Hubs → chrome + poster until frames.
-        let hubPoster = isHubFilm ? MediaURLResolver.posterURL(for: post) : nil
+        // Every Feed video sits on a first-frame poster until AV claims (no black wait).
+        let cardPoster = MediaURLResolver.posterURL(for: post)
+            ?? MediaURLResolver.hubsListPosterURL(for: post)
         InFrameVideoPlayer(
             url: url,
-            posterURL: hubPoster,
+            posterURL: cardPoster,
             // Feed cells: no ad preroll (blocks chrome + adds tip black). Ads stay on Hubs watch.
             placement: nil,
             countryCode: post.countryCode,
@@ -995,7 +996,7 @@ struct FacebookPostCard: View {
             tapToRevealControls: isHubFilm,
             allowsFullscreen: isHubFilm,
             allowsCaptions: isHubFilm,
-            showsPosterUnderlay: isHubFilm,
+            showsPosterUnderlay: true,
             onFullscreenRequest: isHubFilm ? {
                 appState.startHubPlayback(post, expanded: true)
                 appState.requestHubFullscreen()

@@ -697,7 +697,7 @@ struct ReelsPagerCard: View {
                         BunnyFilmPlayer(
                             url: url,
                             postID: post.id,
-                            posterURL: nil,
+                            posterURL: MediaURLResolver.posterURL(for: post),
                             isActive: isActive,
                             isMuted: false,
                             loops: true,
