@@ -31,8 +31,8 @@ struct BunnyFilmPlayer: View {
     var body: some View {
         ZStack {
             Color.black
-            // First-frame stand-in — never bind the same AVPlayer to two layers (that
-            // blacked Sparks full-screen after Feed peek). Poster sits until tip paints.
+            // First-frame stand-in while warm/peek paints. Neighbor Sparks keep this
+            // under the finger for the whole swipe — never a black void mid-pager.
             if let posterURL {
                 CachedAsyncImage(
                     url: posterURL,
@@ -80,12 +80,16 @@ struct BunnyFilmPlayer: View {
                 claimedID = nil
                 surfaceReady = false
             } else if let player, claimedID != nil {
+                // Park claim but KEEP frame 0 on the layer — swipe away must show film,
+                // never black, while the next tip peeks its own buffer.
                 let id = claimedID ?? postID
                 SparkWarmPool.shared.park(postID: id, player: player)
                 clearObservers()
-                self.player = nil
                 claimedID = nil
-                surfaceReady = false
+                BunnyFilmEngine.forcePausedLayerPaint(player)
+                // Keep `player` + surfaceReady so the outgoing page stays on frame.
+            } else {
+                Task { await attachPeekFrameIfReady() }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .matteryaExportPlaybackForHandoff)) { note in
@@ -101,10 +105,12 @@ struct BunnyFilmPlayer: View {
 
     @MainActor
     private func bootstrap() async {
-        // Off-tip: warm only. Never attach AV to inactive cells — one AVPlayer → one
-        // AVPlayerLayer or Sparks full-screen stays disp=false forever.
+        // Off-tip: warm + peek frame 0 on THIS cell's layer (own postID only).
+        // Do not claim — inactive Sparks claiming filled the pool → black/jetsam.
+        // Peek never shares a player across two cells (each neighbor has its own post).
         if !isActive {
-            BunnyFilmEngine.shared.warm(postID: postID, url: url, deep: false, prioritize: false)
+            BunnyFilmEngine.shared.warm(postID: postID, url: url, deep: true, prioritize: false)
+            await attachPeekFrameIfReady()
             return
         }
         if let existing = BunnyFilmEngine.shared.claim(postID) {
@@ -115,9 +121,40 @@ struct BunnyFilmPlayer: View {
         await ensureClaimed(coldAfterMs: 0)
     }
 
+    /// Show parked/warm frame 0 without claiming so swipe neighbors are never black.
+    @MainActor
+    private func attachPeekFrameIfReady() async {
+        if player != nil { return }
+        if BunnyFilmEngine.shared.isWarmBlocked(postID: postID, url: url) { return }
+        if let ready = BunnyFilmEngine.shared.playerIfReady(postID) {
+            bindPeek(ready)
+            return
+        }
+        await BunnyFilmEngine.shared.awaitReady(postIDs: [postID], timeout: 2.0)
+        guard !isActive, player == nil else { return }
+        if let ready = BunnyFilmEngine.shared.playerIfReady(postID) {
+            bindPeek(ready)
+        }
+    }
+
+    @MainActor
+    private func bindPeek(_ ready: AVPlayer) {
+        player = ready
+        claimedID = nil
+        ready.isMuted = true
+        ready.volume = 0
+        if ready.rate > 0.05 {
+            ready.pause()
+            ready.rate = 0
+        }
+        BunnyFilmEngine.forcePausedLayerPaint(ready)
+        // surfaceReady flips from BunnyFilmSurface.onReadyForDisplay after paint.
+    }
+
     @MainActor
     private func ensureClaimed(coldAfterMs: Int = 800) async {
-        if player != nil { return }
+        // Peek already holding the buffer: promote to claim (do not early-return).
+        if player != nil, claimedID != nil { return }
         // Bunny CDN miss / hard deny — do not spin warm every 40ms (console storm).
         if BunnyFilmEngine.shared.isWarmBlocked(postID: postID, url: url) {
             return
@@ -130,7 +167,7 @@ struct BunnyFilmPlayer: View {
                 return
             }
             if let claimed = BunnyFilmEngine.shared.claim(postID) {
-                attach(claimed, preferLiveHead: continuing)
+                attach(claimed, preferLiveHead: continuing || player === claimed)
                 return
             }
             if !BunnyFilmEngine.shared.hasPlayer(postID) {
@@ -154,7 +191,7 @@ struct BunnyFilmPlayer: View {
                     || BunnyFilmEngine.shared.hasPlayer(postID) {
                     await BunnyFilmEngine.shared.awaitReady(postIDs: [postID], timeout: 2.0)
                     if let claimed = BunnyFilmEngine.shared.claim(postID) {
-                        attach(claimed, preferLiveHead: continuing)
+                        attach(claimed, preferLiveHead: continuing || player === claimed)
                         return
                     }
                     if BunnyFilmEngine.shared.isWarming(postID) {
@@ -175,11 +212,11 @@ struct BunnyFilmPlayer: View {
             }
             try? await Task.sleep(nanoseconds: 40_000_000)
         }
-        if player == nil, !continuing {
+        if claimedID == nil, !continuing {
             if BunnyFilmEngine.shared.isWarming(postID) {
                 await BunnyFilmEngine.shared.awaitReady(postIDs: [postID], timeout: 2.5)
                 if let claimed = BunnyFilmEngine.shared.claim(postID) {
-                    attach(claimed, preferLiveHead: false)
+                    attach(claimed, preferLiveHead: player === claimed)
                     return
                 }
             }
@@ -197,7 +234,7 @@ struct BunnyFilmPlayer: View {
 
         let head = claimed.currentTime().seconds
         let liveOK = head.isFinite && head > 0.05
-        // Feed→Sparks: keep the live second — do not seek back to a stale startTime.
+        // Feed→Sparks / peek→tip: keep the live second — do not seek back to a stale startTime.
         if preferLiveHead, liveOK {
             // no seek
         } else if let startTime, startTime > 0.25,
@@ -266,10 +303,11 @@ struct BunnyFilmPlayer: View {
     @MainActor
     private func teardown(park: Bool) {
         clearObservers()
-        guard let player, let id = claimedID ?? Optional(postID) else {
-            self.player = nil
+        guard let player else {
+            claimedID = nil
             return
         }
+        let id = claimedID ?? postID
         if park {
             let continuing = SparkWarmPool.shared.shouldContinueFromCurrentTime(postID: id)
             if continuing {
@@ -278,10 +316,11 @@ struct BunnyFilmPlayer: View {
             } else {
                 SparkWarmPool.shared.park(postID: id, player: player)
             }
-        } else {
+        } else if claimedID != nil {
             BunnyFilmEngine.shared.releaseClaim(id)
         }
         self.player = nil
         claimedID = nil
+        surfaceReady = false
     }
 }

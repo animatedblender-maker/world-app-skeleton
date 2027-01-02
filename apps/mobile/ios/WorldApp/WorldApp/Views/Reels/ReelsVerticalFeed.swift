@@ -16,6 +16,16 @@ private func sparksPrepareAV(
     policy: SparkWarmPool.PreparePolicy = .settled
 ) {
     guard posts.indices.contains(tip) else { return }
+    // Prefetch stills for tip ± ahead so swipe neighbors never land on black.
+    let lo = max(0, tip - 1)
+    let hi = min(posts.count - 1, tip + BunnyFilmBudget.ahead(for: .sparks) + 1)
+    if lo <= hi {
+        let band = Array(posts[lo...hi])
+        ImageCache.shared.prefetchPostThumbnails(band, maxPixelSize: 720, aggressive: true)
+        Task(priority: .utility) {
+            await Frame0PosterResolver.shared.prefetch(postIDs: band.map(\.id))
+        }
+    }
     if BunnyFilmBudget.engineEnabled {
         let refs: [BunnyFilmEngine.PostRef] = posts.compactMap { p in
             guard let u = p.playableVideoURL ?? MediaURLResolver.videoURL(for: p) else { return nil }
@@ -655,10 +665,40 @@ struct ReelsPagerCard: View {
         return nil
     }
 
+    /// Still under the Sparks stage for the whole swipe — never black mid-pager.
+    @ViewBuilder
+    private var sparksStillUnderlay: some View {
+        if let poster = sparkPosterURL {
+            CachedAsyncImage(
+                url: poster,
+                maxPixelSize: 720,
+                contentMode: useFill ? .fill : .fit,
+                placeholder: AnyView(Color.black)
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            .allowsHitTesting(false)
+        } else if let playURL = sparkPlayURL {
+            FrameZeroFallbackPoster(
+                postID: post.id,
+                videoURL: playURL,
+                fillsFrame: useFill,
+                allowClientExtract: false,
+                seedPosterURL: Frame0PosterCache.url(for: post.id)
+            )
+            .allowsHitTesting(false)
+        }
+    }
+
     /// Full-stage under the notch. Portrait fills; wide clips fit when fill would crop hard.
     private var filmStage: some View {
         ZStack {
             Color.black
+
+            // Always paint a still under the finger while swiping — even before AV peeks.
+            if !post.isSponsoredAd {
+                sparksStillUnderlay
+            }
 
             if post.isSponsoredAd {
                 SparkAdStandaloneCard(post: post, isActive: isActive)
@@ -723,10 +763,6 @@ struct ReelsPagerCard: View {
                 .clipped()
                 .animation(nil, value: useFill)
                 .allowsHitTesting(false)
-            } else {
-                // Spec black-frame = 0: never cream/paper void while URL resolves.
-                Color.black
-                    .allowsHitTesting(false)
             }
             }
 
