@@ -16,14 +16,21 @@ private func sparksPrepareAV(
     policy: SparkWarmPool.PreparePolicy = .settled
 ) {
     guard posts.indices.contains(tip) else { return }
-    // Prefetch stills for tip ± ahead so swipe neighbors never land on black.
-    let lo = max(0, tip - 1)
-    let hi = min(posts.count - 1, tip + BunnyFilmBudget.ahead(for: .sparks) + 1)
+    // Stills: tip+next only while flinging (heavy Frame0 storms lagged the pager).
+    let fling = ScrollBudget.isFlinging || policy == .flingProtect
+    let lo = max(0, tip - (fling ? 0 : 1))
+    let hi = min(posts.count - 1, tip + (fling ? 1 : BunnyFilmBudget.ahead(for: .sparks)))
     if lo <= hi {
         let band = Array(posts[lo...hi])
-        ImageCache.shared.prefetchPostThumbnails(band, maxPixelSize: 720, aggressive: true)
-        Task(priority: .utility) {
-            await Frame0PosterResolver.shared.prefetch(postIDs: band.map(\.id))
+        ImageCache.shared.prefetchPostThumbnails(
+            band,
+            maxPixelSize: fling ? 480 : 720,
+            aggressive: !fling
+        )
+        if !fling {
+            Task(priority: .utility) {
+                await Frame0PosterResolver.shared.prefetch(postIDs: band.map(\.id))
+            }
         }
     }
     if BunnyFilmBudget.engineEnabled {
@@ -381,8 +388,9 @@ struct ReelsPagerCard: View {
     /// Optimistic gravity before `onVideoSize`. Default **fit** so landscape ShortForm never
     /// mounts zoom-cropped (clips the bottom dock). Size callback may switch to fill
     /// for true vertical TikTok packs.
-    /// NEVER crop Sparks film — always aspect-fit the full frame (letterbox OK).
-    @State private var useFill: Bool = false
+    /// Fill under the notch (full stage height). Portrait Sparks use aspect-fill;
+    /// landscape stays fit so content is never zoom-cropped.
+    @State private var useFill: Bool = true
     /// Feed→Sparks continue: sticky for this focus so clearing pool flags doesn't flip
     /// `restartFromBeginningToken` and force seek-to-0 (that was the black blink).
     @State private var feedHandoffSticky: Bool
@@ -430,8 +438,8 @@ struct ReelsPagerCard: View {
     }
 
     /// Optimistic before measure: **fill** under the notch. Wide packs may flip to fit in `noteVideoSize`.
-    /// Product: Sparks never crops — fit from first paint.
-    private var prefersFillUntilMeasured: Bool { false }
+    /// Optimistic fill under the notch until we measure; landscape flips to fit.
+    private var prefersFillUntilMeasured: Bool { true }
 
     private var isFeedHandoffContinue: Bool {
         // Sticky / exact-id continue only — never blanket hasContinuingParked (old-spark flash).
@@ -536,15 +544,16 @@ struct ReelsPagerCard: View {
         guard size.width > 2, size.height > 2 else { return }
         if gravityLocked { return }
         videoNaturalSize = size
-        // Hard rule: Sparks never crops — always aspect-fit the full frame.
-        useFill = false
+        // Portrait → fill stage height under the notch.
+        // Landscape / 4:3 → fit only (never zoom-crop the frame).
+        useFill = size.height >= size.width * 1.01
         gravityLocked = true
     }
 
     private func resetGravityForCurrentPost() {
         videoNaturalSize = .zero
         gravityLocked = false
-        useFill = false
+        useFill = prefersFillUntilMeasured
     }
 
     var body: some View {
@@ -972,18 +981,6 @@ struct ReelsPagerCard: View {
                 keepPlayingThroughUIAction()
                 appState.presentShareSheet(for: post)
                 reassertPlayback()
-            }
-            sparkAction(
-                icon: appState.feedVideosMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                label: appState.feedVideosMuted ? "Muted" : "Sound",
-                accent: Theme.paper
-            ) {
-                keepPlayingThroughUIAction()
-                let next = !appState.feedVideosMuted
-                appState.feedVideosMuted = next
-                if !next {
-                    MediaPlaybackCoordinator.shared.ensurePlaybackAudioSession()
-                }
             }
             if showsOpenPostAction {
                 sparkAction(icon: "arrow.up.right", label: "Open", accent: Theme.paper) {
@@ -1484,6 +1481,24 @@ private struct SparksTopChrome: View {
 
                 Spacer(minLength: 0)
                     .allowsHitTesting(false)
+
+                // Mute outside the dock island — top trailing, beside ⋯.
+                Button {
+                    let next = !appState.feedVideosMuted
+                    appState.feedVideosMuted = next
+                    if !next {
+                        MediaPlaybackCoordinator.shared.ensurePlaybackAudioSession()
+                    }
+                } label: {
+                    Image(systemName: appState.feedVideosMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(Color.black.opacity(0.55), in: Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 0.5))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(appState.feedVideosMuted ? "Unmute" : "Mute")
 
                 // Top-right ⋯ — same family of actions as feed cards.
                 Menu {

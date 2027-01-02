@@ -52,17 +52,22 @@ enum ReelsTwistHaptics {
 
 /// Full-screen Sparks stage gravity (Facebook / IG Reels style).
 ///
-/// Sparks player: **never crop** — always aspect-fit the full frame (letterbox OK).
-/// Feed spark cards may still choose fill via their own layout helpers.
+/// Sparks player gravity:
+/// • Portrait → **fill** (covers notch height; tiny side crop OK on tall phones).
+/// • Landscape → **fit** only (never zoom-crop the frame).
 enum SparksStageLayout {
-    /// Unused — Sparks fit is hard. Kept for call-site compatibility.
-    static let maxLandscapeCropFraction: CGFloat = 0
+    static let maxLandscapeCropFraction: CGFloat = 0.08
 
-    /// Always false — Sparks full-screen player never crops video.
     static func shouldFillWithoutCrop(videoSize: CGSize, stageSize: CGSize) -> Bool {
-        _ = videoSize
-        _ = stageSize
-        return false
+        guard videoSize.width > 2, videoSize.height > 2 else { return true }
+        guard stageSize.width > 2, stageSize.height > 2 else { return true }
+        // Portrait / near-portrait — fill under the notch.
+        if videoSize.height >= videoSize.width * 1.01 { return true }
+        // Landscape: fill only when crop is tiny.
+        let scaleFit = min(stageSize.width / videoSize.width, stageSize.height / videoSize.height)
+        let scaleFill = max(stageSize.width / videoSize.width, stageSize.height / videoSize.height)
+        guard scaleFill > 0.0001 else { return false }
+        return (scaleFit / scaleFill) >= (1 - maxLandscapeCropFraction)
     }
 
     static var defaultStageSize: CGSize {

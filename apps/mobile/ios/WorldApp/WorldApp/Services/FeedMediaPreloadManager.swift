@@ -296,35 +296,55 @@ final class FeedMediaPlane {
             behind: spanBehind
         )
 
-        // Instagram stills: tip ± ahead posters so whip-scroll never lands on black.
-        let stillLo = max(0, warmIdx - 1)
-        let stillHi = min(videos.count - 1, warmIdx + max(1, fling ? 2 : spanAhead))
-        if stillLo <= stillHi {
-            let band = Array(videos[stillLo...stillHi])
-            ImageCache.shared.prefetchPostThumbnails(band, maxPixelSize: 720, aggressive: true)
-            Task(priority: fling ? .utility : .userInitiated) {
-                await Frame0PosterResolver.shared.prefetch(postIDs: band.map(\.id))
+        // Stills while settled — mid-fling thumb storms hitch the finger.
+        if !fling {
+            let stillLo = max(0, warmIdx - 1)
+            let stillHi = min(videos.count - 1, warmIdx + max(1, spanAhead))
+            if stillLo <= stillHi {
+                let band = Array(videos[stillLo...stillHi])
+                ImageCache.shared.prefetchPostThumbnails(band, maxPixelSize: 720, aggressive: false)
+                Task(priority: .utility) {
+                    await Frame0PosterResolver.shared.prefetch(postIDs: band.map(\.id))
+                }
             }
+        } else if videos.indices.contains(warmIdx) {
+            // Tip still only — enough to avoid black without decode thrash.
+            ImageCache.shared.prefetchPostThumbnails(
+                [videos[warmIdx]],
+                maxPixelSize: 480,
+                aggressive: false
+            )
         }
 
-        // Mid-fling: tip + next in scroll direction — tip-only left enter-frame cold.
+        // Mid-fling: tip deep only — tip+next deep warms lagged scroll.
         if fling {
-            let nextIdx = dirForward
-                ? min(videos.count - 1, warmIdx + 1)
-                : max(0, warmIdx - 1)
-            for vi in [warmIdx, nextIdx] where videos.indices.contains(vi) {
-                let post = videos[vi]
-                if SparkWarmPool.shared.isReadyAtStart(postID: post.id) { continue }
-                guard let raw = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post) else {
-                    continue
-                }
+            let post = videos[warmIdx]
+            if !SparkWarmPool.shared.isReadyAtStart(postID: post.id),
+               let raw = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post) {
                 let url = MediaURLResolver.bunnyCDNURL(rewriting: raw) ?? raw
                 SparkWarmPool.shared.warmSingle(
                     postID: post.id,
                     url: url,
                     deep: true,
-                    prioritize: vi == warmIdx
+                    prioritize: true
                 )
+            }
+            // Soft-warm next without deep buffer (settle finishes deep).
+            let nextIdx = dirForward
+                ? min(videos.count - 1, warmIdx + 1)
+                : max(0, warmIdx - 1)
+            if nextIdx != warmIdx, videos.indices.contains(nextIdx) {
+                let next = videos[nextIdx]
+                if !SparkWarmPool.shared.isReadyAtStart(postID: next.id),
+                   let raw = next.playableVideoURL ?? MediaURLResolver.videoURL(for: next) {
+                    let url = MediaURLResolver.bunnyCDNURL(rewriting: raw) ?? raw
+                    SparkWarmPool.shared.warmSingle(
+                        postID: next.id,
+                        url: url,
+                        deep: false,
+                        prioritize: false
+                    )
+                }
             }
             return
         }
