@@ -80,8 +80,25 @@ struct VideoThumbnailView: View {
             }
         }
         .task(id: thumbnailTaskID) {
-            await ensureFrame0Poster()
-            await extractStripStillIfNeeded(force: false)
+            // Race extract with Frame0 — awaiting Frame0 first left Sparks For you
+            // black for seconds while media.matterya.com frame0_512.webp 404'd.
+            async let frame0Work: Void = ensureFrame0Poster()
+            let skipRemote = Frame0PosterCache.isKnownMiss(post.id)
+                || resolvedPosterURL.map { MediaURLResolver.looksLikeFrame0Poster($0) && Frame0PosterCache.isKnownMiss(post.id) } == true
+            if extractFrameIfNeeded, frameImage == nil {
+                if skipRemote || resolvedPosterURL == nil {
+                    await extractStripStillIfNeeded(force: true)
+                } else {
+                    // Start extract soon even while remote tries — first paint wins.
+                    async let extractWork: Void = extractStripStillIfNeeded(force: false)
+                    try? await Task.sleep(nanoseconds: 180_000_000)
+                    if frameImage == nil, liveFrame0URL == nil {
+                        await extractStripStillIfNeeded(force: true)
+                    }
+                    await extractWork
+                }
+            }
+            await frame0Work
         }
         // Frame0PosterCache is not Observable — batch prefetch must poke visible cells.
         .onReceive(
@@ -151,12 +168,18 @@ struct VideoThumbnailView: View {
     @MainActor
     private func ensureFrame0Poster() async {
         if let cached = liveFrame0URL ?? Frame0PosterCache.url(for: post.id),
-           MediaURLResolver.isUsablePosterURL(cached) {
+           MediaURLResolver.isUsablePosterURL(cached),
+           !Frame0PosterCache.isKnownMiss(post.id) {
             liveFrame0URL = cached
             return
         }
         // Missing frame0_*.webp is common — do not re-GET after a known miss.
         if Frame0PosterCache.isKnownMiss(post.id) {
+            return
+        }
+        // Sparks For you strip: skip single /v1/poster GET (often returns 404 CDN URLs).
+        // Batch prefetch + parallel AV extract own the fast path.
+        if extractFrameIfNeeded {
             return
         }
         // Skip Frame0 fetch when a non-R2 usable poster already paints (e.g. IA services/img).
@@ -182,17 +205,40 @@ struct VideoThumbnailView: View {
     private func extractStripStillIfNeeded(force: Bool) async {
         guard extractFrameIfNeeded else { return }
         if frameImage != nil { return }
-        if !force, resolvedPosterURL != nil { return }
+        if !force, resolvedPosterURL != nil, !Frame0PosterCache.isKnownMiss(post.id) { return }
         guard let videoURL = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post) else {
             return
         }
-        // Mid-clip sample — literal t=0 is often a black keyframe ("black posters").
+        // Prefer a near-head frame for strip speed (moov-before-mdat) — mid-clip seeks are slower.
         if let image = await VideoFrameCache.shared.image(
+            for: post.id,
+            videoURL: videoURL,
+            atFirstFrame: true
+        ) {
+            frameImage = image
+        } else if let image = await VideoFrameCache.shared.image(
             for: post.id,
             videoURL: videoURL,
             atFirstFrame: false
         ) {
             frameImage = image
+        }
+    }
+}
+
+extension VideoFrameCache {
+    /// Kick Sparks For you strip stills in parallel (disk/memory first, then extract).
+    @MainActor
+    func warmSparksStripStills(posts: [CountryPost], limit: Int = 12) {
+        let band = Array(posts.prefix(limit))
+        for post in band {
+            guard let url = post.playableVideoURL ?? MediaURLResolver.videoURL(for: post) else {
+                continue
+            }
+            let id = post.id
+            Task(priority: .userInitiated) {
+                _ = await image(for: id, videoURL: url, atFirstFrame: true)
+            }
         }
     }
 }
@@ -324,7 +370,8 @@ final class VideoFrameCache {
     /// In-flight extractors — waiters join instead of returning nil (nil = black poster).
     private var inflight: [String: Task<UIImage?, Never>] = [:]
     private var activeCount = 0
-    private let maxConcurrent = 1
+    /// Sparks For you strip needs parallel stills — 1 left the rail black for seconds.
+    private let maxConcurrent = 4
     private var gateWaiters: [CheckedContinuation<Void, Never>] = []
     private let directoryURL: URL = {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]

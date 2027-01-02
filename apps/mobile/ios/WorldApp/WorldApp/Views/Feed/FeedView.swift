@@ -83,23 +83,22 @@ struct FeedView: View {
             let freshBump = appState.feedFreshSessionToken != lastHandledFreshToken
             lastHandledFreshToken = appState.feedFreshSessionToken
             let forceReshape = freshBump || !store.didPaint || store.displayedPosts.isEmpty
-            // Cache strips only on open — no thumb decode storm before first paint settles.
+            // Cache strips only on open — kick strip stills immediately (don't wait for film).
             paintStripsFromCache()
+            prefetchStripThumbnails()
             await store.beginFreshSession(forceReplace: forceReshape)
             guard !Task.isCancelled else { return }
             paintStripsFromCache()
+            prefetchStripThumbnails()
             // Fallback if paint happened only at end of reshape (cold empty cache).
             store.noteLaunchPaintMilestonesIfNeeded(source: "feed_task_post_reshape")
             // Audible autoplay unlocks from WorldAppApp after splash dismiss — not here.
-            // Strip network + thumbs after AV gate; Frame0 uses allowDuringFeedFilm so
-            // Sparks-for-you tiles are not stuck black once film owns the radio.
+            // Network strip refresh can wait for AV gate; stills already warming above.
             Task { @MainActor in
                 for _ in 0..<40 {
                     if FeedVideoFocus.shared.allowsFeedAVWarm { break }
                     try? await Task.sleep(nanoseconds: 100_000_000)
                 }
-                guard FeedVideoFocus.shared.allowsFeedAVWarm else { return }
-                try? await Task.sleep(nanoseconds: 400_000_000)
                 await refreshFeedReels(network: true)
                 refreshNewOnPlay()
                 await refreshContinueWatching(network: false)
@@ -598,13 +597,15 @@ struct FeedView: View {
         UserDefaults.standard.set(merged, forKey: stripShownKey)
     }
 
-    /// Warm visible top-rail posters — tiny bands only (dual-mounted Feed+Hubs).
+    /// Warm Sparks For you stills ASAP — parallel AV extract + thumb prefetch.
     private func prefetchStripThumbnails() {
-        let sparks = Array(feedReels.prefix(8))
+        let sparks = Array(feedReels.prefix(14))
         let hubs = Array((newOnPlay + continueWatching).prefix(3))
         if !sparks.isEmpty {
-            ImageCache.shared.prefetchPostThumbnails(sparks, maxPixelSize: 360, aggressive: false)
-            Task {
+            ImageCache.shared.prefetchPostThumbnails(sparks, maxPixelSize: 420, aggressive: true)
+            // Parallel near-head frame extract — Frame0 CDN often 404s on Bunny.
+            VideoFrameCache.shared.warmSparksStripStills(posts: sparks, limit: 12)
+            Task(priority: .utility) {
                 await Frame0PosterResolver.shared.prefetch(
                     postIDs: sparks.map(\.id),
                     allowDuringFeedFilm: true
