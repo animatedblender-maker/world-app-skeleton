@@ -1597,9 +1597,9 @@ private struct SparksTopChrome: View {
 
 /// Nonisolated queue budgets (default args cannot reference MainActor-isolated statics).
 private enum SparksQueueBudget {
-    /// Ultra light — keep Sparks endless without a fat bulk storm under mini/tabs.
-    static let minQueueAhead = 12
-    static let bulkBatchSize = 28
+    /// Fat ahead so the bottom never becomes a dead end after ~10 swipes.
+    static let minQueueAhead = 24
+    static let bulkBatchSize = 36
 }
 
 
@@ -1839,36 +1839,31 @@ struct ReelsScrollViewer: View {
                     around: activeIndex,
                     policy: .landing
                 )
-                // Thin open queue: expand NOW so swipe works (do not wait 450ms).
-                if posts.count < 8 {
-                    // Recycle OK on thin open — empty unviewed catalog must not leave 1 reel.
-                    topUpAheadLocally(want: max(12, SparksQueueBudget.minQueueAhead), allowRecycle: true)
-                    await ensureBulkQueueAhead(target: max(12, SparksQueueBudget.minQueueAhead))
-                    await expandFeed()
-                    await loadMoreReels()
-                    sparksPrepareAV(posts: posts, around: activeIndex, policy: .settled)
-                }
-                try? await Task.sleep(nanoseconds: 350_000_000)
-                await waitForSparksScrollSettle()
-                await ensureBulkQueueAhead(target: max(12, SparksQueueBudget.minQueueAhead))
+                // Always fatten on open — thin seeds were a hard wall after ~10 swipes.
+                topUpAheadLocally(want: SparksQueueBudget.minQueueAhead, allowRecycle: true)
+                await ensureBulkQueueAhead(target: SparksQueueBudget.minQueueAhead)
                 await expandFeed()
+                await loadMoreReels()
+                sparksPrepareAV(posts: posts, around: activeIndex, policy: .settled)
+                try? await Task.sleep(nanoseconds: 200_000_000)
                 await waitForSparksScrollSettle()
                 await ensureBulkQueueAhead(target: SparksQueueBudget.minQueueAhead)
+                await expandFeed()
+                await loadMoreReels()
+                rotateQueueForEndless()
+                topUpAheadLocally(want: SparksQueueBudget.minQueueAhead, allowRecycle: true)
                 sparksPrepareAV(
                     posts: posts,
                     around: activeIndex,
                     policy: .settled
                 )
-                if posts.count < SparksQueueBudget.minQueueAhead {
-                    await waitForSparksScrollSettle()
-                    await loadMoreReels()
-                    await ensureBulkQueueAhead(target: SparksQueueBudget.minQueueAhead)
-                    sparksPrepareAV(
-                        posts: posts,
-                        around: activeIndex,
-                        policy: .settled
-                    )
-                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .scrollBudgetDidSettle)) { _ in
+            // Drain nearEnd that armed mid-fling — without this, Sparks died at ~10.
+            if loadMoreQueued
+                || max(0, posts.count - activeIndex - 1) < SparksQueueBudget.minQueueAhead {
+                Task { await drainQueuedLoadMore() }
             }
         }
         .onDisappear {
@@ -1895,17 +1890,36 @@ struct ReelsScrollViewer: View {
 
     /// Fire-and-forget catalog bulk; queues a second pass if one is already in flight.
     private func requestLoadMore() {
-        // Never touch the posts array while the finger is flinging.
-        if ScrollBudget.isFlinging {
-            loadMoreQueued = true
+        // Mid-fling nearEnd used to set loadMoreQueued and never drain → dead end at ~10.
+        loadMoreQueued = true
+        Task { await drainQueuedLoadMore() }
+    }
+
+    /// Always runs after settle — never leave the tip on a terminal clip.
+    private func drainQueuedLoadMore() async {
+        await waitForSparksScrollSettle()
+        guard loadMoreQueued || max(0, posts.count - activeIndex - 1) < SparksQueueBudget.minQueueAhead else {
             return
         }
-        topUpAheadLocally(want: SparksQueueBudget.minQueueAhead, allowRecycle: false)
+        loadMoreQueued = false
+        // Recycle OK — unviewed-only left the pager empty after a short watched streak.
+        topUpAheadLocally(want: SparksQueueBudget.minQueueAhead, allowRecycle: true)
         if isExpandingFeed {
             loadMoreQueued = true
             return
         }
-        Task { await loadMoreReels() }
+        await loadMoreReels()
+        var ahead = max(0, posts.count - activeIndex - 1)
+        if ahead < SparksQueueBudget.minQueueAhead {
+            rotateQueueForEndless()
+            topUpAheadLocally(want: SparksQueueBudget.minQueueAhead, allowRecycle: true)
+            ahead = max(0, posts.count - activeIndex - 1)
+        }
+        if ahead < SparksQueueBudget.minQueueAhead {
+            await loadMoreReels()
+            rotateQueueForEndless()
+        }
+        hasMorePages = true
     }
 
     private enum SparkSkipKind {
@@ -2065,7 +2079,7 @@ struct ReelsScrollViewer: View {
 
     /// Instant neighbors from memory — uses ahead remaining, not total posts count.
     private func seedFromWarmCatalogIfNeeded() {
-        topUpAheadLocally(want: SparksQueueBudget.minQueueAhead, allowRecycle: false)
+        topUpAheadLocally(want: SparksQueueBudget.minQueueAhead, allowRecycle: true)
     }
 
     private func expandFeed() async {
@@ -2161,12 +2175,15 @@ struct ReelsScrollViewer: View {
     }
 
     /// Append only — **never** mutates `activeIndex` (append cannot change the focused clip).
-    /// Sparks: drop watched entirely (do not park at tail for recycle).
+    /// Prefer unviewed; when ahead is thin, allow viewed so endless never starves.
     private func applyExpandedFeed(_ feed: [CountryPost], preserveID: String = "") {
         // insertItems mid-fling freezes the pager — caller should settle first.
         if ScrollBudget.isFlinging { return }
+        let aheadNow = max(0, posts.count - activeIndex - 1)
+        let allowViewedPad = aheadNow < SparksQueueBudget.minQueueAhead
         var seen = Set(posts.map(\.id))
         var fresh: [CountryPost] = []
+        var viewedPad: [CountryPost] = []
         for p in feed where seen.insert(p.id).inserted {
             if !preserveID.isEmpty {
                 guard ReelsRankingEngine.isSparkEligible(p) || p.id == preserveID else { continue }
@@ -2174,9 +2191,14 @@ struct ReelsScrollViewer: View {
                 guard ReelsRankingEngine.isSparkEligible(p) || p.hasVideo || p.playableVideoURL != nil
                 else { continue }
             }
-            // Keep only the live preserve clip if somehow already watched; skip all others.
-            if SparkDiscoveryEngine.isViewed(p), p.id != preserveID { continue }
+            if SparkDiscoveryEngine.isViewed(p), p.id != preserveID {
+                if allowViewedPad { viewedPad.append(p) }
+                continue
+            }
             fresh.append(p)
+        }
+        if fresh.count < 8, allowViewedPad {
+            fresh.append(contentsOf: viewedPad.prefix(SparksQueueBudget.bulkBatchSize))
         }
         guard !fresh.isEmpty else { return }
         var t = Transaction()
